@@ -1,0 +1,685 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Software Factory Plan</title>
+<script>try{var t=localStorage.getItem('lavish-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script><style>
+/* Memorable (memorable.sh) theme for Lavish artifacts — v2 "alive", LIGHT mode.
+   Tokens measured from memorable.sh: warm off-white canvas, #18181b text, zinc greys,
+   hairline black borders, Geist / Geist Mono / Instrument Serif, amber + emerald accents.
+   v2 adds: aurora glow, film grain, cursor spotlight on cards, staggered reveals,
+   springy buttons, styled form controls, stat tiles, callouts, tabs-free <details>.
+   Pair with memorable-fun.js for the interactive bits (all optional; page works without it). */
+@import url("https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600&family=Geist+Mono:wght@400;500&family=Instrument+Serif:ital@0;1&display=swap");
+
+:root {
+  --bg: #fafaf9;
+  --fg: #18181b;
+  --muted: #52525b;      /* zinc-600 */
+  --subtle: #71717a;     /* zinc-500 */
+  --surface: #ffffff;
+  --surface-2: #f4f4f5;  /* zinc-100 */
+  --line: #0000001a;     /* black 10% */
+  --line-strong: #00000033;
+  --accent: #d97706;     /* amber-600 */
+  --accent-soft: #f59e0b1f;
+  --ok: #059669;         /* emerald-600 */
+  --ok-soft: #10b98120;
+  --bad: #e11d48;
+  --info: #2563eb;
+  --radius-sm: 4px;
+  --radius-lg: 14px;
+  --font-sans: "Geist", system-ui, -apple-system, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --font-serif: "Instrument Serif", Georgia, serif;
+  --spring: cubic-bezier(.34, 1.56, .64, 1);
+  --ease: cubic-bezier(.22, 1, .36, 1);
+  --ink-on-fg: #fff;     /* text on a --fg background (buttons) */
+  --card-grad-a: #ffffff; --card-grad-b: #fbfbfa;
+  --aurora-1: #fbbf2459; --aurora-2: #34d39940; --aurora-3: #60a5fa33;
+  --mark: #fbbf2477;
+  --spot: #f59e0b26;
+  --hover-wash: #00000008; --row-wash: #00000006;
+  --bad-soft: #e11d4814;
+  --glow: #d9770655; --glow-strong: #d97706aa;
+  color-scheme: light;
+}
+/* Dark is opt-in via <html data-theme="dark"> (light stays the default). The toggle in SKILL.md sets it. */
+:root[data-theme="dark"] {
+  --bg: #000;
+  --fg: #ededed;
+  --muted: #9f9fa9;
+  --subtle: #8b8b94;
+  --surface: #09090b;
+  --surface-2: #18181b;
+  --line: #ffffff14;
+  --line-strong: #ffffff33;
+  --accent: #ffd236;
+  --accent-soft: #ffd23622;
+  --ok: #00d294;
+  --ok-soft: #00d29422;
+  --bad: #ff6b6b;
+  --info: #60a5fa;
+  --ink-on-fg: #000;
+  --card-grad-a: #0d0d10; --card-grad-b: #09090b;
+  --aurora-1: #ffd23626; --aurora-2: #00d29422; --aurora-3: #60a5fa22;
+  --mark: #ffd23655;
+  --spot: #ffd23622;
+  --hover-wash: #ffffff10; --row-wash: #ffffff08;
+  --bad-soft: #ff6b6b22;
+  --glow: #ffd23633; --glow-strong: #ffd23666;
+  color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+html, body { background: var(--bg); color: var(--fg); }
+body {
+  margin: 0; padding: 64px 24px 120px; position: relative; min-height: 100vh;
+  font: 400 16px/1.65 var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+::selection { background: #fcd34d; color: #000; }
+
+/* ambient aurora + grain, behind everything */
+body::before {
+  content: ""; position: fixed; inset: -20% -10% auto -10%; height: 70vh; z-index: -2; pointer-events: none;
+  background:
+    radial-gradient(40% 60% at 20% 20%, var(--aurora-1), transparent 70%),
+    radial-gradient(35% 55% at 80% 10%, var(--aurora-2), transparent 70%),
+    radial-gradient(40% 50% at 55% 40%, var(--aurora-3), transparent 70%);
+  filter: blur(40px);
+  animation: drift 18s ease-in-out infinite alternate;
+}
+body::after {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: .06; mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+@keyframes drift { to { transform: translate3d(4%, 6%, 0) scale(1.08); } }
+
+main, .page { max-width: 920px; margin: 0 auto; }
+
+/* scroll progress bar (needs memorable-fun.js; harmless otherwise) */
+.progress {
+  position: fixed; top: 0; left: 0; height: 2px; width: 100%; z-index: 50;
+  transform-origin: 0 50%; transform: scaleX(var(--p, 0));
+  background: linear-gradient(90deg, var(--accent), var(--ok));
+}
+
+h1, h2, h3 { font-weight: 500; letter-spacing: -0.025em; line-height: 1.2; margin: 0 0 .5em; }
+h1 {
+  font: 400 clamp(40px, 7vw, 68px)/1.04 var(--font-serif); letter-spacing: -0.025em;
+  background: linear-gradient(100deg, var(--fg) 20%, var(--accent) 55%, var(--ok) 90%);
+  background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: sheen 8s ease-in-out infinite alternate;
+}
+@keyframes sheen { to { background-position: 100% 0; } }
+h2 { font-size: 30px; margin-top: 1.6em; }
+h3 { font-size: 20px; }
+p  { color: var(--muted); margin: 0 0 1em; }
+.lede { font-size: 19px; color: var(--muted); max-width: 60ch; }
+a  { color: var(--fg); text-decoration-color: var(--line-strong); text-underline-offset: 3px; transition: text-decoration-color .2s; }
+a:hover { text-decoration-color: var(--accent); }
+em, .serif { font-family: var(--font-serif); font-style: italic; color: var(--fg); }
+mark { background: linear-gradient(transparent 55%, var(--mark) 0); color: inherit; padding: 0 .1em; }
+
+/* small uppercase tracked labels, e.g. "01", "ROUND 2", "RECOMMENDED" */
+.label {
+  font: 500 11px/1 var(--font-mono);
+  letter-spacing: .1em; text-transform: uppercase; color: var(--subtle);
+}
+.label::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+  background: currentColor; margin-right: 8px; vertical-align: 1px; opacity: .7; }
+
+/* hero header block */
+.hero { padding: 24px 0 40px; }
+.hero .label { color: var(--accent); display: block; margin-bottom: 20px; }
+
+/* entrance: children of main fade up in sequence */
+main > *, .page > * { animation: rise .7s var(--ease) both; }
+main > *:nth-child(2), .page > *:nth-child(2) { animation-delay: .06s; }
+main > *:nth-child(3), .page > *:nth-child(3) { animation-delay: .12s; }
+main > *:nth-child(4), .page > *:nth-child(4) { animation-delay: .18s; }
+main > *:nth-child(5), .page > *:nth-child(5) { animation-delay: .24s; }
+main > *:nth-child(n+6), .page > *:nth-child(n+6) { animation-delay: .3s; }
+@keyframes rise { from { opacity: 0; transform: translateY(16px); } }
+/* scroll reveal (memorable-fun.js adds .in); without JS everything stays visible */
+.js .reveal { opacity: 0; transform: translateY(18px); transition: opacity .7s var(--ease), transform .7s var(--ease); }
+.js .reveal.in { opacity: 1; transform: none; }
+
+/* cards with a cursor-follow spotlight and gradient hairline on hover */
+.card {
+  --mx: 50%; --my: 0%;
+  position: relative; isolation: isolate; overflow: hidden;
+  background: linear-gradient(180deg, var(--card-grad-a), var(--card-grad-b));
+  border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 26px; margin: 0 0 16px;
+  transition: transform .35s var(--spring), border-color .25s, box-shadow .35s;
+}
+.card::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; opacity: 0; transition: opacity .3s;
+  background: radial-gradient(360px circle at var(--mx) var(--my), var(--spot), transparent 60%);
+}
+.card:hover { border-color: var(--line-strong); transform: translateY(-3px); box-shadow: 0 18px 40px -18px var(--glow); }
+.card:hover::before { opacity: 1; }
+.card .label { display: block; margin-bottom: 12px; }
+.card > :last-child { margin-bottom: 0; }
+
+.grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.grid > .card { margin: 0; }
+
+/* big-number tiles */
+.stat .num { font: 400 52px/1 var(--font-serif); letter-spacing: -0.02em; color: var(--fg); display: block; margin: 6px 0; }
+.stat .num.accent { color: var(--accent); }
+.stat .num.ok { color: var(--ok); }
+
+.rec {
+  position: relative; border-left: 2px solid var(--accent); padding: 12px 16px; margin-top: 16px;
+  color: var(--fg); background: linear-gradient(90deg, var(--accent-soft), transparent 70%);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+.rec .label { color: var(--accent); margin-bottom: 6px; display: block; }
+
+/* callouts */
+.callout { border: 1px solid var(--line); border-left-width: 3px; border-radius: var(--radius-lg); padding: 14px 18px; margin: 0 0 16px; color: var(--fg); background: var(--surface); }
+.callout.ok   { border-left-color: var(--ok);   background: linear-gradient(90deg, var(--ok-soft), var(--surface) 60%); }
+.callout.warn { border-left-color: var(--accent); background: linear-gradient(90deg, var(--accent-soft), var(--surface) 60%); }
+.callout.bad  { border-left-color: var(--bad);  background: linear-gradient(90deg, var(--bad-soft), var(--surface) 60%); }
+
+.badge {
+  display: inline-block; padding: 3px 8px; border: 1px solid var(--line-strong);
+  border-radius: 999px; font: 500 11px/1.2 var(--font-mono);
+  letter-spacing: .1em; text-transform: uppercase; color: var(--muted);
+}
+.badge.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 33%, transparent); background: var(--ok-soft); }
+.badge.warn { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 33%, transparent); background: var(--accent-soft); }
+.badge.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 33%, transparent); background: var(--bad-soft); }
+.badge.live::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%;
+  background: currentColor; animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .25; transform: scale(.7); } }
+
+.btn {
+  position: relative; font: 500 12px/1 var(--font-mono); letter-spacing: .1em; text-transform: uppercase;
+  color: var(--ink-on-fg); background: var(--fg); border: 0; border-radius: 999px;
+  padding: 12px 18px; cursor: pointer;
+  transition: transform .25s var(--spring), box-shadow .25s, background .2s;
+}
+.btn:hover { transform: translateY(-2px) scale(1.03); background: var(--accent); box-shadow: 0 10px 28px -8px var(--glow-strong); }
+.btn:active { transform: scale(.95); }
+.btn.ghost { background: transparent; color: var(--fg); border: 1px solid var(--line-strong); }
+.btn.ghost:hover { background: var(--hover-wash); box-shadow: none; border-color: var(--accent); }
+.btn:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+kbd { font: 500 12px var(--font-mono); padding: 2px 7px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 6px; background: var(--surface-2); }
+
+/* forms: radio cards, text inputs */
+label.option {
+  display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; margin-bottom: 8px; cursor: pointer;
+  border: 1px solid var(--line); border-radius: var(--radius-lg); color: var(--muted);
+  transition: border-color .2s, background .2s, transform .25s var(--spring), color .2s;
+}
+label.option:hover { border-color: var(--line-strong); transform: translateX(4px); color: var(--fg); }
+label.option:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--fg); }
+input[type=radio], input[type=checkbox] {
+  appearance: none; flex: none; width: 18px; height: 18px; margin: 3px 0 0; cursor: pointer;
+  border: 1.5px solid var(--line-strong); border-radius: 50%; display: grid; place-content: center;
+  transition: border-color .2s, transform .25s var(--spring);
+}
+input[type=checkbox] { border-radius: 5px; }
+input[type=radio]::after, input[type=checkbox]::after { content: ""; width: 8px; height: 8px; border-radius: inherit; background: var(--accent); transform: scale(0); transition: transform .25s var(--spring); }
+input[type=radio]:checked, input[type=checkbox]:checked { border-color: var(--accent); }
+input[type=radio]:checked::after, input[type=checkbox]:checked::after { transform: scale(1); }
+textarea, input[type=text], input[type=search] {
+  width: 100%; font: 400 15px/1.5 var(--font-sans); color: var(--fg);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 12px 14px;
+  transition: border-color .2s, box-shadow .2s;
+}
+textarea:focus, input[type=text]:focus, input[type=search]:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+::placeholder { color: var(--subtle); }
+
+/* collapsible sections */
+details { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); margin: 0 0 12px; overflow: hidden; transition: border-color .2s; }
+details[open] { border-color: var(--line-strong); }
+summary { cursor: pointer; padding: 14px 18px; font-weight: 500; list-style: none; display: flex; align-items: center; gap: 10px; }
+summary::-webkit-details-marker { display: none; }
+summary::before { content: "+"; font: 500 16px var(--font-mono); color: var(--accent); width: 1ch; transition: transform .3s var(--spring); }
+details[open] > summary::before { transform: rotate(135deg); }
+details > :not(summary) { padding: 0 18px 16px; }
+
+pre, code { font-family: var(--font-mono); font-size: 13.5px; }
+pre {
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius-lg); padding: 16px; overflow-x: auto; color: var(--fg);
+}
+code { color: var(--fg); }
+:not(pre) > code { background: var(--surface-2); padding: 2px 6px; border-radius: 6px; }
+pre { position: relative; }
+.copy { position: absolute; top: 8px; right: 8px; padding: 6px 10px; font-size: 10px; }
+
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th { text-align: left; font: 500 11px/1 var(--font-mono); letter-spacing: .1em;
+     text-transform: uppercase; color: var(--subtle); }
+th, td { padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tbody tr { transition: background .2s; }
+tbody tr:hover { background: var(--row-wash); }
+
+hr { border: 0; height: 1px; background: linear-gradient(90deg, transparent, var(--line-strong), transparent); margin: 40px 0; }
+
+/* click confetti dots (spawned by memorable-fun.js) */
+.pop { position: fixed; width: 8px; height: 8px; border-radius: 50%; pointer-events: none; z-index: 99; animation: pop .8s var(--ease) forwards; }
+@keyframes pop { to { transform: translate(var(--dx), var(--dy)) scale(0); opacity: 0; } }
+
+:where(.grid, .flex) > * { min-width: 0; }
+:where(p, h1, h2, h3, li, td, th) { overflow-wrap: anywhere; }
+:where(img, svg, video) { max-width: 100%; height: auto; }
+
+@media (max-width: 640px) { body { padding: 40px 16px 72px; } .card { padding: 20px; } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .js .reveal { opacity: 1; transform: none; }
+}
+
+/* Theme toggle button: see SKILL.md "Theme toggle" for the markup. */
+.theme-toggle {
+  position: fixed; top: 14px; right: 16px; z-index: 50;
+  font: 500 11px/1 var(--font-mono); letter-spacing: .1em; text-transform: uppercase;
+  color: var(--muted); background: var(--surface); border: 1px solid var(--line-strong);
+  border-radius: 999px; padding: 9px 12px; cursor: pointer;
+}
+.theme-toggle:hover { color: var(--fg); border-color: var(--accent); }
+</style><style>
+.dg{width:100%;height:auto;display:block;margin:14px 0}
+.dg .n rect,.dg .n polygon{fill:var(--surface);stroke:var(--line-strong)}
+.dg .na rect{fill:var(--surface-2);stroke:var(--line-strong)}
+.dg .nh rect{fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.4}
+.dg .k rect{fill:var(--surface);stroke:var(--fg);stroke-width:1.6}
+.dg .x rect{fill:var(--surface);stroke:var(--line-strong);stroke-dasharray:5 3}
+.dg .t{fill:var(--fg);font:500 12px var(--font-sans)}
+.dg .s{fill:var(--muted);font:10px var(--font-mono)}
+.dg .el{fill:var(--muted);font:11px var(--font-sans)}
+.dg .lt{fill:var(--accent);font:600 10.5px var(--font-mono);letter-spacing:.04em}
+.dg .e{fill:none;stroke:var(--subtle);stroke-width:1.3}
+.dg .rg rect{fill:none;stroke:var(--line-strong);stroke-dasharray:4 4}
+.dg .rl{fill:var(--subtle);font:600 10.5px var(--font-mono);letter-spacing:.04em}
+.dg .ll{stroke:var(--line-strong);stroke-dasharray:3 4}
+.dg .loop{fill:none;stroke:var(--accent);stroke-dasharray:5 4}
+.dg .ax{stroke:var(--fg)} .dg .win{fill:var(--ok-soft)} .dg .dot{fill:var(--accent)}
+.dg .x2 rect{fill:var(--surface-2);stroke:var(--line)} .dg .strike{stroke:var(--bad);stroke-width:1.5}
+.fig{margin-top:16px}.fig .q{color:var(--muted)}.fig .notes{color:var(--muted);font-size:14px}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--muted)}
+.legend i{display:inline-block;width:14px;height:10px;border-radius:2px;margin-right:6px;vertical-align:middle;border:1px solid var(--line-strong)}
+</style></head><body>
+<button class="theme-toggle" type="button" onclick="(function(){var r=document.documentElement,d=r.dataset.theme==='dark'?'light':'dark';r.dataset.theme=d;try{localStorage.setItem('lavish-theme',d)}catch(e){}})()">Light / Dark</button>
+<style>
+.wrap{max-width:960px;margin:0 auto;padding:48px 16px 96px}
+.stack{display:grid;gap:6px;margin:16px 0}
+.layer{display:grid;grid-template-columns:150px minmax(0,1fr);gap:12px;border:1px solid var(--line);border-radius:var(--radius-sm);padding:10px 12px;background:var(--surface)}
+.layer b{font-family:var(--font-mono);font-size:12px}
+.flow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:12px 0}
+.chip{font-family:var(--font-mono);font-size:12px;border:1px solid var(--line-strong);border-radius:999px;padding:3px 10px;background:var(--surface)}
+.chip.h{border-color:var(--accent);color:var(--accent)}
+.arrow{color:var(--subtle)}
+.phase{margin-top:20px}
+.phase h3{margin:4px 0 8px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+table{width:100%;border-collapse:collapse}
+td,th{vertical-align:top;padding:6px 8px;border-bottom:1px solid var(--line);text-align:left}
+section{margin-top:40px}
+#r4 td{overflow-wrap:normal;word-break:normal}
+#r4 td:first-child{white-space:nowrap;padding-right:16px}
+@media (max-width:640px){#r4 td:first-child{white-space:normal;padding-right:8px}#r4 table{font-size:13px}.layer{grid-template-columns:1fr}.layer code,.wrap p code,.wrap li code{overflow-wrap:anywhere}}
+</style>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--subtle)"/></marker></defs></svg><main class="wrap">
+<div class="hero">
+<span class="label">IMPLEMENTATION PLAN · POC</span>
+<h1>Agentic <em>Software Factory</em></h1>
+<p class="lede">A Jira-driven agent team (PM, TPM, Lead/Foreman, Dev, QA, E2E, Perf, Security), designed around Zach Lloyd's (Warp) layer stack: defined as code, recorded, scored, benchmarked and self-improving. It runs locally on your Mac as a proof of concept for a presentation.</p>
+<div class="grid" style="margin-top:16px">
+<div class="stat"><div class="num">8</div>phases (0–7)</div>
+<div class="stat"><div class="num">~6–7</div>weeks, 1 engineer with Claude Code (rough)</div>
+<div class="stat"><div class="num">$15 / $30</div>soft / hard budget per ticket</div>
+<div class="stat"><div class="num">51</div>decisions settled (5 added in Round 4)</div>
+</div>
+</div>
+
+<section>
+<span class="label">01 · ARCHITECTURE</span>
+<h2>The factory stack, adapted from Warp</h2>
+<div class="stack">
+<div class="layer"><b>06 ACCESS</b><span>Jira poller (no tokens) · GitHub PRs through gh · factory MCP server + CLI (start, status, steer, report, benchmark) · macOS notifications</span></div>
+<div class="layer"><b>05 ORCHESTRATION</b><span>Python orchestrator running <code>stages/blueprint.yaml</code> as an enforced state graph · Lead/Foreman decides only where the graph offers a choice · rework loops ≤3 · live steering and handoff</span></div>
+<div class="layer"><b>04 IMPROVEMENT</b><span>Metrics (cost per merged PR, revert rate, human touches per PR, cycle-time stages) · 6 scorers · benchmarks per stage · retro → lessons · improver agent opens PRs against the factory repo</span></div>
+<div class="layer"><b>03 INFERENCE</b><span>Harness interface: Claude Agent SDK (default) and Claude Code headless · model per stage in <code>agents/*.yaml</code> · Opus / Sonnet / Haiku as the starting tiers, changed by benchmark results</span></div>
+<div class="layer"><b>02 COMPUTE</b><span>One Docker container per ticket from a pinned image · git worktree mounted in · network limited to an allowlist · no host secrets · Playwright video and screenshots</span></div>
+<div class="layer"><b>01 DATA &amp; CONTEXT</b><span>SQLite (state, runs, usage, scores) · <code>runs/&lt;ticket&gt;/&lt;agent&gt;/&lt;attempt&gt;/</code> transcripts and artifacts (kept 90 days) · sqlite-vec lessons with local fastembed embeddings · graphify code graph</span></div>
+<div class="layer"><b>00 FACTORY AS CODE</b><span><code>factory.yaml</code> · agents/ · stages/ · skills/ · scorers/ · benchmarks/ · automations/ · runners/ · self-improvement/, all versioned in git</span></div>
+</div>
+
+<h3>Blueprint (ticket state graph)</h3>
+<div class="flow">
+<span class="chip">intake</span><span class="arrow">→</span><span class="chip">clarify</span><span class="arrow">⇄</span><span class="chip h">awaiting-creator</span><span class="arrow">→</span><span class="chip">spec</span><span class="arrow">→</span><span class="chip h">awaiting-approval (/approve)</span><span class="arrow">→</span><span class="chip">plan</span><span class="arrow">→</span><span class="chip h">awaiting-plan-approval (trust-gated)</span><span class="arrow">→</span><span class="chip">implement</span><span class="arrow">→</span><span class="chip">verify [qa · e2e · perf · security]</span><span class="arrow">→</span><span class="chip">report</span><span class="arrow">→</span><span class="chip">pr</span><span class="arrow">→</span><span class="chip h">awaiting-review</span><span class="arrow">→</span><span class="chip">done</span><span class="arrow">→</span><span class="chip">monitor (14d)</span>
+</div>
+<p style="color:var(--muted)">From any state: <span class="chip">blocked</span> (72h with no reply) · <span class="chip">escalated</span> (3 Q&amp;A rounds or 3 failed rework loops) · <span class="chip">over-budget</span>. If verification fails, the ticket goes back to implement with only the failing evidence. <span style="color:var(--accent)">Amber</span> = a human acts.</p>
+
+<h3>Agent roster</h3>
+<table><thead><tr><th>Agent</th><th>Starting model</th><th>Job</th><th>Tools / skills (from the registry)</th></tr></thead><tbody>
+<tr><td>PM</td><td>Sonnet 5.5</td><td>Reads the ticket, drafts questions about business ambiguity, writes the Given/When/Then spec</td><td>brevity · lessons</td></tr>
+<tr><td>TPM</td><td>Sonnet 5.5</td><td>Checks technical feasibility and edge cases, adds technical questions, estimates size and rejects oversized tickets</td><td>graphify (query) · brevity</td></tr>
+<tr><td>Lead / Foreman</td><td>Opus 5.5</td><td>Plans subtasks, assigns them, decides at graph branch points, enforces the budget, writes the <b>only</b> final report, runs the retro</td><td>graphify · lessons · run store (read)</td></tr>
+<tr><td>Dev (1–2 in parallel)</td><td>Opus 5.5</td><td>Implements in its own worktree, writes tests first, reviews its own diff</td><td>graphify · tdd · self-review · Context7</td></tr>
+<tr><td>QA</td><td>Sonnet 5.5</td><td>Runs the tests mapped to each acceptance criterion, adds missing ones, reports per criterion</td><td>pytest / vitest runners</td></tr>
+<tr><td>E2E</td><td>Sonnet 5.5</td><td>Writes and runs Playwright specs and records video; uses Playwright MCP only for debugging</td><td>Playwright MCP</td></tr>
+<tr><td>Perf</td><td>Sonnet 5.5</td><td>Locust, bundle size and Lighthouse on main vs the branch; fails anything more than 10% worse</td><td>locust · lhci</td></tr>
+<tr><td>Security</td><td>Sonnet 5.5</td><td>Security review of the diff</td><td>security-review skill</td></tr>
+<tr><td>Pattern Analyst <i>(R4)</i></td><td>Sonnet 5.5</td><td>Runs after graphify; mines the repo's conventions into <code>patterns.toon</code>, checks the plan and diff against them</td><td>graphify · agent-ready index</td></tr>
+<tr><td>Red Team ×3 <i>(R4)</i></td><td>Opus 5.5 / Sonnet 5.5</td><td>A separate team: Recon, Exploit and Triage. Tries to break into the <b>whole system</b> on an isolated staging copy. A successful break-in files a critical bug right away.</td><td>semgrep · trivy · nuclei · ZAP · Playwright · Firecrawl</td></tr>
+<tr><td>Scorers ×6</td><td>Haiku 5.5</td><td>Grade completed runs from condensed transcripts</td><td>run store (read)</td></tr>
+<tr><td>Improver</td><td>Opus 5.5</td><td>Groups low scores and failures, opens PRs against the factory repo</td><td>factory repo (write through PR only)</td></tr>
+</tbody></table>
+</section>
+
+<section>
+<span class="label">02 · DIAGRAMS</span>
+<h2>How the system works, step by step</h2><p style="color:var(--muted)">Each figure answers one question, in order: the parts, a ticket's path, the team, the clarification loop, the build loop, then how it learns, evaluates, benchmarks, saves tokens and stays secure.</p><div class="legend"><span><i style="background:var(--accent-soft);border-color:var(--accent)"></i>human</span><span><i style="background:var(--surface-2)"></i>LLM agent</span><span><i style="border:1.6px solid var(--fg)"></i>core / Lead</span><span><i style="border-style:dashed"></i>external service</span><span><i></i>code / storage</span></div><div class="card fig"><span class="label">FIG 1</span><h3>System architecture</h3><p class="q"><b>What are the parts and how do they talk?</b> Everything runs on your Mac except Jira, GitHub and the Anthropic API. Agents never call Jira or GitHub themselves. Only the orchestrator does, in code, so no tokens are spent on tool schemas.</p><svg id="f1" viewBox="0 0 960 560" class="dg" role="img" aria-label="System architecture"><title>System architecture</title><g id="f1-host" class="rg"><title>YOUR MAC · factory host</title><rect x="220" y="20" width="540" height="530" rx="10"/><text x="230" y="36" class="rl">YOUR MAC · factory host</text></g><g id="f1-creator" class="nh"><title>Ticket creator</title><rect x="20" y="40" width="170" height="50" rx="6"/><text x="105.0" y="59.0" text-anchor="middle" class="t">Ticket creator</text><text x="105.0" y="75.0" text-anchor="middle" class="s">human</text></g><g id="f1-jira" class="x"><title>Jira Cloud</title><rect x="20" y="130" width="170" height="50" rx="6"/><text x="105.0" y="149.0" text-anchor="middle" class="t">Jira Cloud</text><text x="105.0" y="165.0" text-anchor="middle" class="s">FACT project</text></g><g id="f1-gh" class="x"><title>GitHub</title><rect x="20" y="300" width="170" height="50" rx="6"/><text x="105.0" y="319.0" text-anchor="middle" class="t">GitHub</text><text x="105.0" y="335.0" text-anchor="middle" class="s">pilot repo · CI</text></g><g id="f1-rev" class="nh"><title>PR reviewer</title><rect x="20" y="390" width="170" height="50" rx="6"/><text x="105.0" y="409.0" text-anchor="middle" class="t">PR reviewer</text><text x="105.0" y="425.0" text-anchor="middle" class="s">human</text></g><g id="f1-you" class="nh"><title>You / Claude Code</title><rect x="20" y="480" width="170" height="50" rx="6"/><text x="105.0" y="499.0" text-anchor="middle" class="t">You / Claude Code</text><text x="105.0" y="515.0" text-anchor="middle" class="s">operator</text></g><g id="f1-poll" class="n"><title>Jira poller</title><rect x="240" y="50" width="180" height="50" rx="6"/><text x="330.0" y="69.0" text-anchor="middle" class="t">Jira poller</text><text x="330.0" y="85.0" text-anchor="middle" class="s">code only · 0 tokens</text></g><g id="f1-orch" class="k"><title>Orchestrator</title><rect x="450" y="50" width="290" height="50" rx="6"/><text x="595.0" y="69.0" text-anchor="middle" class="t">Orchestrator</text><text x="595.0" y="85.0" text-anchor="middle" class="s">enforces blueprint · budgets</text></g><g id="f1-harn" class="n"><title>Harness interface</title><rect x="450" y="140" width="290" height="50" rx="6"/><text x="595.0" y="159.0" text-anchor="middle" class="t">Harness interface</text><text x="595.0" y="175.0" text-anchor="middle" class="s">Agent SDK | Claude Code -p</text></g><g id="f1-team" class="na"><title>Agent team</title><rect x="450" y="230" width="290" height="60" rx="6"/><text x="595.0" y="254.0" text-anchor="middle" class="t">Agent team</text><text x="595.0" y="270.0" text-anchor="middle" class="s">PM·TPM·Lead·Dev·QA·E2E·Perf·Sec</text></g><g id="f1-sbx" class="n"><title>Docker sandbox / ticket</title><rect x="450" y="330" width="290" height="60" rx="6"/><text x="595.0" y="354.0" text-anchor="middle" class="t">Docker sandbox / ticket</text><text x="595.0" y="370.0" text-anchor="middle" class="s">worktree · tests · browsers</text></g><g id="f1-db" class="n"><title>SQLite</title><rect x="240" y="140" width="180" height="50" rx="6"/><text x="330.0" y="159.0" text-anchor="middle" class="t">SQLite</text><text x="330.0" y="175.0" text-anchor="middle" class="s">state · runs · usage · scores</text></g><g id="f1-vec" class="n"><title>Lessons</title><rect x="240" y="230" width="180" height="50" rx="6"/><text x="330.0" y="249.0" text-anchor="middle" class="t">Lessons</text><text x="330.0" y="265.0" text-anchor="middle" class="s">sqlite-vec · fastembed</text></g><g id="f1-runs" class="n"><title>runs/ archive</title><rect x="240" y="320" width="180" height="50" rx="6"/><text x="330.0" y="339.0" text-anchor="middle" class="t">runs/ archive</text><text x="330.0" y="355.0" text-anchor="middle" class="s">transcripts · artifacts</text></g><g id="f1-graph" class="n"><title>graphify graph</title><rect x="240" y="410" width="180" height="50" rx="6"/><text x="330.0" y="429.0" text-anchor="middle" class="t">graphify graph</text><text x="330.0" y="445.0" text-anchor="middle" class="s">pilot code structure</text></g><g id="f1-con" class="n"><title>Console</title><rect x="450" y="440" width="135" height="50" rx="6"/><text x="517.5" y="459.0" text-anchor="middle" class="t">Console</text><text x="517.5" y="475.0" text-anchor="middle" class="s">Runs · Blueprint · Dash</text></g><g id="f1-mcp" class="n"><title>Factory MCP</title><rect x="605" y="440" width="135" height="50" rx="6"/><text x="672.5" y="459.0" text-anchor="middle" class="t">Factory MCP</text><text x="672.5" y="475.0" text-anchor="middle" class="s">+ CLI</text></g><g id="f1-repo" class="k"><title>Factory repo</title><rect x="780" y="40" width="165" height="70" rx="6"/><text x="862.5" y="69.0" text-anchor="middle" class="t">Factory repo</text><text x="862.5" y="85.0" text-anchor="middle" class="s">factory.yaml + folders</text></g><g id="f1-llm" class="x"><title>Anthropic API</title><rect x="780" y="140" width="165" height="60" rx="6"/><text x="862.5" y="164.0" text-anchor="middle" class="t">Anthropic API</text><text x="862.5" y="180.0" text-anchor="middle" class="s">Opus · Sonnet · Haiku</text></g><g id="f1-pkg" class="x"><title>Package registries</title><rect x="780" y="335" width="165" height="50" rx="6"/><text x="862.5" y="354.0" text-anchor="middle" class="t">Package registries</text><text x="862.5" y="370.0" text-anchor="middle" class="s">allowlisted egress</text></g><path d="M105,90 L105,130" class="e" marker-end="url(#ah)"/><text x="150" y="115" text-anchor="middle" class="el">assigns</text><path d="M190,155 L240,85" class="e" marker-end="url(#ah)"/><text x="196" y="105" text-anchor="start" class="el">JQL</text><path d="M420,75 L450,75" class="e" marker-end="url(#ah)"/><path d="M780,75 L740,75" class="e" marker-end="url(#ah)"/><path d="M595,100 L595,140" class="e" marker-end="url(#ah)"/><path d="M740,165 L780,165" class="e" marker-end="url(#ah)"/><path d="M595,190 L595,230" class="e" marker-end="url(#ah)"/><path d="M595,290 L595,330" class="e" marker-end="url(#ah)"/><text x="640" y="316" text-anchor="middle" class="el">tool exec</text><path d="M740,360 L780,360" class="e" marker-end="url(#ah)"/><path d="M450,165 L420,165" class="e" marker-end="url(#ah)"/><path d="M450,255 L420,255" class="e" marker-end="url(#ah)"/><path d="M450,350 L420,345" class="e" marker-end="url(#ah)"/><path d="M450,380 L420,430" class="e" marker-end="url(#ah)"/><path d="M470,50 L470,8 L200,8 L170,130" class="e" marker-end="url(#ah)"/><text x="330" y="20" text-anchor="middle" class="el">comments · status</text><path d="M450,95 L430,120 L430,290 L190,320" class="e" marker-end="url(#ah)"/><text x="300" y="300" text-anchor="middle" class="el">PR + report</text><path d="M105,350 L105,390" class="e" marker-end="url(#ah)"/><text x="150" y="375" text-anchor="middle" class="el">reviews</text><path d="M190,505 L605,505 L650,490" class="e" marker-end="url(#ah)"/><text x="320" y="522" text-anchor="middle" class="el">steer · start · status</text></svg><div class="notes"><ul><li>Arrows between the harness and the left column: it records runs into SQLite and runs/, pulls the top-k lessons, and queries the code graph.</li><li><b>Amber</b> = humans · <b>tinted</b> = LLM agents · <b>dark border</b> = the core (orchestrator and factory repo).</li><li>The factory repo is the single source of truth (layer 00). Changing it changes the factory.</li><li>Every agent call goes through the harness, which records the transcript, usage and cost automatically.</li></ul></div></div>
+<div class="card fig"><span class="label">FIG 2</span><h3>Ticket lifecycle (the blueprint)</h3><p class="q"><b>What path does a ticket take?</b> This is <code>stages/blueprint.yaml</code>, a declared state graph like Warp's. Amber states wait on a human. Everything else is automatic.</p><svg id="f2" viewBox="0 0 960 345" class="dg" role="img" aria-label="Ticket lifecycle"><title>Ticket lifecycle</title><g id="f2-intake" class="n"><title>intake</title><rect x="20" y="40" width="140" height="44" rx="6"/><text x="90.0" y="66.0" text-anchor="middle" class="t">intake</text></g><g id="f2-clarify" class="na"><title>clarify</title><rect x="175" y="40" width="140" height="44" rx="6"/><text x="245.0" y="66.0" text-anchor="middle" class="t">clarify</text></g><g id="f2-spec" class="na"><title>spec</title><rect x="330" y="40" width="140" height="44" rx="6"/><text x="400.0" y="66.0" text-anchor="middle" class="t">spec</text></g><g id="f2-appr" class="nh"><title>awaiting approval</title><rect x="485" y="40" width="140" height="44" rx="6"/><text x="555.0" y="66.0" text-anchor="middle" class="t">awaiting approval</text></g><g id="f2-plan" class="na"><title>plan</title><rect x="640" y="40" width="140" height="44" rx="6"/><text x="710.0" y="66.0" text-anchor="middle" class="t">plan</text></g><g id="f2-impl" class="na"><title>implement</title><rect x="795" y="40" width="140" height="44" rx="6"/><text x="865.0" y="66.0" text-anchor="middle" class="t">implement</text></g><path d="M160,62 L175,62" class="e" marker-end="url(#ah)"/><path d="M315,62 L330,62" class="e" marker-end="url(#ah)"/><path d="M470,62 L485,62" class="e" marker-end="url(#ah)"/><path d="M625,62 L640,62" class="e" marker-end="url(#ah)"/><path d="M780,62 L795,62" class="e" marker-end="url(#ah)"/><g id="f2-await" class="nh"><title>awaiting creator</title><rect x="175" y="140" width="140" height="44" rx="6"/><text x="245.0" y="156.0" text-anchor="middle" class="t">awaiting creator</text><text x="245.0" y="172.0" text-anchor="middle" class="s">reminder 24h</text></g><path d="M230,84 L230,140" class="e" marker-end="url(#ah)"/><text x="214" y="115" text-anchor="middle" class="el">Qs</text><path d="M260,140 L260,84" class="e" marker-end="url(#ah)"/><text x="290" y="115" text-anchor="middle" class="el">reply</text><path d="M555,40 L555,20 L400,20 L400,40" class="e" marker-end="url(#ah)"/><text x="478" y="14" text-anchor="middle" class="el">feedback → revise</text><g id="f2-verify" class="na"><title>verify ×4</title><rect x="795" y="240" width="140" height="44" rx="6"/><text x="865.0" y="266.0" text-anchor="middle" class="t">verify ×4</text></g><g id="f2-report" class="na"><title>report</title><rect x="640" y="240" width="140" height="44" rx="6"/><text x="710.0" y="266.0" text-anchor="middle" class="t">report</text></g><g id="f2-pr" class="n"><title>pull request</title><rect x="485" y="240" width="140" height="44" rx="6"/><text x="555.0" y="266.0" text-anchor="middle" class="t">pull request</text></g><g id="f2-review" class="nh"><title>awaiting review</title><rect x="330" y="240" width="140" height="44" rx="6"/><text x="400.0" y="266.0" text-anchor="middle" class="t">awaiting review</text></g><g id="f2-done" class="n"><title>done</title><rect x="175" y="240" width="140" height="44" rx="6"/><text x="245.0" y="266.0" text-anchor="middle" class="t">done</text></g><g id="f2-mon" class="n"><title>monitor 14d</title><rect x="20" y="240" width="140" height="44" rx="6"/><text x="90.0" y="266.0" text-anchor="middle" class="t">monitor 14d</text></g><path d="M795,262 L780,262" class="e" marker-end="url(#ah)"/><path d="M640,262 L625,262" class="e" marker-end="url(#ah)"/><path d="M485,262 L470,262" class="e" marker-end="url(#ah)"/><path d="M330,262 L315,262" class="e" marker-end="url(#ah)"/><path d="M175,262 L160,262" class="e" marker-end="url(#ah)"/><path d="M865,84 L865,240" class="e" marker-end="url(#ah)"/><text x="885" y="165" text-anchor="middle" class="el">diff</text><path d="M820,240 L820,84" class="e" marker-end="url(#ah)"/><text x="790" y="165" text-anchor="middle" class="el">fail ≤3</text><text x="20" y="312" text-anchor="start" class="el">Any state can go to: blocked (72h with no reply) · escalated (3 Q&amp;A rounds or 3 failed loops) · over-budget ($30 hard limit).</text><text x="20" y="330" text-anchor="start" class="el">The orchestrator rejects any transition not declared in stages/blueprint.yaml.</text></svg><div class="notes"><ul><li>Two human gates before money is spent on code: answering the questions, then <code>/approve</code> on the spec.</li><li>The Stage Transition Compliance scorer checks every run against this graph.</li></ul></div></div>
+<div class="card fig"><span class="label">FIG 3</span><h3>Agent team and reporting lines</h3><p class="q"><b>Who reports to whom, and what do they hand over?</b> A hub-and-spoke model: every specialist reports to the Lead, and the Lead alone writes the final report.</p><svg id="f3" viewBox="0 0 960 400" class="dg" role="img" aria-label="Agent team"><title>Agent team</title><g id="f3-lead" class="k"><title>Lead / Foreman</title><rect x="380" y="20" width="200" height="56" rx="6"/><text x="480.0" y="42.0" text-anchor="middle" class="t">Lead / Foreman</text><text x="480.0" y="58.0" text-anchor="middle" class="s">Opus · plans · decides · reports</text></g><g id="f3-gc" class="rg"><title>CLARIFY</title><rect x="10" y="130" width="235" height="90" rx="10"/><text x="20" y="146" class="rl">CLARIFY</text></g><g id="f3-pm" class="na"><title>PM</title><rect x="20" y="155" width="100" height="50" rx="6"/><text x="70.0" y="174.0" text-anchor="middle" class="t">PM</text><text x="70.0" y="190.0" text-anchor="middle" class="s">Sonnet</text></g><g id="f3-tpm" class="na"><title>TPM</title><rect x="135" y="155" width="100" height="50" rx="6"/><text x="185.0" y="174.0" text-anchor="middle" class="t">TPM</text><text x="185.0" y="190.0" text-anchor="middle" class="s">Sonnet</text></g><g id="f3-gb" class="rg"><title>BUILD</title><rect x="300" y="130" width="200" height="90" rx="10"/><text x="310" y="146" class="rl">BUILD</text></g><g id="f3-dev" class="na"><title>Dev</title><rect x="310" y="155" width="85" height="50" rx="6"/><text x="352.5" y="174.0" text-anchor="middle" class="t">Dev</text><text x="352.5" y="190.0" text-anchor="middle" class="s">Opus</text></g><g id="f3-dev2" class="na"><title>Dev 2</title><rect x="405" y="155" width="85" height="50" rx="6"/><text x="447.5" y="174.0" text-anchor="middle" class="t">Dev 2</text><text x="447.5" y="190.0" text-anchor="middle" class="s">if parallel</text></g><g id="f3-gv" class="rg"><title>VERIFY (parallel)</title><rect x="530" y="130" width="425" height="90" rx="10"/><text x="540" y="146" class="rl">VERIFY (parallel)</text></g><g id="f3-qa" class="na"><title>QA</title><rect x="540" y="155" width="95" height="50" rx="6"/><text x="587.5" y="174.0" text-anchor="middle" class="t">QA</text><text x="587.5" y="190.0" text-anchor="middle" class="s">Sonnet</text></g><g id="f3-e2e" class="na"><title>E2E</title><rect x="645" y="155" width="95" height="50" rx="6"/><text x="692.5" y="174.0" text-anchor="middle" class="t">E2E</text><text x="692.5" y="190.0" text-anchor="middle" class="s">Sonnet</text></g><g id="f3-perf" class="na"><title>Perf</title><rect x="750" y="155" width="95" height="50" rx="6"/><text x="797.5" y="174.0" text-anchor="middle" class="t">Perf</text><text x="797.5" y="190.0" text-anchor="middle" class="s">Sonnet</text></g><g id="f3-sec" class="na"><title>Security</title><rect x="855" y="155" width="95" height="50" rx="6"/><text x="902.5" y="174.0" text-anchor="middle" class="t">Security</text><text x="902.5" y="190.0" text-anchor="middle" class="s">Sonnet</text></g><path d="M380,40 L128,40 L128,130" class="e" marker-end="url(#ah)"/><text x="250" y="34" text-anchor="middle" class="el">ticket + lessons</text><path d="M150,130 L150,60 L380,60" class="e" marker-end="url(#ah)"/><text x="265" y="54" text-anchor="middle" class="el">spec.md</text><path d="M450,76 L410,130" class="e" marker-end="url(#ah)"/><text x="400" y="104" text-anchor="end" class="el">plan.json</text><path d="M500,190 L530,190" class="e" marker-end="url(#ah)"/><text x="503" y="236" text-anchor="start" class="el">diff →</text><path d="M742,130 L742,48 L580,48" class="e" marker-end="url(#ah)"/><text x="665" y="42" text-anchor="middle" class="el">*-report.json</text><path d="M510,76 L510,110 L410,110 L410,130" class="e" marker-end="url(#ah)"/><text x="455" y="124" text-anchor="start" class="el">evidence on fail</text><g id="f3-rep" class="k"><title>report.md + report.json</title><rect x="300" y="270" width="360" height="56" rx="6"/><text x="480.0" y="292.0" text-anchor="middle" class="t">report.md + report.json</text><text x="480.0" y="308.0" text-anchor="middle" class="s">written by the Lead only · attached to the PR</text></g><g id="f3-orc" class="n"><title>Orchestrator (code)</title><rect x="20" y="270" width="240" height="56" rx="6"/><text x="140.0" y="292.0" text-anchor="middle" class="t">Orchestrator (code)</text><text x="140.0" y="308.0" text-anchor="middle" class="s">the only writer to Jira and GitHub</text></g><path d="M300,298 L260,298" class="e" marker-end="url(#ah)"/><g id="f3-obs" class="n"><title>Scorers + Improver</title><rect x="700" y="270" width="250" height="56" rx="6"/><text x="825.0" y="292.0" text-anchor="middle" class="t">Scorers + Improver</text><text x="825.0" y="308.0" text-anchor="middle" class="s">watch every run (Fig 6–7)</text></g><text x="20" y="370" text-anchor="start" class="el">Arrows carry typed files (pydantic schemas), never chat history. Each agent starts with fresh context, so its cost is bounded.</text></svg><div class="notes"><ul><li>PM handles business ambiguity. TPM handles feasibility, edge cases and size, using the graphify code graph.</li><li>Dev agents run in parallel only when plan.json has independent subtasks, each in its own worktree.</li></ul></div></div>
+<div class="card fig"><span class="label">FIG 4</span><h3>Clarification loop</h3><p class="q"><b>How do the agents get clarity from the ticket creator?</b> All Jira traffic goes through the orchestrator. Agents return JSON and the orchestrator posts one short, numbered comment.</p><svg id="f4" viewBox="0 0 960 470" class="dg" role="img" aria-label="Clarification sequence"><title>Clarification sequence</title><g id="f4-lCreator" class="nh"><title>Creator</title><rect x="15" y="15" width="130" height="36" rx="6"/><text x="80.0" y="37.0" text-anchor="middle" class="t">Creator</text></g><line x1="80" y1="51" x2="80" y2="455" class="ll"/><g id="f4-lJira" class="x"><title>Jira</title><rect x="185" y="15" width="130" height="36" rx="6"/><text x="250.0" y="37.0" text-anchor="middle" class="t">Jira</text></g><line x1="250" y1="51" x2="250" y2="455" class="ll"/><g id="f4-lOrchestrator" class="k"><title>Orchestrator</title><rect x="375" y="15" width="130" height="36" rx="6"/><text x="440.0" y="37.0" text-anchor="middle" class="t">Orchestrator</text></g><line x1="440" y1="51" x2="440" y2="455" class="ll"/><g id="f4-lPM" class="na"><title>PM</title><rect x="565" y="15" width="130" height="36" rx="6"/><text x="630.0" y="37.0" text-anchor="middle" class="t">PM</text></g><line x1="630" y1="51" x2="630" y2="455" class="ll"/><g id="f4-lTPM" class="na"><title>TPM</title><rect x="755" y="15" width="130" height="36" rx="6"/><text x="820.0" y="37.0" text-anchor="middle" class="t">TPM</text></g><line x1="820" y1="51" x2="820" y2="455" class="ll"/><path d="M80,80 L246,80" class="e" marker-end="url(#ah)"/><text x="165.0" y="74" text-anchor="middle" class="el">assign to Factory Bot</text><path d="M440,110 L254,110" class="e" marker-end="url(#ah)"/><text x="345.0" y="104" text-anchor="middle" class="el">JQL poll every 3 min</text><path d="M250,135 L436,135" class="e" marker-end="url(#ah)"/><text x="345.0" y="129" text-anchor="middle" class="el">new or changed ticket</text><rect x="40" y="150" width="900" height="200" rx="8" class="loop"/><text x="50" y="166" text-anchor="start" class="lt">loop · at most 3 rounds</text><path d="M440,185 L626,185" class="e" marker-end="url(#ah)"/><text x="535.0" y="179" text-anchor="middle" class="el">ticket + top-k lessons</text><path d="M630,210 L816,210" class="e" marker-end="url(#ah)"/><text x="725.0" y="204" text-anchor="middle" class="el">draft questions</text><path d="M820,235 L634,235" class="e" marker-end="url(#ah)"/><text x="725.0" y="229" text-anchor="middle" class="el">technical questions + size</text><path d="M630,260 L444,260" class="e" marker-end="url(#ah)"/><text x="535.0" y="254" text-anchor="middle" class="el">questions.json (≤5)</text><path d="M440,285 L254,285" class="e" marker-end="url(#ah)"/><text x="345.0" y="279" text-anchor="middle" class="el">one comment @creator</text><path d="M80,335 L246,335" class="e" marker-end="url(#ah)"/><text x="165.0" y="329" text-anchor="middle" class="el">answers</text><text x="90" y="310" text-anchor="start" class="lt">no reply: reminder 24h → blocked 72h</text><path d="M440,380 L626,380" class="e" marker-end="url(#ah)"/><text x="535.0" y="374" text-anchor="middle" class="el">answers → spec.md (≤15 lines)</text><path d="M440,405 L254,405" class="e" marker-end="url(#ah)"/><text x="345.0" y="399" text-anchor="middle" class="el">spec comment: reply /approve</text><path d="M80,435 L246,435" class="e" marker-end="url(#ah)"/><text x="165.0" y="429" text-anchor="middle" class="el">/approve → plan stage</text></svg><div class="notes"><ul><li>The Verbosity scorer grades every question comment, which enforces the "short and brief" rule.</li><li>Any reply other than <code>/approve</code> is treated as feedback and produces a revised spec.</li></ul></div></div>
+<div class="card fig"><span class="label">FIG 5</span><h3>Build, verify and rework loop</h3><p class="q"><b>How does code get to a PR safely?</b> Four verifiers run in parallel. On failure, only the failing evidence goes back to Dev, not the whole reports, which keeps each retry cheap.</p><svg id="f5" viewBox="0 0 960 330" class="dg" role="img" aria-label="Build verify loop"><title>Build verify loop</title><g id="f5-plan" class="k"><title>Lead</title><rect x="20" y="130" width="120" height="50" rx="6"/><text x="80.0" y="149.0" text-anchor="middle" class="t">Lead</text><text x="80.0" y="165.0" text-anchor="middle" class="s">plan.json</text></g><g id="f5-dev" class="na"><title>Dev</title><rect x="180" y="130" width="150" height="50" rx="6"/><text x="255.0" y="149.0" text-anchor="middle" class="t">Dev</text><text x="255.0" y="165.0" text-anchor="middle" class="s">graphify→TDD→review</text></g><g id="f5-qa" class="na"><title>QA · criteria</title><rect x="380" y="40" width="150" height="46" rx="6"/><text x="455.0" y="67.0" text-anchor="middle" class="t">QA · criteria</text></g><path d="M330,155 L380,63" class="e" marker-end="url(#ah)"/><path d="M530,63 L590,155" class="e" marker-end="url(#ah)"/><g id="f5-e2e" class="na"><title>E2E · Playwright</title><rect x="380" y="105" width="150" height="46" rx="6"/><text x="455.0" y="132.0" text-anchor="middle" class="t">E2E · Playwright</text></g><path d="M330,155 L380,128" class="e" marker-end="url(#ah)"/><path d="M530,128 L590,155" class="e" marker-end="url(#ah)"/><g id="f5-pf" class="na"><title>Perf · vs main</title><rect x="380" y="170" width="150" height="46" rx="6"/><text x="455.0" y="197.0" text-anchor="middle" class="t">Perf · vs main</text></g><path d="M330,155 L380,193" class="e" marker-end="url(#ah)"/><path d="M530,193 L590,155" class="e" marker-end="url(#ah)"/><g id="f5-sc" class="na"><title>Security</title><rect x="380" y="235" width="150" height="46" rx="6"/><text x="455.0" y="262.0" text-anchor="middle" class="t">Security</text></g><path d="M330,155 L380,258" class="e" marker-end="url(#ah)"/><path d="M530,258 L590,155" class="e" marker-end="url(#ah)"/><g id="f5-gate" class="n"><title>gate</title><polygon points="640,115 690,155 640,195 590,155"/><text x="640" y="159" text-anchor="middle" class="t">all pass?</text></g><g id="f5-rep" class="k"><title>Lead report → PR</title><rect x="750" y="100" width="190" height="46" rx="6"/><text x="845.0" y="127.0" text-anchor="middle" class="t">Lead report → PR</text></g><g id="f5-esc" class="nh"><title>draft PR + escalate</title><rect x="750" y="200" width="190" height="46" rx="6"/><text x="845.0" y="217.0" text-anchor="middle" class="t">draft PR + escalate</text><text x="845.0" y="233.0" text-anchor="middle" class="s">after 3 failed loops</text></g><path d="M140,155 L180,155" class="e" marker-end="url(#ah)"/><path d="M690,145 L750,123" class="e" marker-end="url(#ah)"/><text x="715" y="125" text-anchor="middle" class="el">yes</text><path d="M690,165 L750,223" class="e" marker-end="url(#ah)"/><text x="690" y="205" text-anchor="end" class="el">no, n=3</text><path d="M640,195 L640,300 L255,300 L255,180" class="e" marker-end="url(#ah)"/><text x="450" y="294" text-anchor="middle" class="el">no, n&lt;3: failing evidence only</text><text x="20" y="30" text-anchor="start" class="lt">Budget guard: Lead pauses at $15, stops at $30</text></svg><div class="notes"><ul><li>Perf fails a branch that regresses p95 latency or bundle size by more than 10% against main, measured in the same container.</li><li>Every attempt is recorded separately under <code>runs/&lt;ticket&gt;/&lt;agent&gt;/&lt;attempt&gt;</code>.</li></ul></div></div>
+<div class="card fig"><span class="label">FIG 6</span><h3>How the factory learns: three loops</h3><p class="q"><b>What does "it learns from every iteration" actually mean?</b> Three loops at three speeds. Only Loop 3 changes the factory's code, and always through a PR that a human merges.</p><svg id="f6" viewBox="0 0 960 470" class="dg" role="img" aria-label="Three learning loops"><title>Three learning loops</title><g id="f6-lane0" class="rg"><title>LOOP 1 · within one ticket · minutes</title><rect x="10" y="30" width="940" height="110" rx="10"/><text x="20" y="46" class="rl">LOOP 1 · within one ticket · minutes</text></g><g id="f6-l0n0" class="na"><title>implement</title><rect x="20.0" y="60" width="150" height="40" rx="6"/><text x="95.0" y="84.0" text-anchor="middle" class="t">implement</text></g><path d="M170.0,80 L276.6666666666667,80" class="e" marker-end="url(#ah)"/><g id="f6-l0n1" class="na"><title>verify</title><rect x="276.6666666666667" y="60" width="150" height="40" rx="6"/><text x="351.6666666666667" y="84.0" text-anchor="middle" class="t">verify</text></g><path d="M426.6666666666667,80 L533.3333333333334,80" class="e" marker-end="url(#ah)"/><g id="f6-l0n2" class="n"><title>failing evidence</title><rect x="533.3333333333334" y="60" width="150" height="40" rx="6"/><text x="608.3333333333334" y="84.0" text-anchor="middle" class="t">failing evidence</text></g><path d="M683.3333333333334,80 L790.0,80" class="e" marker-end="url(#ah)"/><g id="f6-l0n3" class="na"><title>fix</title><rect x="790.0" y="60" width="150" height="40" rx="6"/><text x="865.0" y="84.0" text-anchor="middle" class="t">fix</text></g><path d="M865.0,100 L865.0,125 L95.0,125 L95.0,100" class="e" marker-end="url(#ah)"/><text x="480" y="120" text-anchor="middle" class="el">repeat</text><g id="f6-lane1" class="rg"><title>LOOP 2 · across tickets · hours (memory)</title><rect x="10" y="160" width="940" height="120" rx="10"/><text x="20" y="176" class="rl">LOOP 2 · across tickets · hours (memory)</text></g><g id="f6-l1n0" class="n"><title>run recorded</title><rect x="20.0" y="190" width="133.33333333333334" height="40" rx="6"/><text x="86.66666666666667" y="214.0" text-anchor="middle" class="t">run recorded</text></g><path d="M153.33333333333334,210 L177.33333333333334,210" class="e" marker-end="url(#ah)"/><g id="f6-l1n1" class="k"><title>Lead retro</title><rect x="177.33333333333334" y="190" width="133.33333333333334" height="40" rx="6"/><text x="244.0" y="214.0" text-anchor="middle" class="t">Lead retro</text></g><path d="M310.6666666666667,210 L334.6666666666667,210" class="e" marker-end="url(#ah)"/><g id="f6-l1n2" class="n"><title>lesson: pending</title><rect x="334.6666666666667" y="190" width="133.33333333333334" height="40" rx="6"/><text x="401.33333333333337" y="214.0" text-anchor="middle" class="t">lesson: pending</text></g><path d="M468.0,210 L492.0,210" class="e" marker-end="url(#ah)"/><g id="f6-l1n3" class="nh"><title>approved or helped 2×</title><rect x="492.0" y="190" width="133.33333333333334" height="40" rx="6"/><text x="558.6666666666666" y="214.0" text-anchor="middle" class="t">approved or helped 2×</text></g><path d="M625.3333333333334,210 L649.3333333333334,210" class="e" marker-end="url(#ah)"/><g id="f6-l1n4" class="n"><title>live in vector store</title><rect x="649.3333333333334" y="190" width="133.33333333333334" height="40" rx="6"/><text x="716.0" y="214.0" text-anchor="middle" class="t">live in vector store</text></g><path d="M782.6666666666667,210 L806.6666666666667,210" class="e" marker-end="url(#ah)"/><g id="f6-l1n5" class="na"><title>top-k into next Lead</title><rect x="806.6666666666667" y="190" width="133.33333333333334" height="40" rx="6"/><text x="873.3333333333334" y="214.0" text-anchor="middle" class="t">top-k into next Lead</text></g><path d="M873.3333333333334,230 L873.3333333333334,255 L86.66666666666667,255 L86.66666666666667,230" class="e" marker-end="url(#ah)"/><text x="480" y="268" text-anchor="middle" class="el">next ticket starts smarter</text><g id="f6-lane2" class="rg"><title>LOOP 3 · the factory itself · days (engineering)</title><rect x="10" y="300" width="940" height="120" rx="10"/><text x="20" y="316" class="rl">LOOP 3 · the factory itself · days (engineering)</text></g><g id="f6-l2n0" class="n"><title>runs + transcripts</title><rect x="20.0" y="330" width="111.42857142857143" height="40" rx="6"/><text x="75.71428571428572" y="354.0" text-anchor="middle" class="t">runs + transcripts</text></g><path d="M131.42857142857144,350 L154.76190476190476,350" class="e" marker-end="url(#ah)"/><g id="f6-l2n1" class="na"><title>6 scorers</title><rect x="154.76190476190476" y="330" width="111.42857142857143" height="40" rx="6"/><text x="210.47619047619048" y="354.0" text-anchor="middle" class="t">6 scorers</text></g><path d="M266.1904761904762,350 L289.5238095238095,350" class="e" marker-end="url(#ah)"/><g id="f6-l2n2" class="n"><title>metrics</title><rect x="289.5238095238095" y="330" width="111.42857142857143" height="40" rx="6"/><text x="345.23809523809524" y="354.0" text-anchor="middle" class="t">metrics</text></g><path d="M400.95238095238096,350 L424.2857142857143,350" class="e" marker-end="url(#ah)"/><g id="f6-l2n3" class="na"><title>Improver agent</title><rect x="424.2857142857143" y="330" width="111.42857142857143" height="40" rx="6"/><text x="480.0" y="354.0" text-anchor="middle" class="t">Improver agent</text></g><path d="M535.7142857142857,350 L559.047619047619,350" class="e" marker-end="url(#ah)"/><g id="f6-l2n4" class="k"><title>PR to factory repo</title><rect x="559.047619047619" y="330" width="111.42857142857143" height="40" rx="6"/><text x="614.7619047619047" y="354.0" text-anchor="middle" class="t">PR to factory repo</text></g><path d="M670.4761904761905,350 L693.8095238095239,350" class="e" marker-end="url(#ah)"/><g id="f6-l2n5" class="na"><title>benchmark gate</title><rect x="693.8095238095239" y="330" width="111.42857142857143" height="40" rx="6"/><text x="749.5238095238095" y="354.0" text-anchor="middle" class="t">benchmark gate</text></g><path d="M805.2380952380953,350 L828.5714285714286,350" class="e" marker-end="url(#ah)"/><g id="f6-l2n6" class="nh"><title>human merge</title><rect x="828.5714285714286" y="330" width="111.42857142857143" height="40" rx="6"/><text x="884.2857142857142" y="354.0" text-anchor="middle" class="t">human merge</text></g><path d="M884.2857142857142,370 L884.2857142857142,395 L75.71428571428572,395 L75.71428571428572,370" class="e" marker-end="url(#ah)"/><text x="480" y="408" text-anchor="middle" class="el">new factory.yaml → better next runs</text></svg><div class="notes"><ul><li><b>Loop 1</b> fixes this ticket. <b>Loop 2</b> remembers: lessons are stored, gated, then retrieved by similarity. <b>Loop 3</b> re-engineers the factory: its prompts, skills, blueprint and model choices.</li><li>Guardrails: lessons that never help are retired, and an improver PR can only merge after a benchmark shows no drop in quality or rise in cost.</li></ul></div></div>
+<div class="card fig"><span class="label">FIG 7</span><h3>How each run is evaluated (online evals)</h3><p class="q"><b>How do we know whether an agent did a good job?</b> After every run, six scorers (each a file in <code>scorers/</code>) grade a condensed transcript. Each tracks its own cost and can re-score past runs.</p><svg id="f7" viewBox="0 0 960 330" class="dg" role="img" aria-label="Evaluation pipeline"><title>Evaluation pipeline</title><g id="f7-run" class="n"><title>Completed run</title><rect x="20" y="140" width="140" height="50" rx="6"/><text x="90.0" y="159.0" text-anchor="middle" class="t">Completed run</text><text x="90.0" y="175.0" text-anchor="middle" class="s">transcript + artifacts</text></g><g id="f7-cond" class="na"><title>Condense</title><rect x="200" y="140" width="140" height="50" rx="6"/><text x="270.0" y="159.0" text-anchor="middle" class="t">Condense</text><text x="270.0" y="175.0" text-anchor="middle" class="s">Haiku · ~10× smaller</text></g><g id="f7-s0" class="na"><title>Stage compliance</title><rect x="390" y="15" width="170" height="40" rx="6"/><text x="475.0" y="39.0" text-anchor="middle" class="t">Stage compliance</text></g><path d="M340,165 L390,35" class="e" marker-end="url(#ah)"/><path d="M560,35 L620,165" class="e" marker-end="url(#ah)"/><g id="f7-s1" class="na"><title>Spec coverage</title><rect x="390" y="65" width="170" height="40" rx="6"/><text x="475.0" y="89.0" text-anchor="middle" class="t">Spec coverage</text></g><path d="M340,165 L390,85" class="e" marker-end="url(#ah)"/><path d="M560,85 L620,165" class="e" marker-end="url(#ah)"/><g id="f7-s2" class="na"><title>Redundant tests</title><rect x="390" y="115" width="170" height="40" rx="6"/><text x="475.0" y="139.0" text-anchor="middle" class="t">Redundant tests</text></g><path d="M340,165 L390,135" class="e" marker-end="url(#ah)"/><path d="M560,135 L620,165" class="e" marker-end="url(#ah)"/><g id="f7-s3" class="na"><title>Verbosity</title><rect x="390" y="165" width="170" height="40" rx="6"/><text x="475.0" y="189.0" text-anchor="middle" class="t">Verbosity</text></g><path d="M340,165 L390,185" class="e" marker-end="url(#ah)"/><path d="M560,185 L620,165" class="e" marker-end="url(#ah)"/><g id="f7-s4" class="na"><title>Human feedback</title><rect x="390" y="215" width="170" height="40" rx="6"/><text x="475.0" y="239.0" text-anchor="middle" class="t">Human feedback</text></g><path d="M340,165 L390,235" class="e" marker-end="url(#ah)"/><path d="M560,235 L620,165" class="e" marker-end="url(#ah)"/><g id="f7-s5" class="na"><title>Scope creep</title><rect x="390" y="265" width="170" height="40" rx="6"/><text x="475.0" y="289.0" text-anchor="middle" class="t">Scope creep</text></g><path d="M340,165 L390,285" class="e" marker-end="url(#ah)"/><path d="M560,285 L620,165" class="e" marker-end="url(#ah)"/><g id="f7-tab" class="n"><title>scores</title><rect x="620" y="140" width="120" height="50" rx="6"/><text x="680.0" y="159.0" text-anchor="middle" class="t">scores</text><text x="680.0" y="175.0" text-anchor="middle" class="s">pass/fail + reason</text></g><g id="f7-dash" class="n"><title>Dashboard</title><rect x="790" y="40" width="160" height="46" rx="6"/><text x="870.0" y="57.0" text-anchor="middle" class="t">Dashboard</text><text x="870.0" y="73.0" text-anchor="middle" class="s">pass-rate trends</text></g><g id="f7-lr" class="k"><title>Lead report</title><rect x="790" y="140" width="160" height="46" rx="6"/><text x="870.0" y="157.0" text-anchor="middle" class="t">Lead report</text><text x="870.0" y="173.0" text-anchor="middle" class="s">per-run scores</text></g><g id="f7-imp" class="na"><title>Improver</title><rect x="790" y="240" width="160" height="46" rx="6"/><text x="870.0" y="257.0" text-anchor="middle" class="t">Improver</text><text x="870.0" y="273.0" text-anchor="middle" class="s">low-score patterns</text></g><path d="M160,165 L200,165" class="e" marker-end="url(#ah)"/><path d="M740,165 L790,63" class="e" marker-end="url(#ah)"/><path d="M740,165 L790,163" class="e" marker-end="url(#ah)"/><path d="M740,165 L790,263" class="e" marker-end="url(#ah)"/></svg><div class="notes"><ul><li>These are on top of the factory-wide metrics: cost per merged PR, revert rate within 14 days, human touches per PR, and cycle time per stage.</li><li>Human Feedback turns PR review comments into a score, which is the strongest real-world signal.</li></ul></div></div>
+<div class="card fig"><span class="label">FIG 8</span><h3>Benchmarking on your own tickets</h3><p class="q"><b>How do we choose models, harnesses and skills with evidence?</b> Replay real past tickets against variants of the factory and compare cost with quality, the same method Warp uses for its per-stage "Default Model Selection" benchmarks.</p><svg id="f8" viewBox="0 0 960 330" class="dg" role="img" aria-label="Benchmark replay"><title>Benchmark replay</title><g id="f8-mt" class="n"><title>Merged ticket</title><rect x="20" y="40" width="150" height="50" rx="6"/><text x="95.0" y="69.0" text-anchor="middle" class="t">Merged ticket</text></g><g id="f8-case" class="k"><title>Benchmark case</title><rect x="20" y="140" width="150" height="64" rx="6"/><text x="95.0" y="166.0" text-anchor="middle" class="t">Benchmark case</text><text x="95.0" y="182.0" text-anchor="middle" class="s">spec · commit · tests</text></g><path d="M95,90 L95,140" class="e" marker-end="url(#ah)"/><g id="f8-v0" class="na"><title>A · current factory</title><rect x="230" y="30" width="190" height="46" rx="6"/><text x="325.0" y="57.0" text-anchor="middle" class="t">A · current factory</text></g><path d="M170,172 L230,53" class="e" marker-end="url(#ah)"/><g id="f8-v1" class="na"><title>B · Sonnet for implement</title><rect x="230" y="100" width="190" height="46" rx="6"/><text x="325.0" y="127.0" text-anchor="middle" class="t">B · Sonnet for implement</text></g><path d="M170,172 L230,123" class="e" marker-end="url(#ah)"/><g id="f8-v2" class="na"><title>C · without skill X</title><rect x="230" y="170" width="190" height="46" rx="6"/><text x="325.0" y="197.0" text-anchor="middle" class="t">C · without skill X</text></g><path d="M170,172 L230,193" class="e" marker-end="url(#ah)"/><g id="f8-plot"><title>quality vs cost</title><line x1="500" y1="260" x2="780" y2="260" class="ax"/><line x1="500" y1="30" x2="500" y2="260" class="ax"/><rect x="502" y="30" width="140.0" height="115.0" class="win"/></g><text x="640.0" y="282" text-anchor="middle" class="el">cost per ticket →</text><text x="488" y="145.0" class="el" text-anchor="middle" transform="rotate(-90 488 145.0)">quality ↑</text><text x="508" y="46" text-anchor="start" class="lt">target: upper left</text><circle cx="700" cy="100" r="7" class="dot"/><text x="712" y="104" class="t">A</text><circle cx="580" cy="90" r="7" class="dot"/><text x="592" y="94" class="t">B</text><circle cx="670" cy="180" r="7" class="dot"/><text x="682" y="184" class="t">C</text><g id="f8-win" class="k"><title>Winner → PR</title><rect x="810" y="110" width="140" height="64" rx="6"/><text x="880.0" y="136.0" text-anchor="middle" class="t">Winner → PR</text><text x="880.0" y="152.0" text-anchor="middle" class="s">new default model</text></g><path d="M420,150 L500,150" class="e" marker-end="url(#ah)"/><text x="460" y="142" text-anchor="middle" class="el">replay</text><path d="M780,142 L810,142" class="e" marker-end="url(#ah)"/></svg><div class="notes"><ul><li>The Round 1 model tiers are only a starting point. Benchmarks can change the model for any stage through a PR.</li><li>The same harness tests skills: "if we remove skill X, does quality drop?"</li></ul></div></div>
+<div class="card fig"><span class="label">FIG 9</span><h3>Token efficiency: what goes into an agent&#x27;s context</h3><p class="q"><b>How does it stay cheap without getting worse?</b> Each agent's context is assembled from small, targeted pieces rather than accumulated history.</p><svg id="f9" viewBox="0 0 960 320" class="dg" role="img" aria-label="Context assembly"><title>Context assembly</title><g id="f9-ctx" class="rg"><title>ONE AGENT&#x27;S CONTEXT</title><rect x="330" y="20" width="300" height="280" rx="10"/><text x="340" y="36" class="rl">ONE AGENT&#x27;S CONTEXT</text></g><g id="f9-p0" class="na"><title>role prompt</title><rect x="345" y="45" width="270" height="42" rx="6"/><text x="480.0" y="60.0" text-anchor="middle" class="t">role prompt</text><text x="480.0" y="76.0" text-anchor="middle" class="s">cached · ~90% cheaper on repeats</text></g><g id="f9-p1" class="na"><title>skills on demand</title><rect x="345" y="95" width="270" height="42" rx="6"/><text x="480.0" y="110.0" text-anchor="middle" class="t">skills on demand</text><text x="480.0" y="126.0" text-anchor="middle" class="s">loaded only when needed</text></g><g id="f9-p2" class="na"><title>top-k lessons</title><rect x="345" y="145" width="270" height="42" rx="6"/><text x="480.0" y="160.0" text-anchor="middle" class="t">top-k lessons</text><text x="480.0" y="176.0" text-anchor="middle" class="s">≤ 1k tokens</text></g><g id="f9-p3" class="na"><title>graphify answers</title><rect x="345" y="195" width="270" height="42" rx="6"/><text x="480.0" y="210.0" text-anchor="middle" class="t">graphify answers</text><text x="480.0" y="226.0" text-anchor="middle" class="s">instead of reading files</text></g><g id="f9-p4" class="na"><title>typed input file</title><rect x="345" y="245" width="270" height="42" rx="6"/><text x="480.0" y="260.0" text-anchor="middle" class="t">typed input file</text><text x="480.0" y="276.0" text-anchor="middle" class="s">spec / plan / evidence</text></g><text x="20" y="50" text-anchor="start" class="lt">LEFT OUT ON PURPOSE</text><g class="x2"><rect x="20" y="65" width="270" height="38" rx="6"/><text x="155" y="89" text-anchor="middle" class="t">full chat history of other agents</text><line x1="30" y1="84" x2="280" y2="84" class="strike"/></g><g class="x2"><rect x="20" y="115" width="270" height="38" rx="6"/><text x="155" y="139" text-anchor="middle" class="t">whole repo files &quot;just in case&quot;</text><line x1="30" y1="134" x2="280" y2="134" class="strike"/></g><g class="x2"><rect x="20" y="165" width="270" height="38" rx="6"/><text x="155" y="189" text-anchor="middle" class="t">every MCP tool schema</text><line x1="30" y1="184" x2="280" y2="184" class="strike"/></g><g class="x2"><rect x="20" y="215" width="270" height="38" rx="6"/><text x="155" y="239" text-anchor="middle" class="t">Jira / GitHub tools</text><line x1="30" y1="234" x2="280" y2="234" class="strike"/></g><text x="660" y="50" text-anchor="start" class="lt">OTHER SAVINGS</text><text x="660" y="80" text-anchor="start" class="el">• JQL poller uses no tokens</text><text x="660" y="114" text-anchor="start" class="el">• Haiku for scorers and summaries</text><text x="660" y="148" text-anchor="start" class="el">• fresh context for each agent</text><text x="660" y="182" text-anchor="start" class="el">• budget guard at $15 / $30</text><text x="660" y="216" text-anchor="start" class="el">• failing evidence only on retry</text></svg><div class="notes"><ul><li>The Verbosity and Redundant Tests scorers, together with benchmarks, show whether a saving hurt quality.</li></ul></div></div>
+<div class="card fig"><span class="label">FIG 10</span><h3>Security boundary</h3><p class="q"><b>What can an agent touch?</b> Agents reason on the host, but every command they run executes inside the ticket's container, which holds no credentials.</p><svg id="f10" viewBox="0 0 960 300" class="dg" role="img" aria-label="Security boundary"><title>Security boundary</title><g id="f10-host" class="rg"><title>HOST · orchestrator process</title><rect x="20" y="20" width="430" height="260" rx="10"/><text x="30" y="36" class="rl">HOST · orchestrator process</text></g><g id="f10-kc" class="k"><title>macOS Keychain</title><rect x="40" y="55" width="180" height="50" rx="6"/><text x="130.0" y="74.0" text-anchor="middle" class="t">macOS Keychain</text><text x="130.0" y="90.0" text-anchor="middle" class="s">all API keys</text></g><g id="f10-or" class="k"><title>Orchestrator + harness</title><rect x="240" y="55" width="190" height="50" rx="6"/><text x="335.0" y="74.0" text-anchor="middle" class="t">Orchestrator + harness</text><text x="335.0" y="90.0" text-anchor="middle" class="s">only reader of the keys</text></g><g id="f10-st" class="n"><title>state · runs · lessons · graph</title><rect x="40" y="150" width="390" height="50" rx="6"/><text x="235.0" y="179.0" text-anchor="middle" class="t">state · runs · lessons · graph</text></g><path d="M220,80 L240,80" class="e" marker-end="url(#ah)"/><g id="f10-ct" class="rg"><title>CONTAINER · one per ticket</title><rect x="510" y="20" width="430" height="260" rx="10"/><text x="520" y="36" class="rl">CONTAINER · one per ticket</text></g><g id="f10-tl" class="na"><title>agent tool exec</title><rect x="530" y="55" width="390" height="50" rx="6"/><text x="725.0" y="74.0" text-anchor="middle" class="t">agent tool exec</text><text x="725.0" y="90.0" text-anchor="middle" class="s">bash · files · tests</text></g><g id="f10-wt" class="n"><title>git worktree (mounted in)</title><rect x="530" y="120" width="390" height="46" rx="6"/><text x="725.0" y="147.0" text-anchor="middle" class="t">git worktree (mounted in)</text></g><g id="f10-nosec" class="n"><title>no secrets · CPU/RAM limits · thrown away after</title><rect x="530" y="178" width="390" height="40" rx="6"/><text x="725.0" y="202.0" text-anchor="middle" class="t">no secrets · CPU/RAM limits · thrown away after</text></g><g id="f10-eg" class="nh"><title>egress: PyPI · npm · GitHub · allowlist only</title><rect x="530" y="228" width="390" height="40" rx="6"/><text x="725.0" y="252.0" text-anchor="middle" class="t">egress: PyPI · npm · GitHub · allowlist only</text></g><path d="M430,80 L530,80" class="e" marker-end="url(#ah)"/><text x="480" y="72" text-anchor="middle" class="el">docker exec</text></svg><div class="notes"><ul><li>The PR and Jira credentials never enter the container. The orchestrator uses them after the agents have finished.</li></ul></div></div>
+
+</section>
+<section>
+<span class="label">03 · REQUIREMENTS</span>
+<h2>What I need from you</h2>
+<div class="callout warn"><b>Checked on this Mac:</b> Apple M6, <b>16 GB RAM</b>, 824 GB free, git, Node 26 and Claude Code installed. <b>Missing:</b> Docker or OrbStack, uv / Python 3.12 (the system Python is 3.9), gh, graphify. With 16 GB RAM, set concurrency to 1 while perf runs (2 otherwise).</div>
+<div class="cols" style="margin-top:12px">
+<div class="card"><span class="label">ACCOUNTS &amp; KEYS</span>
+<table><tbody>
+<tr><td><b>Anthropic API key</b></td><td>From a dedicated Console workspace (e.g. <code>factory-poc</code>) with a monthly spend limit. Suggested limit: $400, covering development, 8–10 seeded runs, benchmarks and rehearsals. It needs access to Opus 5.5, Sonnet 5.5 and Haiku 5.5.</td></tr>
+<tr><td><b>Jira Cloud</b></td><td>Site URL · admin rights to create the <code>FACT</code> sandbox project and add statuses (Awaiting creator, Awaiting approval, Blocked – needs info) · a <b>Factory Bot</b> account (uses a license seat) plus its API token · a second human account to play "ticket creator" in the demo</td></tr>
+<tr><td><b>GitHub</b></td><td>A private repo for the pilot app and one for the factory · a fine-grained PAT (or bot account) with read/write access to contents, pull requests and issues on those two repos · Actions enabled for CI</td></tr>
+<tr><td>Context7</td><td>Free tier works; an API key is optional for higher rate limits</td></tr>
+<tr><td><b>Firecrawl</b> <i>(R4)</i></td><td>API key from firecrawl.dev (or self-host the open-source version). Used by the factory and in your own Claude Code sessions through the Firecrawl MCP server.</td></tr>
+<tr><td>Optional</td><td>Slack (later, through the registry)</td></tr>
+</tbody></table></div>
+<div class="card"><span class="label">LOCAL TOOLS (I can install these)</span>
+<table><tbody>
+<tr><td>Containers</td><td>OrbStack (lighter than Docker Desktop on 16 GB) or Docker Desktop</td></tr>
+<tr><td>Python</td><td><code>uv</code> plus Python 3.12. Libraries: claude-agent-sdk, pydantic, httpx, keyring, fastapi, sqlite-vec, fastembed, docker, mcp, apscheduler</td></tr>
+<tr><td>Code graph</td><td><code>uv tool install graphifyy</code> → <code>graphify install</code>, plus its commit hook in the pilot repo</td></tr>
+<tr><td>Testing</td><td>Playwright and browsers, Locust, Lighthouse CI (<code>@lhci/cli</code>), pytest, vitest. These go in the sandbox image, not on the host.</td></tr>
+<tr><td>Git hosting</td><td><code>gh</code> CLI, authenticated with the bot PAT</td></tr>
+<tr><td>Demo</td><td><code>caffeinate</code> during runs so the Mac doesn't sleep · screen recording for a fallback video</td></tr>
+</tbody></table></div>
+</div>
+<div class="card" style="margin-top:12px"><span class="label">DECISIONS STILL NEEDED BEFORE PHASE 0</span>
+<ol><li>The presentation date, which sets how far to compress the phases</li><li>Whether Jira admin rights and a bot license seat are available, or who to ask for them</li><li>Which GitHub org or user owns the two repos</li><li>The monthly API spend cap (suggested $400)</li></ol></div>
+</section>
+
+<section>
+<span class="label">04 · PHASES</span>
+<h2>Build plan</h2>
+<p style="color:var(--muted)">Every phase ends with a working, demonstrable state. Estimates assume one engineer working with Claude Code and are rough.</p>
+
+<div class="card phase"><span class="label">PHASE 0 · SETUP · ~2 days</span><h3>Prerequisites and scaffolding</h3>
+<ul>
+<li>Install OrbStack, uv/Python 3.12, gh and graphify. Store keys in the macOS Keychain under the <code>factory/*</code> service.</li>
+<li>Create the Jira <code>FACT</code> project, its statuses and the bot user. Create the GitHub repos and the PAT.</li>
+<li><b>Pilot app</b> (<code>pilot-tasktracker</code>): FastAPI + SQLite + React/Vite, about 1–2k lines of code, with pytest, vitest, Playwright, Locust and Lighthouse CI already wired up, a GitHub Actions CI, and a repo profile (<code>.factory/profile.yaml</code> listing the build, test, E2E and perf commands).</li>
+<li><b>Factory repo</b> skeleton: the layer 00 directory tree, <code>factory.yaml</code> schema (pydantic) and validator CLI (<code>factory validate</code>).</li>
+<li>Sandbox image: Python, Node, Playwright browsers, Locust, lhci, graphify; network limited to an allowlist (PyPI, npm, GitHub, Anthropic). No Jira access is needed inside the sandbox.</li>
+<li><b>(R4)</b> Build the <code>agent-ready</code> skill and run it once on the pilot: graphify, then pattern analysis, then <code>.factory/index/*.toon</code>.</li>
+<li><b>(R4)</b> Install the Firecrawl MCP server (key in Keychain) for the factory and for your own Claude Code sessions; add <code>api.firecrawl.dev</code> to the egress allowlist.</li>
+</ul>
+<div class="callout ok"><b>Done when:</b> <code>factory validate</code> passes, the pilot CI is green, <code>graphify .</code> builds the pilot's graph, and <code>/agent-ready</code> writes the pilot's index and patterns.</div></div>
+
+<div class="card phase"><span class="label">PHASE 1 · SPINE · ~5 days</span><h3>Blueprint engine, Jira loop and recording (layers 00, 01, 05)</h3>
+<ul>
+<li><b>Orchestrator:</b> loads the blueprint, persists ticket state in SQLite, rejects undeclared transitions, can be resumed after a crash or sleep, and can be paused or stopped.</li>
+<li><b>Harness interface</b> (<code>run_agent(role, inputs) → typed output + usage</code>) with the Agent SDK implementation. It loads the prompt, skills and registry tools for each role, loads tools only on demand, and writes the transcript to <code>runs/</code>.</li>
+<li><b>Jira adapter:</b> a JQL poller every 3 minutes (assignee = Factory Bot, allowed projects and types), change detection, posting comments with an @mention, status transitions and <code>/approve</code> detection. Only the orchestrator writes to Jira.</li>
+<li><b>PM + TPM clarify loop:</b> merged questions (≤5, numbered) → wait → reminder at 24h → Blocked at 72h → escalate after 3 rounds. The spec is ≤15 lines with Given/When/Then criteria.</li>
+<li><b>Usage telemetry:</b> tokens, cost and duration for each run, keyed by ticket, agent and attempt. The budget guard is enforced in the harness.</li>
+<li><b>(R4) Trust-gated plan approval:</b> the <code>awaiting-plan-approval</code> state, per-user trust levels in SQLite, <code>/approve-plan</code> detection, and the graduation and demotion rules.</li>
+</ul>
+<div class="callout ok"><b>Done when:</b> a FACT ticket assigned to the bot gets clear questions, a human reply produces the spec, and <code>/approve</code> moves it to <i>plan</i>. Every step is recorded.</div></div>
+
+<div class="card phase"><span class="label">PHASE 2 · BUILD &amp; VERIFY · ~7 days</span><h3>The agent team, from ticket to PR (layers 02, 05)</h3>
+<ul>
+<li><b>Docker runner:</b> one container per ticket, a worktree per Dev, CPU and RAM limits, no secrets inside.</li>
+<li><b>Lead/Foreman:</b> plan.json (subtasks and owners), lessons injected (top-k, ≤1k tokens), branch decisions, budget checks at 80% and 100%.</li>
+<li><b>Dev:</b> checks the agent-ready index first, then graphify, then reads files; writes tests first, then implements, then reviews its own diff, and hands off a diff summary. <b>(R4)</b> Follows <code>patterns.toon</code>; any deviation needs a pattern-break justification in plan.json.</li>
+<li><b>Verify, in parallel:</b> QA reports results per criterion; E2E writes Playwright specs plus video; Perf compares the branch with main; Security reviews the diff. Each writes a typed report JSON.</li>
+<li><b>Rework loop:</b> only the failing evidence goes back to Dev, up to 3 loops. After that: a draft PR plus a Jira comment.</li>
+<li><b>Lead report</b> (Markdown + JSON): per-agent table (model, tokens in/out/cached, cost, time, attempts, outcome), results per criterion, perf comparison and risks. The PR is created with gh, the report is attached, and the Jira ticket gets the PR link plus a 3-line summary.</li>
+<li><b>Brevity skill:</b> templates with hard length limits for Jira questions and PR descriptions.</li>
+</ul>
+<div class="callout ok"><b>Done when:</b> a real feature ticket reaches a reviewable PR with a full report, green CI and no human help after <code>/approve</code>.</div></div>
+
+<div class="card phase"><span class="label">PHASE 3 · IMPROVEMENT LOOP · ~5 days</span><h3>Metrics, scorers, lessons and self-improvement (layer 04)</h3>
+<ul>
+<li><b>Metrics:</b> cost per merged PR, revert rate (14 days), human touches per PR, cycle time per stage (ticket→approved→PR→first review→merge), clarification rounds, rework loops.</li>
+<li><b>Scorers</b> (<code>scorers/*.yaml</code>, Haiku): Stage Transition Compliance, Spec Coverage, Redundant Tests, Verbosity, Human Feedback, Scope Creep, <b>(R4)</b> Pattern Conformance. Each has a pass threshold, a backfill command ("score past runs") and its own cost tracking.</li>
+<li><b>Retro and lessons:</b> the Lead writes candidate lessons to sqlite-vec as <i>pending</i>. A lesson goes live after your approval or after helping 2 tickets, and is retired if it never helps.</li>
+<li><b>Improver agent:</b> groups low scores and failures and opens a PR against the factory repo (prompts, skills, blueprint, registry), with evidence links. Humans merge it.</li>
+<li><b>Monitor automation:</b> reverts and linked bug tickets within 14 days → revert-rate metric → retro.</li>
+</ul>
+<div class="callout ok"><b>Done when:</b> a run with a low Verbosity or Redundant Tests score produces an improver PR that changes the factory definition.</div></div>
+
+<div class="card phase"><span class="label">PHASE 4 · BENCHMARKS &amp; INFERENCE · ~4 days</span><h3>Measure on your own tickets (layers 03, 04)</h3>
+<ul>
+<li><b>Benchmark cases:</b> each merged ticket becomes its spec, the base commit (repo snapshot, like Warp's benchmarkRepoSubstitutions) and the accepted tests as the oracle.</li>
+<li><b>Replay runner:</b> runs N cases against variants of factory.yaml (model per stage, harness, skill removed) and records quality and cost.</li>
+<li><b>Per-stage "Default Model Selection" benchmarks:</b> triage/clarify, spec, implement, review and Foreman. A winner becomes the default through a PR.</li>
+<li><b>Second harness:</b> Claude Code headless (<code>claude -p</code>) behind the same interface.</li>
+</ul>
+<div class="callout ok"><b>Done when:</b> a cost-versus-quality scatter compares at least 2 model setups for the implement stage.</div></div>
+
+<div class="card phase"><span class="label">PHASE 5 · ACCESS &amp; CONSOLE · ~5 days</span><h3>Factory console, MCP and steering (layers 05, 06)</h3>
+<ul>
+<li><b>Console</b> (FastAPI + React, local): <b>Runs</b> (live list showing source, status, PR and cost, opening into transcript and artifacts), <b>Blueprint</b> (graph with live positions), <b>Dashboard</b> (Productivity, Spending and Scorers tabs), <b>Scorers</b>, <b>Benchmarks</b>, and a read-only <b>Factory definition</b> view.</li>
+<li><b>Live steering:</b> send a note that is injected at the agent's next turn · pause · hand off to your own Claude Code session in the worktree · resume from the handoff files.</li>
+<li><b>Factory MCP server + CLI:</b> <code>start_ticket</code>, <code>status</code>, <code>steer</code>, <code>pause/resume</code>, <code>report</code>, <code>run_benchmark</code>, so any Claude Code session can drive the factory.</li>
+<li>macOS notifications for blocked, escalated, over-budget and PR-ready tickets.</li>
+</ul>
+<div class="callout ok"><b>Done when:</b> on stage, you can say "start FACT-12" from Claude Code through the MCP and watch it move on the Blueprint screen.</div></div>
+
+<div class="card phase"><span class="label">PHASE 6 · DEMO READINESS · ~3 days</span><h3>Seed data, rehearsal and fallback</h3>
+<ul>
+<li>Run 8–10 realistic seed tickets (bugs, small features, one ambiguous ticket, one oversized ticket that gets rejected) so the dashboards show trends.</li>
+<li>A golden demo ticket that is known to finish in under about 20 minutes, plus a pre-recorded fallback of the same run.</li>
+<li>Pre-stage the demo pieces: a self-improvement PR from a real low score, and a benchmark scatter.</li>
+<li>Demo script: Jira → questions → reply → /approve → live Runs and Blueprint → PR with report → Dashboard → Scorers → improver PR → Benchmarks.</li>
+</ul>
+<div class="callout ok"><b>Done when:</b> two clean full rehearsals are finished and the fallback recording exists.</div></div>
+
+<div class="card phase"><span class="label">PHASE 7 · RED TEAM · ~4 days (R4)</span><h3>System-wide security team</h3>
+<ul>
+<li>Staging replica: <code>docker compose</code> brings up every service with seeded fake data on an isolated network that has no internet and no production credentials.</li>
+<li>The Recon, Exploit and Triage agents, plus <code>security/scope.yaml</code> (the rules of engagement) and a toolbox image (semgrep, trivy, gitleaks, nuclei, ZAP, Playwright).</li>
+<li>Kill-chain recording: each successful step is saved as a reproducible script under <code>runs/redteam/&lt;campaign&gt;/</code>.</li>
+<li>Auto-filing: a confirmed break-in creates a Jira <b>Critical</b> bug immediately, with the repro, impact and suggested fix, plus a macOS notification. That bug then enters the normal factory pipeline.</li>
+</ul>
+<div class="callout ok"><b>Done when:</b> a deliberately planted vulnerability in the pilot (for example an IDOR on <code>/tasks/{id}</code>) is found, chained, re-verified and filed as a Critical Jira bug with no human help.</div></div>
+</section>
+
+<section id="r4">
+<span class="label">05 · ROUND 4 ADDITIONS</span>
+<h2>Trust, patterns, red team, agent-ready repos and Firecrawl</h2>
+<p style="color:var(--muted)">Five additions requested after Round 3. Each one is also wired into the roster, blueprint and phases above (marked <i>R4</i>).</p>
+
+<div class="card phase"><span class="label">R4.1 · TRUST-GATED PLAN MODE</span><h3>Plan approval that relaxes as the factory earns trust</h3>
+<p>Plan mode depends on the user. Every user starts with <b>plan approval required</b>, and the gate relaxes only once the AI has shown it knows the context and the practices to follow.</p>
+<table><thead><tr><th>Level</th><th>Behaviour</th><th>How you get there</th></tr></thead><tbody>
+<tr><td><b>L0 · Supervised</b> (default)</td><td>Every plan.json is posted to Jira; implement waits for <code>/approve-plan</code>. Any other reply revises the plan.</td><td>Starting level for every user, and for every repo the factory hasn't seen before</td></tr>
+<tr><td><b>L1 · Spot-check</b></td><td>Small and medium tickets auto-approve after a 2h veto window; large tickets, schema or auth changes, and pattern breaks still wait</td><td>N consecutive plans approved with no edits (default 5) <b>and</b> a Pattern Conformance pass rate of at least 90%, or the user opts in</td></tr>
+<tr><td><b>L2 · Autonomous</b></td><td>The plan is posted for information only; the PR is still the human gate</td><td>The user opts in explicitly after L1 holds for 10 tickets</td></tr>
+</tbody></table>
+<ul>
+<li>Trust is stored <b>per user × repo</b> in SQLite (<code>trust(user, repo, level, streak, last_change)</code>), so being trusted on one repo doesn't carry over to another.</li>
+<li><b>Automatic demotion</b> by one level when a PR is reverted within 14 days, the reviewer requests a major rework, or the plan touches a "sensitive path" listed in the repo profile.</li>
+<li>The user can always override with <code>/trust L0|L1|L2</code> in Jira or <code>factory trust</code> in the CLI. Every change is logged and shown on the Dashboard.</li>
+</ul></div>
+
+<div class="card phase"><span class="label">R4.2 · PATTERN ANALYSIS LAYER</span><h3>Follow the repo's own best practices unless breaking them clearly pays off</h3>
+<p>graphify maps <i>structure</i> (what calls what). The new <b>Pattern Analyst</b> adds <i>conventions</i>: how this service does things, mined from the code itself.</p>
+<div class="flow"><span class="chip">graphify graph</span><span class="arrow">→</span><span class="chip h">Pattern Analyst</span><span class="arrow">→</span><span class="chip">patterns.toon</span><span class="arrow">→</span><span class="chip">Lead plan + Dev</span><span class="arrow">→</span><span class="chip">Pattern Conformance scorer</span></div>
+<ul>
+<li><b>What it detects:</b> layering (router → service → repo), error handling and result types, DI and config loading, naming, logging and metrics style, test layout and fixtures, API response shape, migration style, and preferred libraries (e.g. httpx rather than requests).</li>
+<li><b>Each pattern records</b> an id, a one-line rule, a confidence (the share of call sites that follow it), 2–3 exemplar <code>file:line</code> references and known exceptions. Patterns below 70% adherence are flagged as "inconsistent", not enforced.</li>
+<li><b>Priority rule:</b> Dev must follow every enforced pattern. A deviation is allowed only with a <b>pattern-break justification</b> in plan.json that states the expected gain (performance, security, a large simplification) and how it will be measured. The Lead approves it, Perf or QA verifies the gain, and a pattern break always forces the plan gate even at L1.</li>
+<li>If a deliberate break proves out, the Pattern Analyst proposes updating the pattern so the repo converges on the better way.</li>
+<li>Refreshed incrementally on each merge to main (only for changed modules), alongside graphify's commit hook.</li>
+</ul></div>
+
+<div class="card phase"><span class="label">R4.3 · RED TEAM</span><h3>A separate security team whose only job is to get in</h3>
+<p>The existing Security agent reviews one diff. The Red Team is a <b>separate agentic team</b> that runs analysis, testing and intended penetration attempts against the <b>whole system</b> (all services, their APIs, auth, data stores and the links between them), not one service.</p>
+<table><thead><tr><th>Agent</th><th>Job</th></tr></thead><tbody>
+<tr><td><b>Recon</b> (Sonnet)</td><td>Maps the attack surface across services: endpoints, auth flows, service-to-service trust, exposed ports, dependencies (trivy), secrets in history (gitleaks), static findings (semgrep)</td></tr>
+<tr><td><b>Exploit</b> (Opus)</td><td>Goal: <i>get in by any means within scope</i>. Chains findings across services (e.g. SSRF in A → internal admin API in B), and tries IDOR, injection, auth bypass, privilege escalation, deserialization and business-logic abuse. Uses nuclei, ZAP and Playwright for browser flows.</td></tr>
+<tr><td><b>Triage</b> (Sonnet)</td><td>Re-runs every claimed exploit from a clean state to confirm it, removes false positives, scores CVSS, and writes the repro and the fix hint</td></tr>
+</tbody></table>
+<ul>
+<li><b>Rules of engagement</b> (<code>security/scope.yaml</code>): staging replica only, an isolated network, fake seeded data, no production hosts or credentials, a time and token budget per campaign, and destructive actions (data deletion, DoS) off by default.</li>
+<li><b>Success criterion = critical bug:</b> if the team reaches a defined crown jewel (another user's data, admin privileges, code execution, or secrets), the orchestrator creates a Jira <b>Critical</b> bug immediately with the kill chain, the repro script and the affected services, and sends a notification. Lower findings are batched into one weekly ticket.</li>
+<li><b>When it runs:</b> nightly campaigns, plus a targeted campaign after any merge that touches auth, the API surface or infrastructure. Every fixed exploit becomes a regression test that runs in future campaigns.</li>
+<li><b>Red Team metrics</b> on the Dashboard: time to first compromise, open criticals, mean time to fix, and regressions caught.</li>
+</ul></div>
+
+<div class="card phase"><span class="label">R4.4 · AGENT-READY SKILL</span><h3><code>/agent-ready</code>: a book-style index of any repo, stored in TOON</h3>
+<p>A skill that makes any service or repo agent-friendly. It runs <b>the first time a repo is introduced</b> to the factory (or to any Claude Code session) and builds an index, like the index of a book, so later runs jump straight to the logic they need instead of re-exploring.</p>
+<div class="cols">
+<div><b>First run</b><ol>
+<li><code>graphify .</code> builds the code graph</li>
+<li>The Pattern Analyst writes <code>patterns.toon</code> (R4.2)</li>
+<li>The skill clusters the graph into <b>topics</b> (auth, billing, task CRUD, jobs…) and records each topic's entry points, key symbols and <code>file:line-range</code></li>
+<li>It writes <code>.factory/index/</code> and a short <code>AGENTS.md</code> pointer</li>
+</ol></div>
+<div><b>Every later run</b><ol>
+<li>Look up the topic in <code>INDEX.toon</code> (a few hundred tokens)</li>
+<li>Jump to the exact <code>file:line</code>; fall back to graphify, then grep</li>
+<li>If finding something cost more than ~5k tokens, append a <b>checkpoint</b> so the next run gets it for free</li>
+<li>A commit hook re-indexes only the files whose hashes changed</li>
+</ol></div>
+</div>
+<p><b>Files</b> (all TOON, which is roughly 30–60% fewer tokens than the same data in JSON for uniform tables):</p>
+<table><tbody>
+<tr><td><code>INDEX.toon</code></td><td>topic → entry points, symbols, line ranges, one-line summary</td></tr>
+<tr><td><code>patterns.toon</code></td><td>conventions from R4.2</td></tr>
+<tr><td><code>checkpoints.toon</code></td><td>"Q → answer location" pairs learned during real runs, with the commit hash; an entry is marked stale when its file changes</td></tr>
+<tr><td><code>manifest.toon</code></td><td>file → hash, graph version and index version, used for incremental refresh</td></tr>
+</tbody></table>
+<pre><code>topics[3]{id,summary,entry,symbols,files}:
+  auth,JWT login + refresh,"api/auth.py:12-88",login|refresh|require_user,api/auth.py;core/security.py
+  tasks,Task CRUD + filters,"api/tasks.py:1-140",list_tasks|create_task,api/tasks.py;db/repo.py
+  jobs,Nightly cleanup worker,"workers/cleanup.py:5-60",run_cleanup,workers/cleanup.py
+
+checkpoints[1]{q,where,commit,stale}:
+  where is rate limiting applied?,"core/middleware.py:41-63",a1b2c3d,false</code></pre>
+<ul>
+<li><b>Measured:</b> tokens spent on "locate" steps before and after, checkpoint hit rate, and stale-entry rate. Also benchmarked like any skill (Fig 8): "does removing agent-ready raise cost without improving quality?"</li>
+<li>It is a standalone skill under <code>skills/agent-ready/</code>, so you can run it on any repo from your own Claude Code sessions as well, not only inside the factory.</li>
+</ul></div>
+
+<div class="card phase"><span class="label">R4.5 · FIRECRAWL</span><h3>Clean web content for agents and for you</h3>
+<ul>
+<li><b>What:</b> Firecrawl turns web pages (including JavaScript-rendered ones) into clean Markdown or structured JSON, so agents read the content rather than raw HTML. That is far fewer tokens.</li>
+<li><b>Factory uses:</b> Dev and TPM read library docs and changelogs that Context7 doesn't cover; PM reads links in tickets (specs, design docs); Red Team Recon crawls the staging app's public pages to map the surface.</li>
+<li><b>Your use:</b> the same Firecrawl MCP server is added to your user-level Claude Code config, so your own sessions can scrape, crawl and extract too.</li>
+<li><b>How:</b> an entry in the registry (<code>tools/firecrawl.yaml</code>), loaded on demand like the other tools, with its key in Keychain under <code>factory/firecrawl</code> and its usage cost counted in the per-ticket budget. Playwright MCP is still used for interactive browser testing; Firecrawl is for reading.</li>
+</ul></div>
+</section>
+
+<section>
+<span class="label">06 · RISKS</span>
+<h2>Risks and mitigations</h2>
+<table><tbody>
+<tr><td><b>Live demo is non-deterministic</b></td><td>Golden ticket, seeded history, a recorded fallback, and the budget guard</td></tr>
+<tr><td><b>16 GB RAM</b></td><td>OrbStack, concurrency 1 while perf runs, container limits; close the console's dev server during perf</td></tr>
+<tr><td><b>Mac sleeps or closes</b></td><td>State can be resumed; <code>caffeinate</code> during runs; the poller catches up on wake</td></tr>
+<tr><td><b>Jira admin or bot seat not available</b></td><td>Fall back to a personal API token with a "[Factory]" comment prefix; flag this in Phase 0</td></tr>
+<tr><td><b>Self-improvement drifts</b></td><td>The improver can only open PRs; benchmarks gate merges; lessons need approval</td></tr>
+<tr><td><b>Red Team escapes its sandbox</b></td><td>Isolated network with no egress, staging-only scope file, no real credentials, destructive actions off, and Triage re-verification before any ticket is filed</td></tr>
+<tr><td><b>Index or patterns go stale</b></td><td>Hash manifest with incremental refresh on commit; stale checkpoints are dropped; graphify fallback</td></tr>
+<tr><td><b>Token cost</b></td><td>No-token poller, typed handoffs instead of chat history, tools loaded on demand, graphify instead of reading files, Haiku for scorers, prompt caching for system prompts and skills</td></tr>
+</tbody></table>
+</section>
+
+<section>
+<span class="label">07 · DECISION LOG</span>
+<details class="card"><summary><b>All settled decisions</b> (Rounds 1–4)</summary>
+<p><b>R1:</b> Agent SDK + durable state · one pilot repo with a profile · local hosting · intake by assigning to the bot user · gates: spec /approve + PR · clarification policy 24h / 72h / 3 rounds · GitHub behind an adapter · retro learning · Lead coordinating specialists with typed handoffs · tiered models.</p>
+<p><b>R2:</b> a new small pilot · Python · Docker per ticket · token-free poller, ≤2 concurrent · only the orchestrator writes to Jira · /approve · 3 rework loops · $15 / $30 budget · YAML registry with on-demand tools · 7 skills · vector store for lessons · Markdown + JSON + dashboard reports.</p>
+<p><b>R3:</b> FastAPI + React pilot · private GitHub · Jira FACT sandbox · SQLite + sqlite-vec + fastembed · gated lessons · Given/When/Then spec · Playwright specs · baseline perf · Keychain · macOS notifications · SDK telemetry · factory as code · record everything · harness interface · MCP + CLI in the POC · Warp metrics · 6 scorers · benchmarks per stage · enforced blueprint · live steering · Warp-style console · end-to-end demo · 14-day monitor.</p>
+<p><b>R4:</b> trust-gated plan approval per user × repo (L0→L2) · Pattern Analyst + patterns.toon, breaks need measured justification · separate system-wide Red Team, a break-in = immediate Critical Jira bug · /agent-ready skill with a TOON index and checkpoints · Firecrawl MCP for the factory and the operator.</p>
+</details>
+</section>
+</main>
+<script>
+/* Optional playful behaviour for memorable-theme.css. Inline in a <script> at the end of <body>.
+   Everything degrades gracefully: with no JS the page is fully visible and usable. */
+(() => {
+  const root = document.documentElement;
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  root.classList.add("js");
+
+  // scroll progress bar
+  const bar = document.createElement("div");
+  bar.className = "progress";
+  document.body.prepend(bar);
+  const onScroll = () => {
+    const max = root.scrollHeight - innerHeight;
+    bar.style.setProperty("--p", max > 0 ? Math.min(1, scrollY / max) : 0);
+  };
+  addEventListener("scroll", onScroll, { passive: true });
+  onScroll();
+
+  // cursor spotlight on cards
+  document.addEventListener("pointermove", (e) => {
+    const card = e.target.closest?.(".card");
+    if (!card) return;
+    const r = card.getBoundingClientRect();
+    card.style.setProperty("--mx", e.clientX - r.left + "px");
+    card.style.setProperty("--my", e.clientY - r.top + "px");
+  }, { passive: true });
+
+  // scroll reveal for anything marked .reveal (cards below the fold get it automatically)
+  const targets = document.querySelectorAll(".reveal, main > .card:nth-child(n+4), .grid > .card");
+  targets.forEach((el) => el.classList.add("reveal"));
+  const io = new IntersectionObserver((entries) => {
+    entries.forEach((en) => { if (en.isIntersecting) { en.target.classList.add("in"); io.unobserve(en.target); } });
+  }, { threshold: 0.12 });
+  targets.forEach((el) => io.observe(el));
+
+  // confetti burst on .btn click (and on radio/checkbox picks, smaller)
+  const colors = ["#f59e0b", "#10b981", "#60a5fa", "#a78bfa"];
+  const burst = (x, y, n) => {
+    if (reduce) return;
+    for (let i = 0; i < n; i++) {
+      const d = document.createElement("i");
+      d.className = "pop";
+      const a = Math.random() * Math.PI * 2, v = 30 + Math.random() * 70;
+      d.style.cssText = `left:${x}px;top:${y}px;background:${colors[i % colors.length]};--dx:${Math.cos(a) * v}px;--dy:${Math.sin(a) * v}px`;
+      document.body.appendChild(d);
+      setTimeout(() => d.remove(), 850);
+    }
+  };
+  document.addEventListener("click", (e) => {
+    if (e.target.closest(".btn")) burst(e.clientX, e.clientY, 14);
+    else if (e.target.matches("input[type=radio], input[type=checkbox]")) burst(e.clientX, e.clientY, 6);
+  });
+
+  // copy button on code blocks
+  document.querySelectorAll("pre").forEach((pre) => {
+    const b = document.createElement("button");
+    b.className = "btn ghost copy";
+    b.type = "button";
+    b.textContent = "Copy";
+    b.onclick = () => navigator.clipboard?.writeText(pre.innerText.replace(/\s*Copy$/, "")).then(() => {
+      b.textContent = "Copied ✓";
+      setTimeout(() => (b.textContent = "Copy"), 1400);
+    });
+    pre.appendChild(b);
+  });
+})();
+</script></body></html>

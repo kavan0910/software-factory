@@ -1,0 +1,112 @@
+/* The factory line as a control board. Colour meanings are the site's:
+   blueprint = the plan and agents at work, amber = a person acts, green = merged / passed. */
+.an { position: relative; }
+.an-svg { display: block; width: 100%; height: auto; overflow: visible; font-family: var(--font); }
+
+/* the Lead and its routing bus */
+.an-lead-card { fill: var(--surface); stroke: color-mix(in srgb, var(--plan) 55%, transparent); stroke-width: 1.5; filter: drop-shadow(0 14px 30px rgb(0 0 0 / 0.28)); }
+.an-lead[data-working] .an-lead-card { stroke: var(--plan); }
+.an-lead-route { font: 500 19px var(--mono); fill: var(--text-1); }
+.an-bus { fill: none; stroke: color-mix(in srgb, var(--plan) 35%, transparent); stroke-width: 1.5; }
+.an-drop { fill: none; stroke: color-mix(in srgb, var(--plan) 22%, transparent); stroke-width: 1.5; stroke-dasharray: 3 5; transition: stroke 0.3s ease; }
+.an-drop[data-busy] { stroke: color-mix(in srgb, var(--plan) 60%, transparent); stroke-dasharray: none; }
+.an-drop[data-busy][data-tone='gate'] { stroke: color-mix(in srgb, var(--gate) 70%, transparent); }
+.an-pulse { fill: var(--plan); filter: drop-shadow(0 0 6px var(--plan)); }
+.an-pulse[data-tone='gate'] { fill: var(--gate); filter: drop-shadow(0 0 6px var(--gate)); }
+
+/* stations */
+.an-card { fill: var(--surface); stroke: var(--line); stroke-width: 1.2; transition: stroke 0.3s ease; }
+.an-station[data-tone='gate'] .an-card { fill: color-mix(in srgb, var(--gate) 5%, var(--surface)); stroke: color-mix(in srgb, var(--gate) 35%, transparent); }
+.an-station[data-tone='pass'] .an-card { fill: color-mix(in srgb, var(--pass) 5%, var(--surface)); stroke: color-mix(in srgb, var(--pass) 35%, transparent); }
+.an-station[data-busy][data-tone='plan'] .an-card { stroke: color-mix(in srgb, var(--plan) 50%, transparent); }
+.an-station[data-busy][data-tone='gate'] .an-card { stroke: var(--gate); }
+.an-name { font-size: 18px; font-weight: 500; fill: var(--text-1); letter-spacing: -0.01em; }
+.an-num { font-family: var(--mono); font-size: 15px; fill: var(--text-3); }
+.an-station[data-tone='gate'] .an-num { fill: var(--gate); }
+
+/* agents: a role monogram with a status lamp */
+.an-tile-r { fill: var(--raised); stroke: var(--line); stroke-width: 1.2; transition: fill 0.3s ease, stroke 0.3s ease; }
+.an-mono-t { font: 500 15px var(--mono); fill: var(--text-2); }
+.an-agent[data-failed] .an-tile-r { stroke: var(--text-1); stroke-dasharray: 3 3; fill: var(--raised); }
+.an-fail-x { fill: none; stroke: var(--text-1); stroke-width: 2; stroke-linecap: round; }
+.an-agent[data-on] .an-tile-r { fill: color-mix(in srgb, var(--plan) 16%, var(--raised)); stroke: color-mix(in srgb, var(--plan) 70%, transparent); }
+.an-agent[data-on] .an-mono-t { fill: var(--text-1); }
+.an-agent[data-human] .an-tile-r { fill: color-mix(in srgb, var(--gate) 8%, var(--raised)); stroke: color-mix(in srgb, var(--gate) 45%, transparent); }
+.an-agent[data-human][data-on] .an-tile-r { fill: color-mix(in srgb, var(--gate) 18%, var(--raised)); stroke: var(--gate); }
+.an-person { fill: none; stroke: var(--gate); stroke-width: 1.6; stroke-linecap: round; }
+.an-lamp { fill: var(--line); }
+.an-lamp[data-on] { fill: var(--plan); }
+.an-lamp[data-on][data-human] { fill: var(--gate); }
+.an-lead .an-lamp[data-on] { fill: var(--plan); }
+@media (prefers-reduced-motion: no-preference) {
+  /* the lamps are live: they breathe only while that agent is working */
+  .an-lamp[data-on] { animation: an-breathe 1.4s ease-in-out infinite; }
+}
+@keyframes an-breathe { 50% { opacity: 0.45; } }
+.an-io rect { fill: var(--raised); stroke: var(--line); stroke-width: 1.2; }
+.an-io path { fill: none; stroke: var(--text-2); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.an-station[data-tone='pass'] .an-io rect { stroke: color-mix(in srgb, var(--pass) 55%, transparent); }
+.an-station[data-tone='pass'] .an-io path { stroke: var(--pass); }
+.an-wait { font: 500 14px var(--font); fill: var(--gate); }
+.an-wait-pass { fill: var(--pass); }
+.an-more-t { font: 400 13px var(--mono); fill: var(--text-3); }
+
+/* the track and the return arc */
+.an-track { fill: none; stroke: color-mix(in srgb, var(--plan) 40%, transparent); stroke-width: 3; stroke-linecap: round; }
+.an-dock { fill: var(--surface); stroke: color-mix(in srgb, var(--plan) 55%, transparent); stroke-width: 2; }
+.an-dock[data-tone='gate'] { stroke: var(--gate); }
+.an-dock[data-tone='pass'] { stroke: var(--pass); }
+.an-return { fill: none; stroke: color-mix(in srgb, var(--text-2) 40%, transparent); stroke-width: 1.5; stroke-dasharray: 4 6; transition: stroke 0.3s ease; }
+.an-return[data-on] { stroke: var(--plan); }
+.an-return-l { font: 400 14px var(--mono); fill: var(--text-3); transition: fill 0.3s ease; }
+.an-return-l[data-on] { fill: var(--plan); }
+
+/* tickets */
+.an-ticket rect { fill: var(--surface); stroke: var(--plan); stroke-width: 1.5; }
+.an-ticket text { font: 500 14px var(--mono); fill: var(--text-1); }
+.an-ticket[data-tone='gate'] rect { stroke: var(--gate); fill: color-mix(in srgb, var(--gate) 10%, var(--surface)); }
+.an-ticket[data-tone='pass'] rect { stroke: var(--pass); fill: color-mix(in srgb, var(--pass) 10%, var(--surface)); }
+.an-ticket[data-tone='back'] rect { stroke: var(--plan); stroke-dasharray: 4 3; }
+.an-ticket[data-moving] rect { filter: drop-shadow(0 6px 14px rgb(0 0 0 / 0.3)); }
+.an-try { fill: var(--text-2); }
+
+/* the status strip: what just happened, and the counts (labelled as a simulation) */
+.an-status { font-size: clamp(13px, 0.35vw + 8px, 17px); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 24px; margin-top: 12px; }
+.an-log { display: inline-flex; align-items: center; gap: 10px; min-width: 0; font: 500 1.05em/1.4 var(--mono); color: var(--text-1); }
+.an-log-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--plan); }
+@media (prefers-reduced-motion: no-preference) { .an-log-dot { animation: an-breathe 1.6s ease-in-out infinite; } }
+.an-counts { display: flex; flex-wrap: wrap; gap: 8px; font: 400 1em/1 var(--mono); }
+.an-counts span { padding: 7px 10px; border-radius: 999px; color: var(--plan); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--plan) 40%, transparent); }
+.an-counts span[data-tone='gate'] { color: var(--gate); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gate) 45%, transparent); }
+.an-counts span[data-tone='pass'] { color: var(--pass); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pass) 45%, transparent); }
+.an-counts .an-sim { color: var(--text-3); box-shadow: none; padding-inline: 4px; }
+
+/* ---------- phones: the same state as a short list ---------- */
+.an-compact { display: grid; gap: 10px; }
+.an-lead-row { display: flex; align-items: center; gap: 10px; font: 400 13px/1.3 var(--mono); color: var(--text-2); }
+.an-lead-row b { color: var(--text-1); font-weight: 500; }
+.an-tile { display: inline-grid; place-items: center; min-width: 34px; height: 26px; padding: 0 6px; border-radius: 7px; font: 500 11.5px/1 var(--mono); color: var(--text-2); background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); }
+.an-tile[data-on] { color: var(--text-1); background: color-mix(in srgb, var(--plan) 16%, var(--raised)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--plan) 70%, transparent); }
+.an-tile[data-human] { min-width: 26px; border-radius: 13px; background: color-mix(in srgb, var(--gate) 10%, var(--raised)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gate) 50%, transparent); }
+.an-tile[data-human][data-on] { background: color-mix(in srgb, var(--gate) 22%, var(--raised)); box-shadow: inset 0 0 0 1.5px var(--gate); }
+.an-tile[data-human] svg { fill: none; stroke: var(--gate); stroke-width: 2; stroke-linecap: round; }
+.an-li-wait { flex-basis: 100%; order: 3; font: 400 12px var(--font); font-style: normal; color: var(--gate); }
+.an-li-name { flex-wrap: wrap; row-gap: 2px; }
+.an-tile-lead { color: var(--plan); box-shadow: inset 0 0 0 1px var(--plan); }
+.an-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.an-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'name tickets' 'who tickets'; gap: 6px 10px; align-items: center; padding: 10px 12px; border-radius: 12px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-faint); }
+.an-list li[data-tone='gate'] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gate) 35%, transparent); background: color-mix(in srgb, var(--gate) 5%, var(--surface)); }
+.an-list li[data-tone='pass'] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pass) 35%, transparent); }
+.an-list li[data-busy][data-tone='plan'] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--plan) 45%, transparent); }
+.an-li-name { grid-area: name; display: flex; align-items: baseline; gap: 8px; font-size: 15px; font-weight: 500; }
+.an-li-name .an-num { font: 400 12px var(--mono); color: var(--text-3); }
+.an-list li[data-tone='gate'] .an-num { color: var(--gate); }
+.an-li-who { grid-area: who; display: flex; flex-wrap: wrap; gap: 4px; }
+.an-li-tickets { grid-area: tickets; display: grid; justify-items: end; gap: 4px; }
+.an-chip { padding: 4px 8px; border-radius: 7px; font: 500 12px/1 var(--mono); color: var(--text-1); box-shadow: inset 0 0 0 1.5px var(--plan); background: var(--surface); white-space: nowrap; }
+.an-chip[data-tone='gate'] { box-shadow: inset 0 0 0 1.5px var(--gate); }
+.an-chip[data-tone='pass'] { box-shadow: inset 0 0 0 1.5px var(--pass); }
+.an-chip[data-try]::after { content: ' · try 2'; color: var(--text-2); }
+.an-more { font: 400 11px var(--mono); color: var(--text-3); }
+.an-compact .an-status { margin-top: 2px; }
+.an-compact .an-log { font-size: 12.5px; }

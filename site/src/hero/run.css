@@ -1,0 +1,151 @@
+/* Scoped to the demo (stageshow craft: nest under the root class) */
+.fr .ss-stage {
+  overflow: hidden;
+  background: transparent;
+  --ss-font: 'Geist', system-ui, sans-serif;
+  --ss-mono: 'Geist Mono', ui-monospace, monospace;
+  --fr-gate: #ffb547;          /* a person acts */
+  --fr-pass: #4fd69a;          /* a check passed */
+  --fr-ink: var(--ss-text-strong);
+}
+.fr .ss-stage[data-theme='dark'] {
+  --ss-canvas: #0b0f17;
+  --ss-surface: #0f141e;
+  --ss-raised: #151c29;
+  --ss-chrome: #0c1019;
+  --ss-line: rgb(170 196 240 / 0.16);
+  --ss-line-faint: rgb(170 196 240 / 0.09);
+  --ss-text-strong: #e8eef8;
+  --ss-text: #a9b6ca;
+  --ss-text-faint: #8492a8;
+  --ss-success: #4fd69a;
+}
+.fr .ss-stage[data-theme='light'] {
+  --fr-gate: #955700;
+  --fr-pass: #14703a;
+  --ss-canvas: #eef2f8;
+  --ss-surface: #ffffff;
+  --ss-raised: #f3f6fb;
+  --ss-text-strong: #0e1726;
+  --ss-text: #46546a;
+  --ss-text-faint: #5f6d82;
+  --ss-success: #15803d;
+}
+
+/* The window inset top-left, running off the right and bottom (framing rule 5) */
+.fr .fr-win {
+  position: absolute;
+  top: 28px;
+  left: 28px;
+  width: 760px;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 0 0 1px var(--ss-line);
+}
+.fr .ss-stage[data-layout='compact'] .fr-win { top: 16px; left: 0; width: 100%; }
+/* one meaning for green: the window's traffic lights go quiet */
+.fr .ss-window__dot { background: var(--ss-line) !important; }
+
+.fr .fr-body {
+  min-height: 440px;
+  padding: 22px 56px 0 24px;
+  background: var(--ss-surface);
+  transition: opacity 0.45s ease;
+}
+.fr .fr-body[data-dim] { opacity: 0.35; }
+.fr .ss-stage[data-layout='compact'] .fr-body { padding: 18px 16px 0; min-height: 620px; }
+.fr .ss-stage[data-layout='compact'] .fr-run { order: -1; }
+.fr .ss-stage[data-layout='compact'] .fr-rail { gap: 6px; }
+.fr .ss-stage[data-layout='compact'] .fr-rnode { height: 20px; }
+
+.fr .fr-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 26px; white-space: nowrap; }
+.fr .fr-id { font-family: var(--ss-mono); font-size: 12px; color: var(--ss-text); }
+.fr .fr-title { font-size: 15px; font-weight: 600; color: var(--ss-text-strong); overflow: hidden; text-overflow: ellipsis; }
+.fr .ss-stage[data-layout='compact'] .fr-head { flex-direction: column; gap: 4px; margin-bottom: 18px; }
+
+/* The state graph: a track that fills to the current state */
+.fr .fr-graph { position: relative; padding: 0 2px; margin-bottom: 30px; }
+.fr .fr-track {
+  position: absolute; left: 7%; right: 7%; top: 7px; height: 2px;
+  background: var(--ss-line);
+  border-radius: 1px;
+  overflow: hidden;
+}
+.fr .fr-fill {
+  position: absolute; inset: 0;
+  background: var(--fr-ink);
+  opacity: 0.5;
+  transform-origin: left center;
+  transition: transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.fr .fr-nodes { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); }
+.fr .fr-node { display: grid; justify-items: center; gap: 10px; position: relative; }
+.fr .fr-dot {
+  width: 16px; height: 16px; border-radius: 50%;
+  background: var(--ss-surface);
+  box-shadow: inset 0 0 0 2px var(--ss-line);
+  transition: box-shadow 0.35s ease, background-color 0.35s ease, transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.fr .fr-label { font-size: 13px; color: var(--ss-text-faint); white-space: nowrap; transition: color 0.3s ease; }
+.fr [data-done] > .fr-dot { background: var(--fr-pass); box-shadow: none; transform: scale(0.75); }
+.fr [data-done] > .fr-label { color: var(--ss-text); }
+.fr [data-at] > .fr-dot { background: var(--ss-surface); box-shadow: inset 0 0 0 4px var(--plan); }
+.fr [data-at]:not([data-gate]) > .fr-label { color: var(--plan); }
+.fr [data-at] > .fr-label { color: var(--ss-text-strong); font-weight: 500; }
+/* Gates are always amber: the one place a person acts */
+.fr [data-gate] > .fr-label { color: var(--fr-gate); }
+.fr [data-gate]:not([data-done]):not([data-at]) > .fr-dot { box-shadow: inset 0 0 0 2px var(--fr-gate); }
+.fr [data-gate][data-at] > .fr-dot { box-shadow: inset 0 0 0 4px var(--fr-gate); }
+.fr [data-gate][data-done] > .fr-dot { background: var(--fr-pass); box-shadow: 0 0 0 2px var(--ss-surface), 0 0 0 4px var(--fr-gate); }
+
+/* Compact: the same graph as a vertical rail */
+.fr .fr-rail { list-style: none; margin: 0 0 22px; padding: 0; display: grid; gap: 10px; position: relative; }
+.fr .fr-rail::before { content: ''; position: absolute; left: 7px; top: 8px; bottom: 8px; width: 2px; background: var(--ss-line); border-radius: 1px; }
+.fr .fr-rnode { display: flex; align-items: center; gap: 12px; position: relative; height: 22px; }
+
+/* Panels: verifiers (left) and the run (right) */
+.fr .fr-panels { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 28px; }
+.fr .ss-stage[data-layout='compact'] .fr-panels { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.fr .fr-verify { display: grid; border-top: 1px solid var(--ss-line-faint); }
+.fr .fr-vrow {
+  display: grid; grid-template-columns: 16px 76px minmax(0, 1fr); align-items: center; gap: 12px;
+  height: 40px; border-bottom: 1px solid var(--ss-line-faint); white-space: nowrap;
+}
+.fr .ss-stage[data-layout='compact'] .fr-vrow { height: 34px; }
+.fr .fr-vmark { display: grid; place-items: center; width: 16px; height: 16px; }
+.fr .fr-vmark > * { grid-area: 1 / 1; transition: opacity 0.2s ease; }
+.fr .fr-vrow:not([data-state='1']) .fr-spin { opacity: 0; }
+.fr .fr-vrow[data-state='1'] .fr-check { opacity: 0; }
+.fr .fr-vrow[data-state='0'] .fr-check { opacity: 1; color: var(--ss-text-faint); }
+.fr .fr-check { color: var(--fr-pass); }
+.fr .fr-spin { color: var(--ss-text); }
+.fr .fr-vname { font-size: 14px; font-weight: 500; color: var(--ss-text-strong); }
+.fr .fr-vwhat { font-size: 13px; color: var(--ss-text); overflow: hidden; text-overflow: ellipsis; }
+.fr .fr-vrow[data-state='2'] .fr-vwhat { color: var(--fr-pass); }
+/* a failed check is the agents' own business (they retry), so it is strong ink, never amber */
+.fr .fr-vrow[data-state='3'] .fr-vwhat, .fr .fr-vrow[data-state='3'] .fr-vname { color: var(--ss-text-strong); font-weight: 500; }
+.fr .fr-vrow[data-state='3'] .fr-check { opacity: 0; }
+.fr .fr-vrow[data-state='3'] .fr-vmark { border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--ss-text-strong); }
+
+.fr .fr-run { display: grid; align-content: start; gap: 12px; padding-top: 6px; }
+.fr .fr-cost { display: flex; align-items: baseline; gap: 2px; color: var(--ss-text-strong); white-space: nowrap; }
+.fr .fr-cur { font-size: 22px; font-weight: 500; color: var(--ss-text); margin-left: 2px; }
+.fr .ss-count__digit { clip-path: inset(0); contain: paint; }
+.fr .fr-amount { font-size: 40px; font-weight: 500; letter-spacing: -0.02em; line-height: 1; font-variant-numeric: tabular-nums; }
+.fr .fr-cap { font-size: 13px; color: var(--ss-text); margin-left: 10px; }
+.fr .fr-meter { width: 100%; background: var(--ss-line-faint); }
+.fr .fr-meter .ss-meter__fill { background: var(--fr-pass); }
+.fr .fr-meter .ss-meter__fill::after { display: none; }
+.fr .fr-log { font-size: 13.5px; line-height: 1.4; color: var(--ss-text); min-height: 18px; }
+.fr .fr-log[data-human] { color: var(--fr-gate); }
+.fr .fr-history { list-style: none; margin: 4px 0 0; padding: 12px 0 0; border-top: 1px solid var(--ss-line-faint); display: grid; gap: 8px; }
+.fr .fr-run > .fr-log { order: 5; margin-top: -4px; }
+.fr .fr-run > .fr-history { order: 4; }
+.fr .fr-history li { font-size: 13px; line-height: 1.4; color: var(--ss-text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; visibility: hidden; transform: translateY(6px); transition: transform 0.3s ease; }
+/* visibility + transform only: text is never caught half-faded (contrast stays at full value) */
+.fr .fr-history li[data-on] { visibility: visible; transform: none; }
+.fr .ss-stage[data-layout='compact'] .fr-history { display: none; }
+
+/* the outgoing status line leaves at once (no half-faded text frame); the new one fades in */
+.fr .fr-log .ss-swap__out { visibility: hidden; }
+/* the new line slides in at full strength: never caught half-faded (contrast) */
+.fr .fr-log .ss-swap__in { animation: fr-log-in 0.35s cubic-bezier(0.25, 0.8, 0.25, 1) both; }
+@keyframes fr-log-in { from { transform: translateY(6px); } }

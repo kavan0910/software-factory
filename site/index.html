@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Software Factory — tickets in, reviewed pull requests out</title>
+    <meta name="description" content="A proof of concept: a Jira-driven team of agents that clarifies, builds, verifies and reports on every ticket, records every step, and stops for a person at the gates that matter." />
+    <meta property="og:title" content="Software Factory" />
+    <meta property="og:description" content="Tickets in, reviewed pull requests out. A code-defined agent team you can measure, steer and improve." />
+    <meta property="og:type" content="website" />
+    <meta name="theme-color" content="#0c0c0c" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f9f9f8" media="(prefers-color-scheme: light)" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0b0b'/%3E%3Cpath d='M7 16h18' stroke='%23f2f1ef' stroke-width='2'/%3E%3Ccircle cx='9' cy='16' r='3' fill='%23f2f1ef'/%3E%3Ccircle cx='23' cy='16' r='3' fill='%23ff7a3d'/%3E%3C/svg%3E" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300..600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet" />
+    <script>
+      /* theme before paint: saved choice, else the system's */
+      (() => {
+        /* light by default (the minimal redesign); a saved choice wins */
+        let t = null
+        try { t = localStorage.getItem('sf-theme-v2') } catch {}
+        if (t !== 'light' && t !== 'dark') t = 'light'
+        document.documentElement.dataset.theme = t
+      })()
+      /* hero opening safety harness (ui-master hero-reveals.md #1, expanding frame): the start state exists only with JS,
+         never replays in the same tab, any input skips it, and it can never get stuck */
+      ;(() => {
+        const d = document.documentElement
+        let seen = null
+        try { seen = sessionStorage.getItem('sf-intro') } catch {}
+        const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
+        if (!seen && !calm && !location.hash) d.classList.add('intro')
+        addEventListener('load', () => { try { sessionStorage.setItem('sf-intro', '1') } catch {} })
+        setTimeout(() => d.classList.remove('intro'), 3500)
+        const skip = () => { if (!d.classList.contains('intro')) return; d.classList.add('intro-skip'); d.classList.remove('intro') }
+        ;['keydown', 'pointerdown', 'wheel', 'touchstart'].forEach(t => addEventListener(t, skip, { once: true, passive: true }))
+      })()
+    </script>
+    <style>
+      html, body { background: #f9f9f8; }
+      html[data-theme='dark'], html[data-theme='dark'] body { background: #0c0c0c; }
+      .intro-skip *, .intro-skip *::before, .intro-skip *::after { transition: none !important; animation: none !important; }
+    </style>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <div id="root"></div>
+    <noscript><p style="padding:96px 24px 24px;font:16px/1.5 system-ui;color:#0b0b0b">Software Factory: tickets in, reviewed pull requests out. <a href="./plan.html" style="color:#0b0b0b">Read the build plan</a>.</p></noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

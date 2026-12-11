@@ -1,0 +1,645 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Factory Competitive Review</title>
+<script>try{var t=localStorage.getItem('lavish-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script><style>
+/* Memorable (memorable.sh) theme for Lavish artifacts — v2 "alive", LIGHT mode.
+   Tokens measured from memorable.sh: warm off-white canvas, #18181b text, zinc greys,
+   hairline black borders, Geist / Geist Mono / Instrument Serif, amber + emerald accents.
+   v2 adds: aurora glow, film grain, cursor spotlight on cards, staggered reveals,
+   springy buttons, styled form controls, stat tiles, callouts, tabs-free <details>.
+   Pair with memorable-fun.js for the interactive bits (all optional; page works without it). */
+@import url("https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600&family=Geist+Mono:wght@400;500&family=Instrument+Serif:ital@0;1&display=swap");
+
+:root {
+  --bg: #fafaf9;
+  --fg: #18181b;
+  --muted: #52525b;      /* zinc-600 */
+  --subtle: #71717a;     /* zinc-500 */
+  --surface: #ffffff;
+  --surface-2: #f4f4f5;  /* zinc-100 */
+  --line: #0000001a;     /* black 10% */
+  --line-strong: #00000033;
+  --accent: #d97706;     /* amber-600 */
+  --accent-soft: #f59e0b1f;
+  --ok: #059669;         /* emerald-600 */
+  --ok-soft: #10b98120;
+  --bad: #e11d48;
+  --info: #2563eb;
+  --radius-sm: 4px;
+  --radius-lg: 14px;
+  --font-sans: "Geist", system-ui, -apple-system, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --font-serif: "Instrument Serif", Georgia, serif;
+  --spring: cubic-bezier(.34, 1.56, .64, 1);
+  --ease: cubic-bezier(.22, 1, .36, 1);
+  --ink-on-fg: #fff;     /* text on a --fg background (buttons) */
+  --card-grad-a: #ffffff; --card-grad-b: #fbfbfa;
+  --aurora-1: #fbbf2459; --aurora-2: #34d39940; --aurora-3: #60a5fa33;
+  --mark: #fbbf2477;
+  --spot: #f59e0b26;
+  --hover-wash: #00000008; --row-wash: #00000006;
+  --bad-soft: #e11d4814;
+  --glow: #d9770655; --glow-strong: #d97706aa;
+  color-scheme: light;
+}
+/* Dark is opt-in via <html data-theme="dark"> (light stays the default). The toggle in SKILL.md sets it. */
+:root[data-theme="dark"] {
+  --bg: #000;
+  --fg: #ededed;
+  --muted: #9f9fa9;
+  --subtle: #8b8b94;
+  --surface: #09090b;
+  --surface-2: #18181b;
+  --line: #ffffff14;
+  --line-strong: #ffffff33;
+  --accent: #ffd236;
+  --accent-soft: #ffd23622;
+  --ok: #00d294;
+  --ok-soft: #00d29422;
+  --bad: #ff6b6b;
+  --info: #60a5fa;
+  --ink-on-fg: #000;
+  --card-grad-a: #0d0d10; --card-grad-b: #09090b;
+  --aurora-1: #ffd23626; --aurora-2: #00d29422; --aurora-3: #60a5fa22;
+  --mark: #ffd23655;
+  --spot: #ffd23622;
+  --hover-wash: #ffffff10; --row-wash: #ffffff08;
+  --bad-soft: #ff6b6b22;
+  --glow: #ffd23633; --glow-strong: #ffd23666;
+  color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+html, body { background: var(--bg); color: var(--fg); }
+body {
+  margin: 0; padding: 64px 24px 120px; position: relative; min-height: 100vh;
+  font: 400 16px/1.65 var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+::selection { background: #fcd34d; color: #000; }
+
+/* ambient aurora + grain, behind everything */
+body::before {
+  content: ""; position: fixed; inset: -20% -10% auto -10%; height: 70vh; z-index: -2; pointer-events: none;
+  background:
+    radial-gradient(40% 60% at 20% 20%, var(--aurora-1), transparent 70%),
+    radial-gradient(35% 55% at 80% 10%, var(--aurora-2), transparent 70%),
+    radial-gradient(40% 50% at 55% 40%, var(--aurora-3), transparent 70%);
+  filter: blur(40px);
+  animation: drift 18s ease-in-out infinite alternate;
+}
+body::after {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: .06; mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+@keyframes drift { to { transform: translate3d(4%, 6%, 0) scale(1.08); } }
+
+main, .page { max-width: 920px; margin: 0 auto; }
+
+/* scroll progress bar (needs memorable-fun.js; harmless otherwise) */
+.progress {
+  position: fixed; top: 0; left: 0; height: 2px; width: 100%; z-index: 50;
+  transform-origin: 0 50%; transform: scaleX(var(--p, 0));
+  background: linear-gradient(90deg, var(--accent), var(--ok));
+}
+
+h1, h2, h3 { font-weight: 500; letter-spacing: -0.025em; line-height: 1.2; margin: 0 0 .5em; }
+h1 {
+  font: 400 clamp(40px, 7vw, 68px)/1.04 var(--font-serif); letter-spacing: -0.025em;
+  background: linear-gradient(100deg, var(--fg) 20%, var(--accent) 55%, var(--ok) 90%);
+  background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: sheen 8s ease-in-out infinite alternate;
+}
+@keyframes sheen { to { background-position: 100% 0; } }
+h2 { font-size: 30px; margin-top: 1.6em; }
+h3 { font-size: 20px; }
+p  { color: var(--muted); margin: 0 0 1em; }
+.lede { font-size: 19px; color: var(--muted); max-width: 60ch; }
+a  { color: var(--fg); text-decoration-color: var(--line-strong); text-underline-offset: 3px; transition: text-decoration-color .2s; }
+a:hover { text-decoration-color: var(--accent); }
+em, .serif { font-family: var(--font-serif); font-style: italic; color: var(--fg); }
+mark { background: linear-gradient(transparent 55%, var(--mark) 0); color: inherit; padding: 0 .1em; }
+
+/* small uppercase tracked labels, e.g. "01", "ROUND 2", "RECOMMENDED" */
+.label {
+  font: 500 11px/1 var(--font-mono);
+  letter-spacing: .1em; text-transform: uppercase; color: var(--subtle);
+}
+.label::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+  background: currentColor; margin-right: 8px; vertical-align: 1px; opacity: .7; }
+
+/* hero header block */
+.hero { padding: 24px 0 40px; }
+.hero .label { color: var(--accent); display: block; margin-bottom: 20px; }
+
+/* entrance: children of main fade up in sequence */
+main > *, .page > * { animation: rise .7s var(--ease) both; }
+main > *:nth-child(2), .page > *:nth-child(2) { animation-delay: .06s; }
+main > *:nth-child(3), .page > *:nth-child(3) { animation-delay: .12s; }
+main > *:nth-child(4), .page > *:nth-child(4) { animation-delay: .18s; }
+main > *:nth-child(5), .page > *:nth-child(5) { animation-delay: .24s; }
+main > *:nth-child(n+6), .page > *:nth-child(n+6) { animation-delay: .3s; }
+@keyframes rise { from { opacity: 0; transform: translateY(16px); } }
+/* scroll reveal (memorable-fun.js adds .in); without JS everything stays visible */
+.js .reveal { opacity: 0; transform: translateY(18px); transition: opacity .7s var(--ease), transform .7s var(--ease); }
+.js .reveal.in { opacity: 1; transform: none; }
+
+/* cards with a cursor-follow spotlight and gradient hairline on hover */
+.card {
+  --mx: 50%; --my: 0%;
+  position: relative; isolation: isolate; overflow: hidden;
+  background: linear-gradient(180deg, var(--card-grad-a), var(--card-grad-b));
+  border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 26px; margin: 0 0 16px;
+  transition: transform .35s var(--spring), border-color .25s, box-shadow .35s;
+}
+.card::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; opacity: 0; transition: opacity .3s;
+  background: radial-gradient(360px circle at var(--mx) var(--my), var(--spot), transparent 60%);
+}
+.card:hover { border-color: var(--line-strong); transform: translateY(-3px); box-shadow: 0 18px 40px -18px var(--glow); }
+.card:hover::before { opacity: 1; }
+.card .label { display: block; margin-bottom: 12px; }
+.card > :last-child { margin-bottom: 0; }
+
+.grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.grid > .card { margin: 0; }
+
+/* big-number tiles */
+.stat .num { font: 400 52px/1 var(--font-serif); letter-spacing: -0.02em; color: var(--fg); display: block; margin: 6px 0; }
+.stat .num.accent { color: var(--accent); }
+.stat .num.ok { color: var(--ok); }
+
+.rec {
+  position: relative; border-left: 2px solid var(--accent); padding: 12px 16px; margin-top: 16px;
+  color: var(--fg); background: linear-gradient(90deg, var(--accent-soft), transparent 70%);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+.rec .label { color: var(--accent); margin-bottom: 6px; display: block; }
+
+/* callouts */
+.callout { border: 1px solid var(--line); border-left-width: 3px; border-radius: var(--radius-lg); padding: 14px 18px; margin: 0 0 16px; color: var(--fg); background: var(--surface); }
+.callout.ok   { border-left-color: var(--ok);   background: linear-gradient(90deg, var(--ok-soft), var(--surface) 60%); }
+.callout.warn { border-left-color: var(--accent); background: linear-gradient(90deg, var(--accent-soft), var(--surface) 60%); }
+.callout.bad  { border-left-color: var(--bad);  background: linear-gradient(90deg, var(--bad-soft), var(--surface) 60%); }
+
+.badge {
+  display: inline-block; padding: 3px 8px; border: 1px solid var(--line-strong);
+  border-radius: 999px; font: 500 11px/1.2 var(--font-mono);
+  letter-spacing: .1em; text-transform: uppercase; color: var(--muted);
+}
+.badge.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 33%, transparent); background: var(--ok-soft); }
+.badge.warn { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 33%, transparent); background: var(--accent-soft); }
+.badge.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 33%, transparent); background: var(--bad-soft); }
+.badge.live::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%;
+  background: currentColor; animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .25; transform: scale(.7); } }
+
+.btn {
+  position: relative; font: 500 12px/1 var(--font-mono); letter-spacing: .1em; text-transform: uppercase;
+  color: var(--ink-on-fg); background: var(--fg); border: 0; border-radius: 999px;
+  padding: 12px 18px; cursor: pointer;
+  transition: transform .25s var(--spring), box-shadow .25s, background .2s;
+}
+.btn:hover { transform: translateY(-2px) scale(1.03); background: var(--accent); box-shadow: 0 10px 28px -8px var(--glow-strong); }
+.btn:active { transform: scale(.95); }
+.btn.ghost { background: transparent; color: var(--fg); border: 1px solid var(--line-strong); }
+.btn.ghost:hover { background: var(--hover-wash); box-shadow: none; border-color: var(--accent); }
+.btn:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+kbd { font: 500 12px var(--font-mono); padding: 2px 7px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 6px; background: var(--surface-2); }
+
+/* forms: radio cards, text inputs */
+label.option {
+  display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; margin-bottom: 8px; cursor: pointer;
+  border: 1px solid var(--line); border-radius: var(--radius-lg); color: var(--muted);
+  transition: border-color .2s, background .2s, transform .25s var(--spring), color .2s;
+}
+label.option:hover { border-color: var(--line-strong); transform: translateX(4px); color: var(--fg); }
+label.option:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--fg); }
+input[type=radio], input[type=checkbox] {
+  appearance: none; flex: none; width: 18px; height: 18px; margin: 3px 0 0; cursor: pointer;
+  border: 1.5px solid var(--line-strong); border-radius: 50%; display: grid; place-content: center;
+  transition: border-color .2s, transform .25s var(--spring);
+}
+input[type=checkbox] { border-radius: 5px; }
+input[type=radio]::after, input[type=checkbox]::after { content: ""; width: 8px; height: 8px; border-radius: inherit; background: var(--accent); transform: scale(0); transition: transform .25s var(--spring); }
+input[type=radio]:checked, input[type=checkbox]:checked { border-color: var(--accent); }
+input[type=radio]:checked::after, input[type=checkbox]:checked::after { transform: scale(1); }
+textarea, input[type=text], input[type=search] {
+  width: 100%; font: 400 15px/1.5 var(--font-sans); color: var(--fg);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 12px 14px;
+  transition: border-color .2s, box-shadow .2s;
+}
+textarea:focus, input[type=text]:focus, input[type=search]:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+::placeholder { color: var(--subtle); }
+
+/* collapsible sections */
+details { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); margin: 0 0 12px; overflow: hidden; transition: border-color .2s; }
+details[open] { border-color: var(--line-strong); }
+summary { cursor: pointer; padding: 14px 18px; font-weight: 500; list-style: none; display: flex; align-items: center; gap: 10px; }
+summary::-webkit-details-marker { display: none; }
+summary::before { content: "+"; font: 500 16px var(--font-mono); color: var(--accent); width: 1ch; transition: transform .3s var(--spring); }
+details[open] > summary::before { transform: rotate(135deg); }
+details > :not(summary) { padding: 0 18px 16px; }
+
+pre, code { font-family: var(--font-mono); font-size: 13.5px; }
+pre {
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius-lg); padding: 16px; overflow-x: auto; color: var(--fg);
+}
+code { color: var(--fg); }
+:not(pre) > code { background: var(--surface-2); padding: 2px 6px; border-radius: 6px; }
+pre { position: relative; }
+.copy { position: absolute; top: 8px; right: 8px; padding: 6px 10px; font-size: 10px; }
+
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th { text-align: left; font: 500 11px/1 var(--font-mono); letter-spacing: .1em;
+     text-transform: uppercase; color: var(--subtle); }
+th, td { padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tbody tr { transition: background .2s; }
+tbody tr:hover { background: var(--row-wash); }
+
+hr { border: 0; height: 1px; background: linear-gradient(90deg, transparent, var(--line-strong), transparent); margin: 40px 0; }
+
+/* click confetti dots (spawned by memorable-fun.js) */
+.pop { position: fixed; width: 8px; height: 8px; border-radius: 50%; pointer-events: none; z-index: 99; animation: pop .8s var(--ease) forwards; }
+@keyframes pop { to { transform: translate(var(--dx), var(--dy)) scale(0); opacity: 0; } }
+
+:where(.grid, .flex) > * { min-width: 0; }
+:where(p, h1, h2, h3, li, td, th) { overflow-wrap: anywhere; }
+:where(img, svg, video) { max-width: 100%; height: auto; }
+
+@media (max-width: 640px) { body { padding: 40px 16px 72px; } .card { padding: 20px; } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .js .reveal { opacity: 1; transform: none; }
+}
+
+/* Theme toggle button: see SKILL.md "Theme toggle" for the markup. */
+.theme-toggle {
+  position: fixed; top: 14px; right: 16px; z-index: 50;
+  font: 500 11px/1 var(--font-mono); letter-spacing: .1em; text-transform: uppercase;
+  color: var(--muted); background: var(--surface); border: 1px solid var(--line-strong);
+  border-radius: 999px; padding: 9px 12px; cursor: pointer;
+}
+.theme-toggle:hover { color: var(--fg); border-color: var(--accent); }
+</style><style>
+.dg{width:100%;height:auto;display:block;margin:14px 0}
+.dg .n rect,.dg .n polygon{fill:var(--surface);stroke:var(--line-strong)}
+.dg .na rect{fill:var(--surface-2);stroke:var(--line-strong)}
+.dg .nh rect{fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.4}
+.dg .k rect{fill:var(--surface);stroke:var(--fg);stroke-width:1.6}
+.dg .x rect{fill:var(--surface);stroke:var(--line-strong);stroke-dasharray:5 3}
+.dg .t{fill:var(--fg);font:500 12px var(--font-sans)}
+.dg .s{fill:var(--muted);font:10px var(--font-mono)}
+.dg .el{fill:var(--muted);font:11px var(--font-sans)}
+.dg .lt{fill:var(--accent);font:600 10.5px var(--font-mono);letter-spacing:.04em}
+.dg .e{fill:none;stroke:var(--subtle);stroke-width:1.3}
+.dg .rg rect{fill:none;stroke:var(--line-strong);stroke-dasharray:4 4}
+.dg .rl{fill:var(--subtle);font:600 10.5px var(--font-mono);letter-spacing:.04em}
+.dg .ll{stroke:var(--line-strong);stroke-dasharray:3 4}
+.dg .loop{fill:none;stroke:var(--accent);stroke-dasharray:5 4}
+.dg .ax{stroke:var(--fg)} .dg .win{fill:var(--ok-soft)} .dg .dot{fill:var(--accent)}
+.dg .x2 rect{fill:var(--surface-2);stroke:var(--line)} .dg .strike{stroke:var(--bad);stroke-width:1.5}
+.fig{margin-top:16px}.fig .q{color:var(--muted)}.fig .notes{color:var(--muted);font-size:14px}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--muted)}
+.legend i{display:inline-block;width:14px;height:10px;border-radius:2px;margin-right:6px;vertical-align:middle;border:1px solid var(--line-strong)}
+</style></head><body>
+<button class="theme-toggle" type="button" onclick="(function(){var r=document.documentElement,d=r.dataset.theme==='dark'?'light':'dark';r.dataset.theme=d;try{localStorage.setItem('lavish-theme',d)}catch(e){}})()">Light / Dark</button>
+<style>
+.wrap{max-width:960px;margin:0 auto;padding:48px 16px 96px}
+.stack{display:grid;gap:6px;margin:16px 0}
+.layer{display:grid;grid-template-columns:150px minmax(0,1fr);gap:12px;border:1px solid var(--line);border-radius:var(--radius-sm);padding:10px 12px;background:var(--surface)}
+.layer b{font-family:var(--font-mono);font-size:12px}
+.flow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:12px 0}
+.chip{font-family:var(--font-mono);font-size:12px;border:1px solid var(--line-strong);border-radius:999px;padding:3px 10px;background:var(--surface)}
+.chip.h{border-color:var(--accent);color:var(--accent)}
+.arrow{color:var(--subtle)}
+.phase{margin-top:20px}
+.phase h3{margin:4px 0 8px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+table{width:100%;border-collapse:collapse}
+td,th{vertical-align:top;padding:6px 8px;border-bottom:1px solid var(--line);text-align:left}
+section{margin-top:40px}
+#r4 td,#r5 td{overflow-wrap:normal;word-break:normal}
+#r4 td:first-child,#r5 td:first-child{white-space:nowrap;padding-right:16px}
+@media (max-width:640px){#r4 td:first-child,#r5 td:first-child{white-space:normal;padding-right:8px}#r4 table,#r5 table{font-size:13px}.layer{grid-template-columns:1fr}.layer code,.wrap p code,.wrap li code{overflow-wrap:anywhere}}
+</style>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--subtle)"/></marker></defs></svg><main class="wrap">
+<style>
+.m { display:inline-flex; align-items:center; gap:5px; font:500 12.5px/1 var(--font-mono, ui-monospace); padding:4px 8px; border-radius:999px; white-space:nowrap; }
+.m.y { color:var(--ok); background:var(--ok-soft); }
+.m.p { color:var(--accent); background:var(--accent-soft); }
+.m.n { color:var(--muted); background:var(--surface-2); }
+.m.y::before { content:'●'; } .m.p::before { content:'◐'; } .m.n::before { content:'○'; }
+.matrix td:first-child { font-weight:500; }
+.matrix td { font-size:14.5px; }
+.matrix td:nth-child(n+2):nth-child(-n+4) { white-space:nowrap; }
+.prio { font:500 12px/1 var(--font-mono, ui-monospace); padding:3px 7px; border-radius:6px; border:1px solid var(--line-strong); white-space:nowrap; }
+.prio.p1 { color:var(--accent); border-color:var(--accent); }
+.gap h3 { margin-top:4px; }
+.gap .them { color:var(--muted); }
+.gap .us b { color:var(--fg); }
+.tw { overflow-x:auto; -webkit-overflow-scrolling:touch; }
+.matrix { min-width:820px; }
+.matrix th { white-space:nowrap; }
+.src li { margin:4px 0; }
+.lead-list li { margin:6px 0; }
+@media (max-width:640px){ .matrix td, .matrix th { font-size:13px; padding:6px 6px; } .matrix { min-width:720px; } }
+</style>
+
+<div class="hero">
+<span class="label">COMPETITIVE REVIEW · RESEARCH 2026-12-09</span>
+<h1>Rivalling <em>Agentastic</em> and <em>Factory</em></h1>
+<p class="lede">A feature-by-feature look at two products that call themselves an "AI software factory", what Software Factory already does better, what it lacks, and a better version of each missing piece. The current plan and landing page are unchanged; this is a proposal for a Round 6.</p>
+<div class="grid" style="margin-top:16px">
+<div class="stat"><div class="num">27</div>capabilities compared</div>
+<div class="stat"><div class="num ok">9</div>where we already lead</div>
+<div class="stat"><div class="num accent">16</div>gaps, each with a better design</div>
+<div class="stat"><div class="num">6</div>moves that beat both (Round 6)</div>
+</div>
+</div>
+
+<section>
+<span class="label">01 · THE VERDICT</span>
+<h2>We have the better factory. They have the bigger floor.</h2>
+<div class="cols">
+<div class="card"><span class="label">WHERE WE LEAD</span>
+<p>Neither competitor governs the work the way we do: a declared, enforced state graph per ticket; people at gates that relax only as trust is earned; clarification that learns from sealed predictions; a factory that grades every run, keeps lessons and proposes changes to itself behind a benchmark gate; per-stage model choice proven on your own past tickets; and a red team that attacks the whole system. That is the part buyers worry about when they hand work to agents.</p></div>
+<div class="card"><span class="label">WHERE WE TRAIL</span>
+<p><b>Agentastic</b> wins on reach: any of 56 coding agents, 12 cloud sandboxes, an iPhone app for approvals, long-running Manager Agents aimed at a business metric, multi-agent code review and commentable artifacts. <b>Factory</b> wins on the lifecycle and the enterprise: work beyond the PR (rollouts, incidents, always-current docs), multi-day Missions, a five-level Agent Readiness score with auto-fix, a model router, lifecycle hooks, and SSO, audit and on-prem deployment.</p></div>
+</div>
+<div class="callout ok" style="margin-top:12px"><b>The plan to beat both:</b> keep our governed line as the core, and widen it. Let any agent or model work a station, let goals (not only tickets) feed the line, carry the line past merge, and prove it with outcome metrics. Every new capability runs <i>through</i> the blueprint, gates and scorers, which is what neither competitor can copy quickly.</div>
+</section>
+
+<section>
+<span class="label">02 · THE TWO PRODUCTS</span>
+<h2>What each one is</h2>
+<div class="cols">
+<div class="card"><span class="label">AGENTASTIC.DEV</span><h3>A native Mac multi-agent IDE</h3>
+<ul>
+<li><b>Positioning:</b> "the multi-agent IDE for your AI software factory". Free app; you bring your own agent subscriptions and API keys.</li>
+<li><b>Line:</b> five stations, Intake → Plan → Build → Review → Ship, with intake from Linear, Sentry, Slack mentions and schedules.</li>
+<li><b>Agents:</b> 56 built-in integrations (Claude Code, Codex, Gemini CLI, Cursor, Copilot…), each isolated in a worktree, Docker or Apple container, or one of 12 cloud sandboxes (Modal, Fly.io, Vercel, Daytona, E2B…).</li>
+<li><b>Manager Agents:</b> run for days or weeks against a charter and verifiable objectives (a test, a Sentry query, a model's judgement), keep a git-backed wiki and a live dashboard, and steer worker agents. Heartbeat from 15 minutes to daily.</li>
+<li><b>Review:</b> native diff viewer, multi-agent AI review (Claude, Codex, CodeRabbit, Greptile in parallel), Kanban board of runs, a built-in browser with Design Mode.</li>
+<li><b>Reach:</b> iPhone Companion over an end-to-end-encrypted link to answer approvals, review diffs and merge; artifacts with versions and comments; a skills library delivered per run.</li>
+</ul></div>
+<div class="card"><span class="label">FACTORY.COM</span><h3>An enterprise SDLC platform</h3>
+<ul>
+<li><b>Positioning:</b> "a self-improving system for your SDLC"; model-independent, deployable anywhere. Free with your own inference; Pro, Teams, Business and Enterprise plans.</li>
+<li><b>Line:</b> Signal → Triage → Plan → Execute → Validate → Ship → Monitor → Automate, on shared context.</li>
+<li><b>Execution:</b> Droid CLI and desktop, persistent Droid Computers, Automations, and <b>Missions</b>: multi-day projects of 1–500 features with a collaborative plan, milestones and Mission Control, validated by user-facing QA as they go.</li>
+<li><b>Quality gates:</b> Code Review on GitHub, GitLab, Bitbucket and Azure DevOps (P0–P3 severity, <code>@droid</code> commands), browser-driven QA, Security Review (STRIDE, OWASP, supply chain, with a multi-model jury validating findings).</li>
+<li><b>After merge:</b> <code>/incident</code> root cause and postmortem, AutoWiki regenerated on every push, Rollouts, Analytics.</li>
+<li><b>Foundation:</b> model Router across vendors, sovereign deployment (SaaS, hybrid, on-prem, air-gapped), governance (SSO/SAML/SCIM, audit logs, zero data retention, admin controls), lifecycle hooks, and an <b>Agent Readiness</b> model (levels 1–5, report, dashboard, API and <code>/readiness-fix</code>).</li>
+<li><b>Measures:</b> cycle time from signal to production, autonomy ratio, incident MTTR, code shelf life, cost per merged PR. Their published customer results are theirs, not verified here.</li>
+</ul></div>
+</div>
+</section>
+
+<section>
+<span class="label">03 · FEATURE MATRIX</span>
+<h2>27 capabilities, side by side</h2>
+<p style="color:var(--muted)"><span class="m y">Has it</span> <span class="m p">Partly</span> <span class="m n">No</span> · "Us" is the current plan (Rounds 1–5). Judged from each product's public pages on 2026-12-09.</p>
+<div class="tw"><table class="matrix"><thead><tr><th>Capability</th><th>Us</th><th>Agentastic</th><th>Factory</th><th>Notes</th></tr></thead><tbody>
+<tr><td>Declared, enforced ticket state graph</td><td><span class="m y">Has it</span></td><td><span class="m p">Partly</span></td><td><span class="m p">Partly</span></td><td>Ours rejects undeclared transitions; theirs are conventions or stages</td></tr>
+<tr><td>Human gates that relax with earned trust</td><td><span class="m y">Has it</span></td><td><span class="m p">Partly</span></td><td><span class="m p">Partly</span></td><td>They have approval modes / autonomy levels, not trust earned per person × repo</td></tr>
+<tr><td>Clarification that learns (sealed predictions)</td><td><span class="m y">Has it</span></td><td><span class="m n">No</span></td><td><span class="m n">No</span></td><td>Unique to us</td></tr>
+<tr><td>Self-improvement via scored runs + benchmark-gated PRs</td><td><span class="m y">Has it</span></td><td><span class="m n">No</span></td><td><span class="m p">Partly</span></td><td>Factory claims "self-improving"; no public mechanism like ours</td></tr>
+<tr><td>Per-stage model choice benchmarked on your tickets</td><td><span class="m y">Has it</span></td><td><span class="m n">No</span></td><td><span class="m p">Partly</span></td><td>Factory routes by model strengths; ours is proven on your own history</td></tr>
+<tr><td>Typed handoffs, per-ticket budget</td><td><span class="m y">Has it</span></td><td><span class="m p">Partly</span></td><td><span class="m p">Partly</span></td><td>Both show usage and cost; neither enforces a per-ticket cap with typed files</td></tr>
+<tr><td>Whole-system red team</td><td><span class="m y">Has it</span></td><td><span class="m n">No</span></td><td><span class="m p">Partly</span></td><td>Factory audits code (STRIDE/OWASP); we attack the running system</td></tr>
+<tr><td>Repo pattern analysis enforced on agents</td><td><span class="m y">Has it</span></td><td><span class="m n">No</span></td><td><span class="m p">Partly</span></td><td>Factory relies on AGENTS.md and skills</td></tr>
+<tr><td>Token-efficient repo index (TOON)</td><td><span class="m y">Has it</span></td><td><span class="m n">No</span></td><td><span class="m p">Partly</span></td><td>Factory's AutoWiki is human docs, not an agent lookup index</td></tr>
+<tr><td>Any coding agent as a worker (multi-vendor)</td><td><span class="m n">No</span></td><td><span class="m y">Has it</span></td><td><span class="m p">Partly</span></td><td>We run Agent SDK + Claude Code only</td></tr>
+<tr><td>Multi-vendor model routing</td><td><span class="m n">No</span></td><td><span class="m y">Has it</span></td><td><span class="m y">Has it</span></td><td>We are Anthropic-only</td></tr>
+<tr><td>Same task to N agents, pick the best (best-of-N)</td><td><span class="m n">No</span></td><td><span class="m p">Partly</span></td><td><span class="m n">No</span></td><td>Agentastic lets you compare diffs by hand</td></tr>
+<tr><td>Goal / metric-driven long-running managers</td><td><span class="m n">No</span></td><td><span class="m y">Has it</span></td><td><span class="m y">Has it</span></td><td>Manager Agents; Triage goal agents and Missions</td></tr>
+<tr><td>Multi-feature missions / epics with milestones</td><td><span class="m n">No</span></td><td><span class="m p">Partly</span></td><td><span class="m y">Has it</span></td><td>We reject oversized tickets instead of decomposing them</td></tr>
+<tr><td>Intake beyond Jira (Linear, Sentry, Slack, schedule)</td><td><span class="m p">Partly</span></td><td><span class="m y">Has it</span></td><td><span class="m y">Has it</span></td><td>Jira only; Slack listed as "later"</td></tr>
+<tr><td>Cloud and remote runners (keep going when the Mac sleeps)</td><td><span class="m n">No</span></td><td><span class="m y">Has it</span></td><td><span class="m y">Has it</span></td><td>Ours is local Docker</td></tr>
+<tr><td>Answer gates from a phone</td><td><span class="m n">No</span></td><td><span class="m y">Has it</span></td><td><span class="m p">Partly</span></td><td>We use Jira replies and macOS notifications</td></tr>
+<tr><td>Multi-reviewer AI review with validated findings</td><td><span class="m p">Partly</span></td><td><span class="m y">Has it</span></td><td><span class="m y">Has it</span></td><td>We have one Security agent plus the human reviewer</td></tr>
+<tr><td>Browser QA / computer use</td><td><span class="m y">Has it</span></td><td><span class="m y">Has it</span></td><td><span class="m y">Has it</span></td><td>Our E2E agent writes Playwright specs with video</td></tr>
+<tr><td>Commentable, versioned artifacts (plans, reports)</td><td><span class="m n">No</span></td><td><span class="m y">Has it</span></td><td><span class="m p">Partly</span></td><td>Our report.md is read-only</td></tr>
+<tr><td>Deploy, rollout and rollback</td><td><span class="m n">No</span></td><td><span class="m n">No</span></td><td><span class="m y">Has it</span></td><td>We stop at merge plus a 14-day monitor</td></tr>
+<tr><td>Incident triage → fix → postmortem</td><td><span class="m n">No</span></td><td><span class="m p">Partly</span></td><td><span class="m y">Has it</span></td><td>Agentastic: a manager watching Sentry</td></tr>
+<tr><td>Always-current docs (wiki on every push)</td><td><span class="m p">Partly</span></td><td><span class="m p">Partly</span></td><td><span class="m y">Has it</span></td><td>Our index refreshes on commit, but isn't human docs</td></tr>
+<tr><td>Agent Readiness score + auto-fix</td><td><span class="m p">Partly</span></td><td><span class="m n">No</span></td><td><span class="m y">Has it</span></td><td>Our /agent-ready indexes; it doesn't score or fix</td></tr>
+<tr><td>Scheduled automation recipes (lint, deps, docs, drift)</td><td><span class="m p">Partly</span></td><td><span class="m y">Has it</span></td><td><span class="m y">Has it</span></td><td>We have the monitor and nightly red team only</td></tr>
+<tr><td>Lifecycle hooks and policy (org / project / user)</td><td><span class="m n">No</span></td><td><span class="m p">Partly</span></td><td><span class="m y">Has it</span></td><td>Deterministic commands at agent lifecycle events</td></tr>
+<tr><td>Enterprise governance (SSO, audit, ZDR, on-prem)</td><td><span class="m n">No</span></td><td><span class="m n">No</span></td><td><span class="m y">Has it</span></td><td>Out of POC scope, needed to sell</td></tr>
+</tbody></table></div>
+</section>
+
+<section>
+<span class="label">04 · WHERE WE ALREADY LEAD</span>
+<h2>Nine things to protect and to lead with</h2>
+<ol class="lead-list">
+<li><b>The blueprint is enforced.</b> Every ticket moves along <code>stages/blueprint.yaml</code>; undeclared transitions are rejected and scored. Competitors describe stages; we enforce them.</li>
+<li><b>Trust is earned per person × repo</b> (plan gate L0→L2) and lost on a revert. Competitors offer a global autonomy switch.</li>
+<li><b>Learned clarification with sealed predictions.</b> The factory asks less as it learns your work, without its guesses ever swaying the person.</li>
+<li><b>Self-improvement with a safety rail.</b> Six-plus scorers grade every run; the improver opens PRs against the factory, which merge only if a benchmark shows no drop.</li>
+<li><b>Model choice proven on your own tickets</b>, per stage, by replay benchmarks, not by a vendor's general ranking.</li>
+<li><b>Bounded cost by design:</b> typed handoffs, fresh contexts, failing-evidence-only retries, and a per-ticket budget.</li>
+<li><b>A red team that attacks the running system</b>, not just the diff, and files a Critical bug on a break-in.</li>
+<li><b>Pattern conformance:</b> agents follow the repo's own conventions unless a break has a measured payoff.</li>
+<li><b>Token-efficient repo memory:</b> the TOON index and checkpoints mean agents look things up instead of re-reading the repo.</li>
+</ol>
+</section>
+
+<section>
+<span class="label">05 · GAPS, AND A BETTER VERSION OF EACH</span>
+<h2>Sixteen gaps</h2>
+<p style="color:var(--muted)">For each: what they do, what we would build, and why ours is better. <span class="prio p1">P1</span> = needed to rival them; <span class="prio">P2</span> = strong differentiator; <span class="prio">P3</span> = enterprise track.</p>
+
+<div class="card phase gap"><span class="label">G1 · ANY AGENT AT ANY STATION <span class="prio p1">P1</span></span><h3>Agent-agnostic stations with best-of-N</h3>
+<p class="them">Agentastic runs 56 coding agents; Factory routes across 10+ model families.</p>
+<p class="us">We extend the harness interface so a station names a <b>worker</b> (Agent SDK, Claude Code, Codex, Gemini CLI, any CLI) and a model. <b>Better:</b> for risky or large tickets, Dev runs as <b>best-of-N</b>: two or three different agents implement in parallel worktrees, the four verifiers and the scorers grade each, and the Lead submits the winner with the losers' diffs attached as evidence. The benchmark suite decides which agent becomes each station's default.</p></div>
+
+<div class="card phase gap"><span class="label">G2 · GOALS, NOT ONLY TICKETS <span class="prio p1">P1</span></span><h3>Charter managers that file tickets into the line</h3>
+<p class="them">Agentastic's Manager Agents chase a metric for weeks; Factory's Triage owns standing goals.</p>
+<p class="us">A <b>charter manager</b> holds a goal with machine-checkable objectives (a test, a Sentry query, a metric threshold), a heartbeat and a wiki. <b>Better:</b> it never edits code itself; it files tickets into our blueprint, so every change it causes still passes the gates, budget and scorers, and its objectives appear on the Dashboard with the tickets that moved them. Charters start at trust L0, so a person approves its first plans.</p></div>
+
+<div class="card phase gap"><span class="label">G3 · MISSIONS FOR BIG WORK <span class="prio p1">P1</span></span><h3>Decompose instead of reject</h3>
+<p class="them">Factory Missions plan 1–500 features with milestones and validate each with QA.</p>
+<p class="us">When TPM sizes a ticket as too big, the Lead proposes a <b>mission</b>: a dependency graph of child tickets and milestones, approved once at <code>/approve-mission</code>. <b>Better:</b> each child runs the normal blueprint, milestones close only when their acceptance scenarios pass end to end, and the learned clarification profile means children ask far fewer questions than the parent.</p></div>
+
+<div class="card phase gap"><span class="label">G4 · REACH WHERE WORK STARTS <span class="prio p1">P1</span></span><h3>Intake from Jira, Linear, GitHub Issues, Sentry, Slack and schedules</h3>
+<p class="them">Both take work from issue trackers, alerts, chat and cron.</p>
+<p class="us">An intake adapter per source behind one interface, all landing in <code>intake</code>. <b>Better:</b> every source gets the same declared path, and alert-born tickets (Sentry, PagerDuty) start with the stack trace and a reproduction attempt attached before PM sees them.</p></div>
+
+<div class="card phase gap"><span class="label">G5 · ANSWER GATES ANYWHERE <span class="prio p1">P1</span></span><h3>Approvals from Slack and phone</h3>
+<p class="them">Agentastic's iPhone Companion answers approvals over an end-to-end-encrypted link.</p>
+<p class="us">Every amber gate becomes an actionable message: Slack buttons for <code>/approve</code>, answer and veto, and a small mobile web app (PWA) for the gate queue. <b>Better:</b> the questions stay sealed and neutral, gates carry the Lead's one-screen summary, and answering from anywhere still records who approved what in the run.</p></div>
+
+<div class="card phase gap"><span class="label">G6 · A REVIEW JURY <span class="prio p1">P1</span></span><h3>Several AI reviewers, findings validated before a person sees them</h3>
+<p class="them">Agentastic runs Claude, Codex, CodeRabbit and Greptile in parallel; Factory validates security findings with a multi-model jury.</p>
+<p class="us">Add a review station before the human gate: two or three reviewers from different vendors read the diff, and a jury agent keeps only findings that at least two agree on or that a test reproduces. <b>Better:</b> the human reviewer gets a short, validated list with severities, and every accepted or rejected finding trains the Human Feedback scorer.</p></div>
+
+<div class="card phase gap"><span class="label">G7 · CLOUD AND REMOTE RUNNERS <span class="prio p1">P1</span></span><h3>Keep working while the Mac sleeps</h3>
+<p class="them">Agentastic supports SSH hosts and 12 cloud sandboxes; Factory has persistent Droid Computers.</p>
+<p class="us">The runner interface gains SSH and cloud sandbox backends (Modal, E2B or Daytona first), with keys in the Keychain. <b>Better:</b> the same container image and network allowlist run everywhere, so the security boundary doesn't change when compute moves; environments are snapshotted per repo so tickets start warm.</p></div>
+
+<div class="card phase gap"><span class="label">G8 · PAST THE MERGE <span class="prio">P2</span></span><h3>Rollout, rollback and incidents inside the blueprint</h3>
+<p class="them">Factory ships Rollouts, <code>/incident</code> postmortems and auto-resolved incidents.</p>
+<p class="us">New declared states after <code>review</code>: <code>deploy → canary → released</code>, with automatic rollback when the monitor's error budget breaks. An incident opens a ticket with logs attached, runs a hot-fix lane (smaller budget, review gate kept) and writes a postmortem artifact. <b>Better:</b> rollbacks and incidents feed the revert-rate and MTTR metrics and the retro, so the factory learns from production, not only from review.</p></div>
+
+<div class="card phase gap"><span class="label">G9 · READINESS SCORE AND AUTO-FIX <span class="prio">P2</span></span><h3>Extend /agent-ready from an index to a readiness level</h3>
+<p class="them">Factory scores repos on five levels and fixes gaps with <code>/readiness-fix</code>.</p>
+<p class="us"><code>/agent-ready</code> adds a readiness report (tests, types, lint, CI, AGENTS.md, scriptable app start, secret scanning, observability) with a level from 1 to 5 and a fix ticket per failing criterion, filed into the normal line. <b>Better:</b> readiness gates autonomy: trust L2 and clarification C2 require readiness level 4, so autonomy can't outrun the repo's safety net.</p></div>
+
+<div class="card phase gap"><span class="label">G10 · HIDDEN ACCEPTANCE TESTS <span class="prio">P2</span></span><h3>Sealed scenarios Dev never sees</h3>
+<p class="them">Agentastic writes about "dark factories" that verify with scenarios agents never see; neither product ships it.</p>
+<p class="us">QA writes acceptance scenarios from the approved spec and seals them like the clarification predictions; Dev works only from the spec, and the sealed scenarios run at verify. <b>Better:</b> it stops agents from tailoring code to visible tests, and the pass rate on sealed scenarios becomes the strongest signal for raising a repo's trust level.</p></div>
+
+<div class="card phase gap"><span class="label">G11 · COMMENTABLE ARTIFACTS <span class="prio">P2</span></span><h3>Plans and reports people can mark up</h3>
+<p class="them">Agentastic versions every artifact and sends comments back to the agent.</p>
+<p class="us">spec.md, plan.json (rendered), the Lead report and postmortems become versioned artifacts in the console; a comment on a line becomes feedback to the owning agent at its next turn. <b>Better:</b> comments are typed (question, change, blocker) and the Verbosity and Human Feedback scorers learn from them.</p></div>
+
+<div class="card phase gap"><span class="label">G12 · AUTOMATION RECIPES <span class="prio">P2</span></span><h3>A catalogue of scheduled chores on a dedicated lane</h3>
+<p class="them">Factory ships 12 cron recipes (lint autofix, dependency and secret scans, docs sync, API contract drift…).</p>
+<p class="us">A <code>chore</code> lane in the blueprint with a smaller budget, no clarification, and the PR gate kept; recipes are files in <code>automations/</code>. <b>Better:</b> chores obey the patterns file and the scorers, and the improver retires recipes whose PRs keep getting closed.</p></div>
+
+<div class="card phase gap"><span class="label">G13 · HOOKS AND POLICY <span class="prio">P2</span></span><h3>Deterministic rules at every lifecycle event</h3>
+<p class="them">Factory runs hooks at org, project and user level.</p>
+<p class="us">Hooks on state transitions and tool calls (format on write, block a command, inject context), declared in <code>factory.yaml</code> and checked by the Stage Compliance scorer. <b>Better:</b> hooks are tied to blueprint states, not just tool calls, so policy like "no migrations without a TPM note" is enforced where it belongs.</p></div>
+
+<div class="card phase gap"><span class="label">G14 · OUTCOME METRICS <span class="prio">P2</span></span><h3>Add autonomy ratio, code shelf life and MTTR</h3>
+<p class="them">Factory measures cycle time to production, autonomy ratio, MTTR, code shelf life and cost per merged PR.</p>
+<p class="us">We already track cost per merged PR, revert rate, human touches and cycle time. Add <b>autonomy ratio</b> (merged with no human edits besides gates), <b>code shelf life</b> and <b>MTTR</b> once G8 lands. <b>Better:</b> every metric breaks down per stage, model and agent, and feeds the benchmark gate.</p></div>
+
+<div class="card phase gap"><span class="label">G15 · CI-NATIVE MODE <span class="prio">P2</span></span><h3>Headless runs and PR comment commands</h3>
+<p class="them">Factory runs <code>droid exec</code> in GitHub Actions and answers <code>@droid</code> in PR threads.</p>
+<p class="us"><code>factory exec</code> runs any station headless in CI, and <code>@factory fix this</code> on a review comment sends the finding back through implement → verify. <b>Better:</b> CI runs still record transcripts and costs to the same run store and appear on the Dashboard.</p></div>
+
+<div class="card phase gap"><span class="label">G16 · GOVERNANCE <span class="prio">P3</span></span><h3>The enterprise track</h3>
+<p class="them">Factory sells SSO/SAML/SCIM, audit logs, zero data retention, admin controls and on-prem or air-gapped deployment.</p>
+<p class="us">After the POC: a hosted control plane, SSO and SCIM, an append-only audit log of every gate and transition (we already record runs), org policy for models, autonomy and network, and a self-hosted option. <b>Better:</b> our audit log is the blueprint itself, so auditors read decisions in order, with who approved each gate.</p></div>
+</section>
+
+<section>
+<span class="label">06 · IDEAS NEITHER HAS</span>
+<h2>Where we can leap ahead</h2>
+<div class="cols">
+<div class="card"><h3>A factory that hires</h3><p>Benchmarks pick the agent and model per station automatically from your own history, and re-run monthly. When a new agent appears, a "trial shift" replays 10 past tickets before it gets a station.</p></div>
+<div class="card"><h3>Trust you can read</h3><p>One page per person × repo showing the trust level, clarification level, readiness level and the evidence for each, with the next step to earn more autonomy.</p></div>
+<div class="card"><h3>Cost forecasting before /approve</h3><p>TPM estimates the ticket's expected tokens and time from similar past runs, shown on the spec, so approving also means accepting a forecast.</p></div>
+<div class="card"><h3>Sealed everything</h3><p>Sealed predictions (clarification) and sealed scenarios (verification) together make the factory's confidence measurable, not self-reported.</p></div>
+</div>
+</section>
+
+<section>
+<span class="label">07 · PROPOSED ROADMAP</span>
+<h2>Round 6, then two tracks after the POC</h2>
+<div class="cols">
+<div class="card phase"><span class="label">ROUND 6 · INSIDE THE POC (~2 weeks added)</span>
+<ul>
+<li>G1 worker interface + Codex as a second Dev; best-of-2 on large tickets.</li>
+<li>G4 Linear and GitHub Issues intake beside Jira.</li>
+<li>G5 Slack gate buttons.</li>
+<li>G6 two-reviewer jury before the human gate.</li>
+<li>G7 one cloud runner (E2B or Modal) so demos survive a closed laptop.</li>
+<li>G9 readiness report on the pilot repo.</li>
+</ul>
+<div class="callout ok"><b>Demo moment:</b> best-of-2 Devs on one ticket, the jury picks the better diff, a person approves from Slack on a phone while the laptop is closed.</div></div>
+<div class="card phase"><span class="label">TRACK A · LIFECYCLE (after POC)</span>
+<ul>
+<li>G2 charter managers</li>
+<li>G3 missions</li>
+<li>G8 deploy, rollback and incidents</li>
+<li>G10 sealed acceptance scenarios</li>
+<li>G11 artifacts, G12 recipes, G13 hooks</li>
+<li>G14 outcome metrics, G15 CI-native mode</li>
+</ul></div>
+<div class="card phase"><span class="label">TRACK B · ENTERPRISE (after POC)</span>
+<ul>
+<li>G16 hosted control plane, SSO/SCIM, audit log</li>
+<li>Org policy: models, autonomy, network</li>
+<li>Self-hosted and data residency options</li>
+<li>GitLab, Bitbucket and Azure DevOps adapters</li>
+<li>Mobile app (native) after the PWA proves the gate flow</li>
+</ul></div>
+</div>
+</section>
+
+<section>
+<span class="label">08 · SOURCES</span>
+<h2>Pages read on 2026-12-09</h2>
+<ul class="src">
+<li>Agentastic: <a href="https://www.agentastic.dev/">home</a>, <a href="https://www.agentastic.dev/ai-software-factory">AI software factory</a>, <a href="https://www.agentastic.dev/docs/features/manager-agents">Manager Agents</a>, <a href="https://www.agentastic.dev/docs/features/code-review">Code Review</a>, <a href="https://www.agentastic.dev/docs/features/companion">Companion for iPhone</a>, <a href="https://www.agentastic.dev/docs/guides/cloud-agents">Cloud Agents</a>, <a href="https://www.agentastic.dev/docs/features/artifacts">Artifacts</a>, <a href="https://www.agentastic.dev/docs/features/skills">Skills</a>, <a href="https://www.agentastic.dev/blog/dark-software-factory">Dark software factory</a></li>
+<li>Factory: <a href="https://factory.com/product/software-factory">Software Factory</a>, <a href="https://factory.com/enterprise">Enterprise</a>, <a href="https://factory.com/pricing">Pricing</a>, <a href="https://docs.factory.com/docs/missions/overview">Missions</a>, <a href="https://docs.factory.com/docs/droid-computers/overview">Droid Computers</a>, <a href="https://docs.factory.com/automations/security-review">Security Review</a>, <a href="https://docs.factory.com/automations/code-review-ci">Code Review</a>, <a href="https://docs.factory.com/automations/wiki/auto-refresh">AutoWiki</a>, <a href="https://docs.factory.com/docs/harness/hooks">Hooks</a>, <a href="https://docs.factory.com/docs/agent-readiness/overview">Agent Readiness</a></li>
+<li>Competitor claims (customer results, agent counts, compliance) are quoted from their own pages and were not independently verified. Some Agentastic docs pages (Kanban, usage and cost, scheduled agents) returned 404 at the guessed URLs; those features are listed from its documentation navigation and home page only.</li>
+</ul>
+</section>
+
+</main>
+<script>
+/* Optional playful behaviour for memorable-theme.css. Inline in a <script> at the end of <body>.
+   Everything degrades gracefully: with no JS the page is fully visible and usable. */
+(() => {
+  const root = document.documentElement;
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  root.classList.add("js");
+
+  // scroll progress bar
+  const bar = document.createElement("div");
+  bar.className = "progress";
+  document.body.prepend(bar);
+  const onScroll = () => {
+    const max = root.scrollHeight - innerHeight;
+    bar.style.setProperty("--p", max > 0 ? Math.min(1, scrollY / max) : 0);
+  };
+  addEventListener("scroll", onScroll, { passive: true });
+  onScroll();
+
+  // cursor spotlight on cards
+  document.addEventListener("pointermove", (e) => {
+    const card = e.target.closest?.(".card");
+    if (!card) return;
+    const r = card.getBoundingClientRect();
+    card.style.setProperty("--mx", e.clientX - r.left + "px");
+    card.style.setProperty("--my", e.clientY - r.top + "px");
+  }, { passive: true });
+
+  // scroll reveal for anything marked .reveal (cards below the fold get it automatically)
+  const targets = document.querySelectorAll(".reveal, main > .card:nth-child(n+4), .grid > .card");
+  targets.forEach((el) => el.classList.add("reveal"));
+  const io = new IntersectionObserver((entries) => {
+    entries.forEach((en) => { if (en.isIntersecting) { en.target.classList.add("in"); io.unobserve(en.target); } });
+  }, { threshold: 0.12 });
+  targets.forEach((el) => io.observe(el));
+
+  // confetti burst on .btn click (and on radio/checkbox picks, smaller)
+  const colors = ["#f59e0b", "#10b981", "#60a5fa", "#a78bfa"];
+  const burst = (x, y, n) => {
+    if (reduce) return;
+    for (let i = 0; i < n; i++) {
+      const d = document.createElement("i");
+      d.className = "pop";
+      const a = Math.random() * Math.PI * 2, v = 30 + Math.random() * 70;
+      d.style.cssText = `left:${x}px;top:${y}px;background:${colors[i % colors.length]};--dx:${Math.cos(a) * v}px;--dy:${Math.sin(a) * v}px`;
+      document.body.appendChild(d);
+      setTimeout(() => d.remove(), 850);
+    }
+  };
+  document.addEventListener("click", (e) => {
+    if (e.target.closest(".btn")) burst(e.clientX, e.clientY, 14);
+    else if (e.target.matches("input[type=radio], input[type=checkbox]")) burst(e.clientX, e.clientY, 6);
+  });
+
+  // copy button on code blocks
+  document.querySelectorAll("pre").forEach((pre) => {
+    const b = document.createElement("button");
+    b.className = "btn ghost copy";
+    b.type = "button";
+    b.textContent = "Copy";
+    b.onclick = () => navigator.clipboard?.writeText(pre.innerText.replace(/\s*Copy$/, "")).then(() => {
+      b.textContent = "Copied ✓";
+      setTimeout(() => (b.textContent = "Copy"), 1400);
+    });
+    pre.appendChild(b);
+  });
+})();
+</script></body></html>

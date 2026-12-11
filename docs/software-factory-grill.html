@@ -1,0 +1,488 @@
+<!doctype html><html lang="en" data-lavish-annotate="off"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Software Factory — Grill</title>
+<script>try{var t=localStorage.getItem('lavish-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script><style>
+/* Memorable (memorable.sh) theme for Lavish artifacts — v2 "alive", LIGHT mode.
+   Tokens measured from memorable.sh: warm off-white canvas, #18181b text, zinc greys,
+   hairline black borders, Geist / Geist Mono / Instrument Serif, amber + emerald accents.
+   v2 adds: aurora glow, film grain, cursor spotlight on cards, staggered reveals,
+   springy buttons, styled form controls, stat tiles, callouts, tabs-free <details>.
+   Pair with memorable-fun.js for the interactive bits (all optional; page works without it). */
+@import url("https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600&family=Geist+Mono:wght@400;500&family=Instrument+Serif:ital@0;1&display=swap");
+
+:root {
+  --bg: #fafaf9;
+  --fg: #18181b;
+  --muted: #52525b;      /* zinc-600 */
+  --subtle: #71717a;     /* zinc-500 */
+  --surface: #ffffff;
+  --surface-2: #f4f4f5;  /* zinc-100 */
+  --line: #0000001a;     /* black 10% */
+  --line-strong: #00000033;
+  --accent: #d97706;     /* amber-600 */
+  --accent-soft: #f59e0b1f;
+  --ok: #059669;         /* emerald-600 */
+  --ok-soft: #10b98120;
+  --bad: #e11d48;
+  --info: #2563eb;
+  --radius-sm: 4px;
+  --radius-lg: 14px;
+  --font-sans: "Geist", system-ui, -apple-system, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --font-serif: "Instrument Serif", Georgia, serif;
+  --spring: cubic-bezier(.34, 1.56, .64, 1);
+  --ease: cubic-bezier(.22, 1, .36, 1);
+  --ink-on-fg: #fff;     /* text on a --fg background (buttons) */
+  --card-grad-a: #ffffff; --card-grad-b: #fbfbfa;
+  --aurora-1: #fbbf2459; --aurora-2: #34d39940; --aurora-3: #60a5fa33;
+  --mark: #fbbf2477;
+  --spot: #f59e0b26;
+  --hover-wash: #00000008; --row-wash: #00000006;
+  --bad-soft: #e11d4814;
+  --glow: #d9770655; --glow-strong: #d97706aa;
+  color-scheme: light;
+}
+/* Dark is opt-in via <html data-theme="dark"> (light stays the default). The toggle in SKILL.md sets it. */
+:root[data-theme="dark"] {
+  --bg: #000;
+  --fg: #ededed;
+  --muted: #9f9fa9;
+  --subtle: #8b8b94;
+  --surface: #09090b;
+  --surface-2: #18181b;
+  --line: #ffffff14;
+  --line-strong: #ffffff33;
+  --accent: #ffd236;
+  --accent-soft: #ffd23622;
+  --ok: #00d294;
+  --ok-soft: #00d29422;
+  --bad: #ff6b6b;
+  --info: #60a5fa;
+  --ink-on-fg: #000;
+  --card-grad-a: #0d0d10; --card-grad-b: #09090b;
+  --aurora-1: #ffd23626; --aurora-2: #00d29422; --aurora-3: #60a5fa22;
+  --mark: #ffd23655;
+  --spot: #ffd23622;
+  --hover-wash: #ffffff10; --row-wash: #ffffff08;
+  --bad-soft: #ff6b6b22;
+  --glow: #ffd23633; --glow-strong: #ffd23666;
+  color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+html, body { background: var(--bg); color: var(--fg); }
+body {
+  margin: 0; padding: 64px 24px 120px; position: relative; min-height: 100vh;
+  font: 400 16px/1.65 var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+::selection { background: #fcd34d; color: #000; }
+
+/* ambient aurora + grain, behind everything */
+body::before {
+  content: ""; position: fixed; inset: -20% -10% auto -10%; height: 70vh; z-index: -2; pointer-events: none;
+  background:
+    radial-gradient(40% 60% at 20% 20%, var(--aurora-1), transparent 70%),
+    radial-gradient(35% 55% at 80% 10%, var(--aurora-2), transparent 70%),
+    radial-gradient(40% 50% at 55% 40%, var(--aurora-3), transparent 70%);
+  filter: blur(40px);
+  animation: drift 18s ease-in-out infinite alternate;
+}
+body::after {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: .06; mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+@keyframes drift { to { transform: translate3d(4%, 6%, 0) scale(1.08); } }
+
+main, .page { max-width: 920px; margin: 0 auto; }
+
+/* scroll progress bar (needs memorable-fun.js; harmless otherwise) */
+.progress {
+  position: fixed; top: 0; left: 0; height: 2px; width: 100%; z-index: 50;
+  transform-origin: 0 50%; transform: scaleX(var(--p, 0));
+  background: linear-gradient(90deg, var(--accent), var(--ok));
+}
+
+h1, h2, h3 { font-weight: 500; letter-spacing: -0.025em; line-height: 1.2; margin: 0 0 .5em; }
+h1 {
+  font: 400 clamp(40px, 7vw, 68px)/1.04 var(--font-serif); letter-spacing: -0.025em;
+  background: linear-gradient(100deg, var(--fg) 20%, var(--accent) 55%, var(--ok) 90%);
+  background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: sheen 8s ease-in-out infinite alternate;
+}
+@keyframes sheen { to { background-position: 100% 0; } }
+h2 { font-size: 30px; margin-top: 1.6em; }
+h3 { font-size: 20px; }
+p  { color: var(--muted); margin: 0 0 1em; }
+.lede { font-size: 19px; color: var(--muted); max-width: 60ch; }
+a  { color: var(--fg); text-decoration-color: var(--line-strong); text-underline-offset: 3px; transition: text-decoration-color .2s; }
+a:hover { text-decoration-color: var(--accent); }
+em, .serif { font-family: var(--font-serif); font-style: italic; color: var(--fg); }
+mark { background: linear-gradient(transparent 55%, var(--mark) 0); color: inherit; padding: 0 .1em; }
+
+/* small uppercase tracked labels, e.g. "01", "ROUND 2", "RECOMMENDED" */
+.label {
+  font: 500 11px/1 var(--font-mono);
+  letter-spacing: .1em; text-transform: uppercase; color: var(--subtle);
+}
+.label::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+  background: currentColor; margin-right: 8px; vertical-align: 1px; opacity: .7; }
+
+/* hero header block */
+.hero { padding: 24px 0 40px; }
+.hero .label { color: var(--accent); display: block; margin-bottom: 20px; }
+
+/* entrance: children of main fade up in sequence */
+main > *, .page > * { animation: rise .7s var(--ease) both; }
+main > *:nth-child(2), .page > *:nth-child(2) { animation-delay: .06s; }
+main > *:nth-child(3), .page > *:nth-child(3) { animation-delay: .12s; }
+main > *:nth-child(4), .page > *:nth-child(4) { animation-delay: .18s; }
+main > *:nth-child(5), .page > *:nth-child(5) { animation-delay: .24s; }
+main > *:nth-child(n+6), .page > *:nth-child(n+6) { animation-delay: .3s; }
+@keyframes rise { from { opacity: 0; transform: translateY(16px); } }
+/* scroll reveal (memorable-fun.js adds .in); without JS everything stays visible */
+.js .reveal { opacity: 0; transform: translateY(18px); transition: opacity .7s var(--ease), transform .7s var(--ease); }
+.js .reveal.in { opacity: 1; transform: none; }
+
+/* cards with a cursor-follow spotlight and gradient hairline on hover */
+.card {
+  --mx: 50%; --my: 0%;
+  position: relative; isolation: isolate; overflow: hidden;
+  background: linear-gradient(180deg, var(--card-grad-a), var(--card-grad-b));
+  border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 26px; margin: 0 0 16px;
+  transition: transform .35s var(--spring), border-color .25s, box-shadow .35s;
+}
+.card::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; opacity: 0; transition: opacity .3s;
+  background: radial-gradient(360px circle at var(--mx) var(--my), var(--spot), transparent 60%);
+}
+.card:hover { border-color: var(--line-strong); transform: translateY(-3px); box-shadow: 0 18px 40px -18px var(--glow); }
+.card:hover::before { opacity: 1; }
+.card .label { display: block; margin-bottom: 12px; }
+.card > :last-child { margin-bottom: 0; }
+
+.grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.grid > .card { margin: 0; }
+
+/* big-number tiles */
+.stat .num { font: 400 52px/1 var(--font-serif); letter-spacing: -0.02em; color: var(--fg); display: block; margin: 6px 0; }
+.stat .num.accent { color: var(--accent); }
+.stat .num.ok { color: var(--ok); }
+
+.rec {
+  position: relative; border-left: 2px solid var(--accent); padding: 12px 16px; margin-top: 16px;
+  color: var(--fg); background: linear-gradient(90deg, var(--accent-soft), transparent 70%);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+.rec .label { color: var(--accent); margin-bottom: 6px; display: block; }
+
+/* callouts */
+.callout { border: 1px solid var(--line); border-left-width: 3px; border-radius: var(--radius-lg); padding: 14px 18px; margin: 0 0 16px; color: var(--fg); background: var(--surface); }
+.callout.ok   { border-left-color: var(--ok);   background: linear-gradient(90deg, var(--ok-soft), var(--surface) 60%); }
+.callout.warn { border-left-color: var(--accent); background: linear-gradient(90deg, var(--accent-soft), var(--surface) 60%); }
+.callout.bad  { border-left-color: var(--bad);  background: linear-gradient(90deg, var(--bad-soft), var(--surface) 60%); }
+
+.badge {
+  display: inline-block; padding: 3px 8px; border: 1px solid var(--line-strong);
+  border-radius: 999px; font: 500 11px/1.2 var(--font-mono);
+  letter-spacing: .1em; text-transform: uppercase; color: var(--muted);
+}
+.badge.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 33%, transparent); background: var(--ok-soft); }
+.badge.warn { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 33%, transparent); background: var(--accent-soft); }
+.badge.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 33%, transparent); background: var(--bad-soft); }
+.badge.live::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%;
+  background: currentColor; animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .25; transform: scale(.7); } }
+
+.btn {
+  position: relative; font: 500 12px/1 var(--font-mono); letter-spacing: .1em; text-transform: uppercase;
+  color: var(--ink-on-fg); background: var(--fg); border: 0; border-radius: 999px;
+  padding: 12px 18px; cursor: pointer;
+  transition: transform .25s var(--spring), box-shadow .25s, background .2s;
+}
+.btn:hover { transform: translateY(-2px) scale(1.03); background: var(--accent); box-shadow: 0 10px 28px -8px var(--glow-strong); }
+.btn:active { transform: scale(.95); }
+.btn.ghost { background: transparent; color: var(--fg); border: 1px solid var(--line-strong); }
+.btn.ghost:hover { background: var(--hover-wash); box-shadow: none; border-color: var(--accent); }
+.btn:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+kbd { font: 500 12px var(--font-mono); padding: 2px 7px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 6px; background: var(--surface-2); }
+
+/* forms: radio cards, text inputs */
+label.option {
+  display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; margin-bottom: 8px; cursor: pointer;
+  border: 1px solid var(--line); border-radius: var(--radius-lg); color: var(--muted);
+  transition: border-color .2s, background .2s, transform .25s var(--spring), color .2s;
+}
+label.option:hover { border-color: var(--line-strong); transform: translateX(4px); color: var(--fg); }
+label.option:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--fg); }
+input[type=radio], input[type=checkbox] {
+  appearance: none; flex: none; width: 18px; height: 18px; margin: 3px 0 0; cursor: pointer;
+  border: 1.5px solid var(--line-strong); border-radius: 50%; display: grid; place-content: center;
+  transition: border-color .2s, transform .25s var(--spring);
+}
+input[type=checkbox] { border-radius: 5px; }
+input[type=radio]::after, input[type=checkbox]::after { content: ""; width: 8px; height: 8px; border-radius: inherit; background: var(--accent); transform: scale(0); transition: transform .25s var(--spring); }
+input[type=radio]:checked, input[type=checkbox]:checked { border-color: var(--accent); }
+input[type=radio]:checked::after, input[type=checkbox]:checked::after { transform: scale(1); }
+textarea, input[type=text], input[type=search] {
+  width: 100%; font: 400 15px/1.5 var(--font-sans); color: var(--fg);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 12px 14px;
+  transition: border-color .2s, box-shadow .2s;
+}
+textarea:focus, input[type=text]:focus, input[type=search]:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+::placeholder { color: var(--subtle); }
+
+/* collapsible sections */
+details { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); margin: 0 0 12px; overflow: hidden; transition: border-color .2s; }
+details[open] { border-color: var(--line-strong); }
+summary { cursor: pointer; padding: 14px 18px; font-weight: 500; list-style: none; display: flex; align-items: center; gap: 10px; }
+summary::-webkit-details-marker { display: none; }
+summary::before { content: "+"; font: 500 16px var(--font-mono); color: var(--accent); width: 1ch; transition: transform .3s var(--spring); }
+details[open] > summary::before { transform: rotate(135deg); }
+details > :not(summary) { padding: 0 18px 16px; }
+
+pre, code { font-family: var(--font-mono); font-size: 13.5px; }
+pre {
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius-lg); padding: 16px; overflow-x: auto; color: var(--fg);
+}
+code { color: var(--fg); }
+:not(pre) > code { background: var(--surface-2); padding: 2px 6px; border-radius: 6px; }
+pre { position: relative; }
+.copy { position: absolute; top: 8px; right: 8px; padding: 6px 10px; font-size: 10px; }
+
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th { text-align: left; font: 500 11px/1 var(--font-mono); letter-spacing: .1em;
+     text-transform: uppercase; color: var(--subtle); }
+th, td { padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tbody tr { transition: background .2s; }
+tbody tr:hover { background: var(--row-wash); }
+
+hr { border: 0; height: 1px; background: linear-gradient(90deg, transparent, var(--line-strong), transparent); margin: 40px 0; }
+
+/* click confetti dots (spawned by memorable-fun.js) */
+.pop { position: fixed; width: 8px; height: 8px; border-radius: 50%; pointer-events: none; z-index: 99; animation: pop .8s var(--ease) forwards; }
+@keyframes pop { to { transform: translate(var(--dx), var(--dy)) scale(0); opacity: 0; } }
+
+:where(.grid, .flex) > * { min-width: 0; }
+:where(p, h1, h2, h3, li, td, th) { overflow-wrap: anywhere; }
+:where(img, svg, video) { max-width: 100%; height: auto; }
+
+@media (max-width: 640px) { body { padding: 40px 16px 72px; } .card { padding: 20px; } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .js .reveal { opacity: 1; transform: none; }
+}
+
+/* Theme toggle button: see SKILL.md "Theme toggle" for the markup. */
+.theme-toggle {
+  position: fixed; top: 14px; right: 16px; z-index: 50;
+  font: 500 11px/1 var(--font-mono); letter-spacing: .1em; text-transform: uppercase;
+  color: var(--muted); background: var(--surface); border: 1px solid var(--line-strong);
+  border-radius: 999px; padding: 9px 12px; cursor: pointer;
+}
+.theme-toggle:hover { color: var(--fg); border-color: var(--accent); }
+</style></head><body>
+<button class="theme-toggle" type="button" onclick="(function(){var r=document.documentElement,d=r.dataset.theme==='dark'?'light':'dark';r.dataset.theme=d;try{localStorage.setItem('lavish-theme',d)}catch(e){}})()">Light / Dark</button>
+<main style="max-width:880px;margin:0 auto;padding:48px 16px 96px">
+<div class="hero">
+<span class="label">ROUND 3 · PILOT, QUALITY &amp; OPERATIONS</span>
+<h1>Agentic <em>Software Factory</em></h1>
+<p class="lede">Rounds 1 and 2 are settled. Because you asked for a new small pilot project and switched lesson storage to a vector store, this round covers the pilot stack, the E2E and perf agents, secrets, and how we test the factory itself.</p>
+</div>
+<details class="card"><summary><b>Settled so far</b> <span class="badge ok">22 decided</span></summary>
+<table><tbody>
+<tr><td>Runtime</td><td>Claude Agent SDK service + a durable state machine for each ticket</td></tr>
+<tr><td>Scope</td><td>One pilot repo, with a settings profile per repo</td></tr>
+<tr><td>Hosting</td><td><b>Local machine</b></td></tr>
+<tr><td>Intake</td><td>Tickets assigned to a "Factory Bot" Jira user, in approved projects and ticket types</td></tr>
+<tr><td>Human gates</td><td>Creator approves the spec, and a person approves the PR</td></tr>
+<tr><td>Waiting for answers</td><td>Questions in one comment, reminder at 24h, Blocked at 72h, escalate after 3 rounds</td></tr>
+<tr><td>Code host</td><td><span class="badge warn">deferred</span> PRs go through an adapter interface, with GitHub as the first one</td></tr>
+<tr><td>Learning</td><td>Lead runs a retro after each ticket and saves lessons; prompt and skill changes go in as PRs</td></tr>
+<tr><td>Topology</td><td>Lead coordinates short-lived specialists that hand off typed files</td></tr>
+<tr><td>Models</td><td>Opus for Lead and Dev, Sonnet for the specialists, Haiku for small chores (budget asked again below)</td></tr>
+<tr><td colspan="2"><b>Round 2</b></td></tr>
+<tr><td>Pilot</td><td><b>Create a small new project</b> (stack chosen below)</td></tr>
+<tr><td>Language</td><td>Python with pydantic</td></tr>
+<tr><td>Isolation</td><td>A Docker container for each ticket, with network access limited to an allowlist</td></tr>
+<tr><td>Trigger</td><td>A JQL poller every 3 minutes that uses no tokens; at most 2 tickets at once</td></tr>
+<tr><td>Jira</td><td>Only the orchestrator writes to Jira; agents return JSON</td></tr>
+<tr><td>Spec approval</td><td>Creator replies with /approve</td></tr>
+<tr><td>Rework</td><td>Up to 3 loops, then a draft PR plus a Jira comment</td></tr>
+<tr><td>Budget</td><td>$15 soft / $30 hard per ticket</td></tr>
+<tr><td>MCP</td><td>A YAML registry with per-role allowlists; tools load only when needed</td></tr>
+<tr><td>Skills</td><td>Graphify, test-first, self-review, security review, Context7, Playwright, brevity</td></tr>
+<tr><td>Lessons</td><td><b>Vector store</b></td></tr>
+<tr><td>Reports</td><td>Markdown on the PR, JSON in the store, and a local dashboard</td></tr>
+</tbody></table></details>
+<details class="card" open style="margin-top:16px"><summary><b>Adopted from Zach Lloyd's talk (Warp, AI Engineer Code Summit): "Software Engineering Is Becoming Factory Engineering"</b> <span class="badge ok">from the video</span></summary>
+<p style="color:var(--muted)">Based on a local transcript of the video plus the slides and the live demo. Lloyd defines a software factory as <i>"a code-defined, closed-loop system for continuously measuring and improving cloud coding agents."</i> The loop runs Idea/bug → Triage → Spec → Implement → Verify → Ship → Monitor, with three human review points: <b>the spec</b>, <b>the code</b> and <b>the product</b>.</p>
+<table><thead><tr><th>Layer (slide 14)</th><th>What it contains</th><th>Our design</th></tr></thead><tbody>
+<tr><td>00 Factories as code</td><td>factory.yaml, agent definitions, automation definitions, runners, repo configuration. The demo repo has agents/, automations/, benchmarks/, runners/, scorers/, self-improvement/, skills/, stages/ and factory.yaml (mcpServers, providers, integrations for Jira, Linear and Slack, agentDefaults, benchmarkRepoSubstitutions)</td><td><span class="badge warn">Q13</span></td></tr>
+<tr><td>01 Data and context</td><td>Run transcripts and traces, <b>agent memory in a vector store</b>, artifacts (PRs, reports, attachments), internal knowledge, access control</td><td><span class="badge ok">vector store chosen</span> <span class="badge warn">Q14</span></td></tr>
+<tr><td>02 Compute</td><td>Docker or Kubernetes sandboxes, agent runner, computer use with video and screenshots</td><td><span class="badge ok">Docker per ticket</span></td></tr>
+<tr><td>03 Inference</td><td>Multiple models, bring your own inference, <b>model-routing rules that improve themselves</b></td><td><span class="badge warn">Q15, Q19</span></td></tr>
+<tr><td>04 Improvement</td><td>Metrics (autonomy, cost, cycle time), <b>scorers</b> that evaluate completed runs, <b>benchmarks</b> comparing models and skills on a task set, and a self-improvement observer loop</td><td><span class="badge warn">Q17–Q19</span></td></tr>
+<tr><td>05 Orchestration</td><td>Triage / Spec / Implement / Review / Verify stages, multiple agents, <b>human in the loop with live steering and handoff</b>, automations by trigger or cron</td><td><span class="badge warn">Q20, Q21</span></td></tr>
+<tr><td>06 Access</td><td>A factory MCP usable by any coding agent, Slack/Teams, Jira/Linear, GitHub/GitLab, web and mobile, API/SDK</td><td><span class="badge warn">Q16</span></td></tr>
+</tbody></table>
+<p style="color:var(--muted);margin-top:12px"><b>Demo details we can reuse:</b></p>
+<ul style="color:var(--muted)">
+<li>The <b>blueprint</b> is a state graph of stages and transitions (new task → research → work[triage, design-exploration, spec, implement, review] → end), "orchestrated by foreman." Their Foreman is our Lead.</li>
+<li>The <b>dashboard</b> shows human interactions per PR (19.5), cycle time split into kickoff→PR (20m), PR→first human review (2.5h), first review→merge (25m) and kickoff→merge (5.7h), PRs opened and merged, and runs by agent type.</li>
+<li><b>Scorers</b> report a pass rate for each check: Stage Transition Compliance, Self-improvement Quality, Human Feedback, <b>Verbosity</b>, and Redundant Tests (which judges the delivered test diff). Each scorer has its own cost tracking and a "score past runs" backfill.</li>
+<li><b>Benchmarks per stage:</b> "Triage / Spec / Review / Foreman Default Model Selection" plus implementation benchmarks.</li>
+</ul>
+<div class="callout ok"><b>Their reported results</b> (Warp's own numbers): +40% PRs merged (1,682 → 2,362 over 7 weeks), revert rate 0.80% → 0.24% (explicit reverts within 14 days), and cost per merged PR down 67% ($55 → $18).</div>
+<div class="callout ok"><b>Settled:</b> this is a <b>POC for a presentation</b>, so running locally is fine. Defaults are now set to adopt as much of the talk as possible: every layer from 00 to 06 is included, plus Warp-style console screens (Runs, Blueprint, Dashboard, Scorers, Benchmarks).</div>
+</details>
+<div id="qs"></div>
+<div class="card" style="margin-top:24px">
+<button class="btn" type="button" id="queueAll">Queue all answers</button>
+<span id="status" role="status" style="margin-left:12px"></span>
+</div>
+</main>
+<script>
+const Q=[
+{id:'pilotstack',t:'Pilot project stack',b:'The pilot has to give the E2E and perf agents something real to test, so it needs both a UI and an API.',o:[
+['fastreact','Small task-tracker app: FastAPI + SQLite backend, React + Vite frontend. Tests use pytest, vitest, Playwright and Locust. About 1–2k lines of code.'],
+['next','The same app as a single Next.js project (vitest, Playwright, Lighthouse)'],
+['api','An API-only FastAPI service (no browser E2E)']],r:'fastreact'},
+{id:'prhost',t:'Where the pilot\'s PRs go',b:'You deferred choosing a code host, but the flow ends in a PR, so the pilot needs a target. This would be the first implementation behind the code-host adapter.',o:[
+['gh','A private GitHub repo, using the gh CLI from the orchestrator. Agents get no GitHub tools.'],
+['local','Local-only mode: a branch plus a PR bundle (diff and report) that you approve with a CLI command'],
+['other','Another code host (say which in the notes)']],r:'gh'},
+{id:'jira',t:'Jira for the pilot',b:'Which Jira the factory reads and writes, and which account it uses.',o:[
+['sandbox','A separate sandbox project (e.g. FACT) on your Jira Cloud site, with a dedicated "Factory Bot" account and API token. Real projects are added to the allowlist later.'],
+['real','An existing team project from day one'],
+['dc','Jira Data Center / Server (say which in the notes)']],r:'sandbox'},
+{id:'store',t:'Local state and vector store',b:'Where ticket state, usage metrics and lessons are stored. Anthropic has no embeddings API, so embeddings come from somewhere else.',o:[
+['sqlite','One SQLite file holds ticket state and usage, and sqlite-vec holds the lessons. Embeddings run locally with fastembed: free, and no data leaves the machine.'],
+['pg','Postgres + pgvector in Docker, with local embeddings'],
+['chroma','SQLite for state, Chroma for lessons, with Voyage AI embeddings (a paid API)']],r:'sqlite'},
+{id:'lessonreview',t:'Do lessons get human review?',b:'With a vector store, lessons could be written straight into the index with no one checking them. One bad lesson then affects every later run.',o:[
+['gated','The Lead writes candidate lessons to the store marked pending. A lesson goes live after you approve it in the dashboard, or automatically once it has helped 2 tickets. Live lessons that are retrieved but never help get retired.'],
+['auto','Every lesson goes live immediately'],
+['all','Every lesson needs manual approval']],r:'gated'},
+{id:'spec',t:'Spec format',b:'The PM and TPM agents produce this. QA uses it as the definition of correct behaviour, and the ticket creator approves it.',o:[
+['gwt','At most 15 lines: goal, scope and out-of-scope, then acceptance criteria written as numbered Given/When/Then. Each criterion maps to at least one test, and QA reports results per criterion.'],
+['free','Free-form summary']],r:'gwt'},
+{id:'e2e',t:'How the E2E agent works',b:'It can explore the app live through the browser, or write test scripts that can be re-run.',o:[
+['specs','It writes Playwright spec files that are committed to the repo and re-run cheaply. It uses Playwright MCP only to explore while debugging a failure.'],
+['mcp','It drives the browser live through Playwright MCP on every run (costs more tokens each time)']],r:'specs'},
+{id:'perf',t:'How the perf agent works',b:'It needs a measurable baseline to compare against.',o:[
+['baseline','It runs the same Locust load profile and bundle-size and Lighthouse checks on main and on the branch, in the same container. A regression of more than 10% in p95 latency or bundle size counts as a failure. The agent explains the cause only when something regresses.'],
+['review','A code-review-only pass that looks for N+1 queries and similar issues, without running anything'],
+['both','Both: measurements plus a review pass']],r:'baseline'},
+{id:'secrets',t:'Secrets and Claude access',b:'The factory needs Anthropic, Jira and GitHub credentials.',o:[
+['keychain','Use an Anthropic API key from a dedicated Console workspace with a monthly spend limit. Store all keys in the macOS Keychain (Python keyring) where only the orchestrator reads them; containers get none.'],
+['env','A .env file'],
+['1p','The 1Password CLI']],r:'keychain'},
+{id:'notify',t:'Notifying you, the operator',b:'This is about failures, blocked tickets and hitting the budget, not the ticket creator.',o:[
+['mac','A macOS notification plus a dashboard badge. A Slack MCP can be added later through the registry.'],
+['slack','Slack from day one'],
+['none','Dashboard only']],r:'mac'},
+{id:'telemetry',t:'How token and time usage is captured',b:'This feeds the per-agent report.',o:[
+['sdk','Record each agent\'s token usage, cost and duration from the SDK result messages in SQLite, keyed by ticket, agent and attempt. No extra service is needed, and OpenTelemetry can be added later.'],
+['langfuse','Langfuse running in local Docker for full traces'],
+['otel','OpenTelemetry to an existing collector']],r:'sdk'},
+{id:'evals',t:'How to test the factory itself',b:'Without regression tests, the "learning" PRs can\'t be judged.',o:[
+['golden','A golden suite of 8–10 sample tickets on the pilot. Any change to prompts, skills or registry has to pass it and must not raise cost or failure rates. Results appear in the dashboard.'],
+['manual','Manual spot checks'],
+['later','Decide later']],r:'golden'},
+{id:'faccode',t:'Factory as code (layer 00)',b:'Copy Warp\'s repo layout: factory.yaml plus agents/, stages/ (the blueprint), skills/, scorers/, benchmarks/, automations/, runners/ and self-improvement/. Everything else in the factory reads from this repo.',o:[
+['yes','Adopt it. The factory definition repo is versioned, can be branched and rolled back, and is the only thing the self-improvement agent can edit through PRs. Moving from local to cloud only changes runners/.'],
+['partial','Only the registry and budgets go in YAML; the rest stays in code']],r:'yes'},
+{id:'capture',t:'Record everything (layer 01)',b:'Scorers, the self-improvement agent and benchmarks all read this raw data.',o:[
+['full','Save every transcript, tool call, handoff file, diff, Playwright trace or video and screenshot under runs/<ticket>/<agent>/<attempt>, indexed in SQLite, and keep it for 90 days. Lessons stay in the vector store (your choice, which matches their "agent memory").'],
+['meta','Save metadata only (usage, cost, time)']],r:'full'},
+{id:'harness',t:'Models and harnesses are variables to test (layer 03)',b:'Lloyd: "a degree of freedom to test."',o:[
+['iface','Use a harness interface with the Claude Agent SDK as the default and Claude Code headless as a second option. Model and harness are set per stage in agents/*.yaml.'],
+['fixed','Agent SDK only, with only the model configurable']],r:'iface'},
+{id:'api',t:'Access layer (06)',b:'Their factory can be used by "any coding agent" through a factory MCP, as well as from Slack, the tracker and the API.',o:[
+['phase2','Build a factory MCP server plus a CLI (start a ticket, status, steer, pause or resume, report, run a benchmark) in Phase 2, after the Jira loop works'],
+['now','Build it in the POC: a factory MCP and CLI (start, status, steer, report, benchmark), so a Claude Code session can drive the factory live during the demo'],
+['no','Not needed']],r:'now'},
+{id:'metrics',t:'Headline metrics (layer 04)',b:'These are the numbers Warp actually reports, used as the factory\'s main metrics.',o:[
+['warp','Track <b>cost per merged PR</b>; <b>revert rate</b> (reverts within 14 days); <b>human interactions per PR</b>; cycle time split into ticket→spec approved, approved→PR, PR→first review, review→merge; clarification rounds; rework loops; and the scorer pass rates. Per-agent cost and time feed into these.'],
+['cost','Cost and time only']],r:'warp'},
+{id:'scorers',t:'Scorers (online evals)',b:'This replaces the single grader rubric. Each scorer is a separate file in scorers/ with a prompt, the stages it applies to, the model it uses and a pass threshold. It can backfill past runs and tracks its own cost. The Lead still writes the report and includes the results.',o:[
+['set','Start with 6 scorers: Stage Transition Compliance (did the run follow the blueprint), Spec Coverage (is every acceptance criterion tested), Redundant Tests, <b>Verbosity</b> (for Jira questions and PR text, which enforces your brevity rule), Human Feedback (from PR review comments), and Scope Creep. They run on Haiku using condensed transcripts.'],
+['one','One combined Haiku grader with a rubric'],
+['none','No scorers']],r:'set'},
+{id:'bench',t:'Benchmarks decide the model for each stage',b:'Warp runs a "Default Model Selection" benchmark for each stage. This turns the Round 1 model tiers into a starting point that benchmarks can change.',o:[
+['scatter','Every merged ticket becomes a case (its spec plus the accepted tests), replayed against a snapshot of the repo (like their benchmarkRepoSubstitutions). For each stage, benchmarks compare models, harnesses and skill sets as cost against quality. A winner replaces the default through a PR. The Round 1 tiers are where this starts.'],
+['golden','A fixed golden suite as a pass/fail gate only; model tiers stay fixed']],r:'scatter'},
+{id:'blueprint',t:'Blueprint as a state graph (layer 05)',b:'Their workflow is a declared graph of stages and allowed transitions, and a scorer checks that runs followed it.',o:[
+['graph','stages/blueprint.yaml declares: intake → clarify ⇄ awaiting-creator → spec → awaiting-approval → plan → implement → verify[qa, e2e, perf, security] → report → PR → awaiting-review → done, plus blocked, escalated and over-budget. The orchestrator refuses any undeclared transition, and the Lead decides only where the graph allows a choice.'],
+['code','A state machine written in Python code']],r:'graph'},
+{id:'steer',t:'Live steering and handoff',b:'Their orchestration layer includes "human in the loop: live steering + handoff."',o:[
+['yes','You can watch any running agent on the local dashboard, send it a steering note at its next turn, or pause the ticket and take over in your own Claude Code session in the ticket\'s worktree. Handing back resumes from the handoff files.'],
+['later','Phase 2'],
+['no','No steering; humans act only at the gates']],r:'yes'},
+{id:'console',t:'Factory console for the demo (modelled on Warp\'s screens)',b:'The POC will be presented, so what the audience sees matters. One local web console replaces the earlier dashboard plan.',o:[
+['warp','Five screens. <b>Runs</b>: a live list of every agent run with source, status, PR and cost, opening into the transcript and artifacts. <b>Blueprint</b>: the stage graph with live run positions. <b>Dashboard</b>: Productivity, Spending and Scorers tabs. <b>Scorers</b>: pass-rate trend and per-run results for each scorer. <b>Benchmarks</b>: the cost-against-quality scatter for each stage. Plus a read-only view of the factory definition.'],
+['min','Only the Runs and Dashboard screens'],
+['md','No UI; Markdown reports only']],r:'warp'},
+{id:'demo',t:'What the presentation shows',b:'This sets what the POC has to prove on stage.',o:[
+['e2e','One ticket live from start to finish: created in Jira, the PM posts questions, someone answers, /approve, the agents build, the report appears on the PR. Alongside it: a self-improvement PR produced from a low scorer result, and a benchmark scatter comparing two model setups. Data is seeded from 8–10 earlier runs so the dashboards have trends.'],
+['live','Only the live single-ticket run'],
+['rec','A pre-recorded run with a walkthrough']],r:'e2e'},
+{id:'monitor',t:'"Reviewing the product" and the Monitor stage',b:'Their loop doesn\'t end at merge: Ship → Monitor feeds new ideas and bugs back in.',o:[
+['revert','For the pilot, Monitor watches for reverts and bug tickets linked to factory PRs within 14 days. These count against the revert-rate metric and are fed back to the Lead\'s retro and the scorers. Production telemetry comes later.'],
+['full','Full production monitoring that files tickets automatically'],
+['none','Stop at merge']],r:'revert'}
+];sive: true });
+  onScroll();
+
+  // cursor spotlight on cards
+  document.addEventListener("pointermove", (e) => {
+    const card = e.target.closest?.(".card");
+    if (!card) return;
+    const r = card.getBoundingClientRect();
+    card.style.setProperty("--mx", e.clientX - r.left + "px");
+    card.style.setProperty("--my", e.clientY - r.top + "px");
+  }, { passive: true });
+
+  // scroll reveal for anything marked .reveal (cards below the fold get it automatically)
+  const targets = document.querySelectorAll(".reveal, main > .card:nth-child(n+4), .grid > .card");
+  targets.forEach((el) => el.classList.add("reveal"));
+  const io = new IntersectionObserver((entries) => {
+    entries.forEach((en) => { if (en.isIntersecting) { en.target.classList.add("in"); io.unobserve(en.target); } });
+  }, { threshold: 0.12 });
+  targets.forEach((el) => io.observe(el));
+
+  // confetti burst on .btn click (and on radio/checkbox picks, smaller)
+  const colors = ["#f59e0b", "#10b981", "#60a5fa", "#a78bfa"];
+  const burst = (x, y, n) => {
+    if (reduce) return;
+    for (let i = 0; i < n; i++) {
+      const d = document.createElement("i");
+      d.className = "pop";
+      const a = Math.random() * Math.PI * 2, v = 30 + Math.random() * 70;
+      d.style.cssText = `left:${x}px;top:${y}px;background:${colors[i % colors.length]};--dx:${Math.cos(a) * v}px;--dy:${Math.sin(a) * v}px`;
+      document.body.appendChild(d);
+      setTimeout(() => d.remove(), 850);
+    }
+  };
+  document.addEventListener("click", (e) => {
+    if (e.target.closest(".btn")) burst(e.clientX, e.clientY, 14);
+    else if (e.target.matches("input[type=radio], input[type=checkbox]")) burst(e.clientX, e.clientY, 6);
+  });
+
+  // copy button on code blocks
+  document.querySelectorAll("pre").forEach((pre) => {
+    const b = document.createElement("button");
+    b.className = "btn ghost copy";
+    b.type = "button";
+    b.textContent = "Copy";
+    b.onclick = () => navigator.clipboard?.writeText(pre.innerText.replace(/\s*Copy$/, "")).then(() => {
+      b.textContent = "Copied ✓";
+      setTimeout(() => (b.textContent = "Copy"), 1400);
+    });
+    pre.appendChild(b);
+  });
+})();
+</script></body></html>

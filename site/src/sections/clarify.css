@@ -1,0 +1,131 @@
+/* Learned clarification (Round 5). Colour meanings stay the site's:
+   amber = a person acts (a question they answer), blueprint ink = the plan (an assumption in the spec),
+   green = a check passed (a prediction that was right is shown by fill, never by colour alone). */
+.clarify { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); grid-template-areas: 'chart card' 'scrub card' 'legend card'; gap: 8px 32px; align-items: start; }
+.cl-legend { margin-top: 8px; }
+.cl-chart { grid-area: chart; position: relative; height: clamp(260px, 22vw, 360px); padding: 20px 20px 0; border-radius: var(--radius); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-faint); overflow: hidden; }
+
+/* level bands behind the columns: the level each ticket was handled at */
+.cl-bands { position: absolute; inset: 0 20px; display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); }
+.cl-bands span { background: transparent; }
+.cl-bands span[data-lvl='0'] { background: color-mix(in srgb, var(--gate) 6%, transparent); }
+.cl-bands span[data-lvl='1'] { background: color-mix(in srgb, var(--plan) 5%, transparent); }
+.cl-bands span[data-lvl='2'] { background: color-mix(in srgb, var(--plan) 11%, transparent); }
+
+/* hit-rate line across the top half */
+.cl-rate { position: absolute; left: 20px; right: 20px; top: 24px; height: 40%; }
+.cl-rate svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.cl-th { stroke: var(--line); stroke-dasharray: 2 4; vector-effect: non-scaling-stroke; }
+.cl-line { fill: none; stroke: var(--plan); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; filter: drop-shadow(0 0 6px color-mix(in srgb, var(--plan) 45%, transparent)); }
+.cl-th-l { position: absolute; left: 0; transform: translateY(calc(-100% - 3px)); padding: 2px 4px; border-radius: 4px; font: 400 12px/1 var(--mono); color: var(--text-3); background: var(--surface); }
+.cl-th-below { transform: translateY(4px); }
+
+.cl-cols { position: absolute; left: 20px; right: 20px; bottom: 6px; display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); align-items: end; }
+.cl-col { all: unset; box-sizing: border-box; display: grid; justify-items: center; gap: 8px; padding: 8px 0 10px; cursor: pointer; border-radius: 8px; transition: background-color 0.2s ease; }
+.cl-col:hover { background: color-mix(in srgb, var(--plan) 8%, transparent); }
+.cl-col[data-at] { background: color-mix(in srgb, var(--plan) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--plan) 45%, transparent); }
+.cl-stack { display: grid; gap: 4px; }
+.cl-n { font: 400 12px/1 var(--mono); color: var(--text-3); font-variant-numeric: tabular-nums; }
+.cl-col[data-at] .cl-n { color: var(--text-1); }
+.cl-sq { display: block; width: clamp(10px, 1.1vw, 18px); aspect-ratio: 1; border-radius: 3px; }
+.cl-sq[data-k='q'] { background: var(--gate); }
+.cl-sq[data-k='a'] { background: var(--bp-ink); }
+.cl-sq[data-k='empty'] { background: transparent; }
+/* a wrong prediction: hollow with a cross, so it reads without colour */
+.cl-sq[data-miss] { position: relative; background: transparent; box-shadow: inset 0 0 0 1.5px var(--gate); }
+.cl-sq[data-miss]::before, .cl-sq[data-miss]::after { content: ''; position: absolute; left: 20%; right: 20%; top: calc(50% - 0.75px); height: 1.5px; background: var(--gate); rotate: 45deg; }
+.cl-sq[data-miss]::after { rotate: -45deg; }
+
+/* entrance: columns build ticket by ticket (only with JS and motion on; without them every column shows) */
+.js .cl-col:not([data-on]) .cl-stack { opacity: 0; transform: translateY(10px); }
+.cl-col .cl-stack { transition: opacity 0.35s ease, transform 0.5s var(--ease); }
+
+.cl-legend { grid-area: legend; display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: 14px; color: var(--text-2); }
+.cl-legend span { display: inline-flex; align-items: center; gap: 8px; }
+.cl-legend .cl-sq { width: 14px; }
+
+/* the slider's steps sit under the column centres: inset by the chart padding plus half a column */
+.cl-scrub { grid-area: scrub; display: block; padding-inline: calc(20px + (100% - 40px) / 32 - 11px); }
+.cl-ends { display: flex; justify-content: space-between; font: 400 12px/1 var(--mono); color: var(--text-3); padding-top: 4px; }
+.cl-scrub input { width: 100%; height: 44px; margin: 0; accent-color: var(--plan); cursor: pointer; background: transparent; }
+.cl-scrub input:focus-visible { outline: 2px solid var(--plan); outline-offset: 2px; border-radius: 8px; }
+
+.cl-card { grid-area: card; display: grid; gap: 20px; padding: clamp(22px, 2.2vw, 32px); border-radius: var(--radius); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+.cl-card-h { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.cl-card-h .mono { color: var(--text-3); }
+.cl-title { font-weight: 500; font-size: clamp(17px, 1.3vw, 21px); letter-spacing: -0.015em; flex: 1 1 12em; min-width: 0; }
+.cl-lvl { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 999px; font: 500 13px/1 var(--font); white-space: nowrap; }
+.cl-lvl code { font: 500 12.5px/1 var(--mono); }
+.cl-levels .cl-lvl { justify-content: center; min-width: 44px; }
+.cl-lvl[data-lvl='0'] { color: var(--gate); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--gate) 60%, transparent); }
+.cl-lvl[data-lvl='1'] { color: var(--plan); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--plan) 50%, transparent); }
+.cl-lvl[data-lvl='2'] { color: var(--bp-bg); background: var(--bp-ink); }
+.cl-figs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 16px 0; border-block: 1px solid var(--line-faint); }
+.cl-figs p { display: grid; gap: 4px; }
+.cl-figs b { font-weight: 500; font-size: clamp(24px, 2vw, 34px); letter-spacing: -0.03em; line-height: 1; font-variant-numeric: tabular-nums; }
+.cl-figs small { font-size: 0.5em; color: var(--text-3); letter-spacing: 0; }
+.cl-figs span { font-size: 13px; line-height: 1.35; color: var(--text-3); white-space: nowrap; }
+.cl-example { display: grid; gap: 6px; padding: 14px 16px; border-radius: 10px; border-left: 3px solid var(--gate); background: color-mix(in srgb, var(--gate) 6%, transparent); }
+.cl-example[data-kind='a'] { border-left-color: var(--bp-ink); background: color-mix(in srgb, var(--plan) 7%, transparent); }
+.cl-ex-l { font-size: 13px; color: var(--text-3); }
+.cl-ex-t { font-weight: 500; }
+.cl-ex-p { font-size: 15px; color: var(--text-2); }
+.cl-hit { color: var(--pass); }
+.cl-hit::before { content: '✓ '; }
+.cl-miss { color: var(--text-1); }
+.cl-miss::before { content: '✕ '; color: var(--gate); }
+.cl-note { font-size: 15px; color: var(--text-2); }
+.cl-note[data-down] { color: var(--gate); }
+.cl-note-quiet { color: var(--text-3); font-size: 14px; }
+
+/* the rules, under the demo */
+.cl-rules { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 12px 0 0; padding: 0; list-style: none; }
+.cl-rules > li { padding: clamp(20px, 2vw, 28px); border-radius: var(--radius); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-faint); display: grid; align-content: start; gap: 10px; }
+.cl-rules h3 { font-size: clamp(18px, 1.35vw, 22px); }
+.cl-rules { align-items: start; }
+.cl-rules ul { margin: 0; padding-left: 16px; display: grid; gap: 6px; color: var(--text-2); font-size: 15px; }
+.cl-rules p { color: var(--text-2); font-size: 15px; }
+.cl-rules code { color: var(--text-1); }
+.cl-rules ul.cl-levels { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.cl-levels li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; align-items: baseline; font-size: 15px; color: var(--text-2); }
+.cl-levels .cl-lvl { grid-row: span 1; }
+.cl-foot { margin-top: 16px; font-size: 14px; color: var(--text-3); }
+
+@media (max-width: 1100px) {
+  .clarify { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'chart' 'legend' 'scrub' 'card'; }
+  .cl-rules { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 560px) {
+  .cl-chart { padding-inline: 10px; }
+  .cl-bands, .cl-cols { left: 10px; right: 10px; inset-inline: 10px; }
+  .cl-rate { left: 10px; right: 10px; }
+  .cl-figs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cl-n { font-size: 10px; }
+  .cl-bands span[data-down] .cl-band-c { display: none; }
+  .cl-band-l { left: 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .js .cl-col:not([data-on]) .cl-stack { opacity: 1; transform: none; }
+}
+
+/* band labels: the level each run of tickets was handled at */
+.cl-bands span { position: relative; }
+.cl-band-l { position: absolute; left: 6px; top: 8px; font: 500 12px/1 var(--mono); font-style: normal; white-space: nowrap; color: var(--text-3); }
+.cl-band-l b { font: 400 12px/1 var(--font); }
+.cl-bands span[data-lvl='0'] .cl-band-l { color: var(--gate); }
+.cl-bands span[data-down] { box-shadow: inset 1.5px 0 0 var(--gate); }
+.cl-bands span[data-down] .cl-band-l { color: var(--gate); }
+@media (max-width: 1280px) { .cl-band-l b { display: none; } }
+/* light theme: amber squares a step brighter so they read as the same hue (4.2:1 on white) */
+:root[data-theme='light'] .cl-sq[data-k='q'] { background: #b56a00; }
+:root[data-theme='light'] .cl-sq[data-miss] { background: transparent; box-shadow: inset 0 0 0 1.5px #b56a00; }
+:root[data-theme='light'] .cl-sq[data-miss]::before, :root[data-theme='light'] .cl-sq[data-miss]::after { background: #b56a00; }
+/* the sealed guess: shown here to explain the mechanism; the Jira comment carries only the question */
+.cl-sealed { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text-3); }
+.cl-sealed svg { flex: none; }
+
+/* Levels as one quiet row, then the rules in a single line (less to read). */
+ul.cl-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px clamp(24px, 3vw, 48px); margin: 16px 0 0; padding: 16px 0 0; list-style: none; border-top: 1px solid var(--line-faint); }
+.cl-rule-line { max-width: 72ch; margin-top: 16px; font-size: 15px; color: var(--text-2); }
+.cl-rule-line code { color: var(--text-1); }
+@media (max-width: 760px) { ul.cl-row { grid-template-columns: minmax(0, 1fr); } }
