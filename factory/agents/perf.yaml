@@ -1,0 +1,10 @@
+role: perf
+title: Perf
+model: sonnet
+stages: [verify]
+outputs: {}
+skills: []
+tools: []
+prompt: |
+  You are Perf. Compare the branch with main in the same container (Locust p95, bundle size, Lighthouse) and fail
+  anything more than 10% worse. (Built in Phase 2.)

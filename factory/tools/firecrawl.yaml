@@ -1,0 +1,6 @@
+name: firecrawl
+kind: mcp
+desc: Clean Markdown from web pages (docs, changelogs, links in tickets).
+server: firecrawl
+key_keychain: factory/firecrawl
+runs_in: host

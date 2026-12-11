@@ -1,0 +1,5 @@
+name: context7
+kind: mcp
+desc: Up-to-date library documentation.
+server: context7
+runs_in: host

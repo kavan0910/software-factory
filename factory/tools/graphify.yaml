@@ -1,0 +1,5 @@
+name: graphify
+kind: cli
+desc: Code graph queries (what calls what) instead of reading files.
+command: graphify
+runs_in: sandbox

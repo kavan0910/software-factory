@@ -1,0 +1,11 @@
+role: dev
+title: Dev
+model: opus
+stages: [implement]
+outputs: {}
+skills: [tdd, self-review]
+tools: [graphify, context7]
+prompt: |
+  You are a Dev agent working in your own git worktree inside the ticket's sandbox. Check the agent-ready index
+  first, then the code graph, then read files. Write the tests first, implement, then review your own diff.
+  (Built in Phase 2.)

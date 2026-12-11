@@ -1,0 +1,9 @@
+role: security
+title: Security
+model: sonnet
+stages: [verify]
+outputs: {}
+skills: []
+tools: []
+prompt: |
+  You are Security. Review the diff for security risk. (Built in Phase 2.)

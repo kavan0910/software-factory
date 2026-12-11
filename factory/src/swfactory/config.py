@@ -1,0 +1,305 @@
+"""Factory-as-code (layer 00): typed schemas for factory.yaml, the blueprint, agents and the tool registry, a loader,
+and the cross-file checks behind `factory validate`.
+
+    cfg = load_factory(root)        # raises FactoryConfigError with every problem found
+    problems = validate(root)       # [] when valid
+"""
+
+from __future__ import annotations
+
+from collections import deque
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+
+class FactoryConfigError(Exception):
+    def __init__(self, problems: list[str]):
+        super().__init__("\n".join(problems))
+        self.problems = problems
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+# ---------- blueprint ----------
+
+
+class StateSpec(Strict):
+    desc: str = ""
+    handler: str | None = None
+    human: bool = False
+    terminal: bool = False
+    global_: bool = Field(False, alias="global")
+
+
+class Transition(Strict):
+    from_: str = Field(alias="from")
+    to: str
+    when: str | None = None
+
+
+class ClarifyPolicy(Strict):
+    max_questions: int = 5
+    max_rounds: int = 3
+    remind_after_h: float = 24
+    block_after_h: float = 72
+
+
+class Policies(Strict):
+    clarify: ClarifyPolicy = ClarifyPolicy()
+    spec: dict[str, int] = {"max_lines": 15}
+    rework: dict[str, int] = {"max_loops": 3}
+    budget_usd: dict[str, float] = {"soft": 15, "hard": 30}
+
+
+class Blueprint(Strict):
+    version: int
+    start: str
+    states: dict[str, StateSpec]
+    transitions: list[Transition]
+    policies: Policies = Policies()
+
+    def allowed(self, src: str, dst: str) -> bool:
+        if self.states.get(dst) and self.states[dst].global_ and not self.states[src].terminal:
+            return True
+        return any(t.from_ == src and t.to == dst for t in self.transitions)
+
+
+# ---------- agents, tools, factory ----------
+
+
+class AgentSpec(Strict):
+    role: str
+    title: str
+    model: str
+    stages: list[str]
+    outputs: dict[str, str] = {}
+    skills: list[str] = []
+    tools: list[str] = []
+    prompt: str
+
+
+class ToolSpec(Strict):
+    name: str
+    kind: Literal["cli", "mcp", "http"]
+    desc: str
+    command: str | None = None
+    server: str | None = None
+    key_keychain: str | None = None
+    runs_in: Literal["host", "sandbox"]
+
+
+class ModelSpec(Strict):
+    id: str
+    input: float
+    output: float
+    cache_read: float = 0.0
+
+
+class JiraSpec(Strict):
+    site: str = ""
+    email: str = ""
+    token_keychain: str = "factory/jira"
+
+
+class TrackerSpec(Strict):
+    kind: Literal["local", "jira"] = "local"
+    poll_minutes: float = 3
+    bot: str
+    projects: list[str]
+    issue_types: list[str]
+    jira: JiraSpec = JiraSpec()
+
+    @model_validator(mode="after")
+    def _jira_needs_site(self) -> TrackerSpec:
+        if self.kind == "jira" and not (self.jira.site and self.jira.email):
+            raise ValueError("tracker.kind is jira but tracker.jira.site / email are empty")
+        return self
+
+
+class HarnessSpec(Strict):
+    default: Literal["fake", "sdk", "claude-cli"] = "fake"
+    allow_real_calls: bool = False
+
+
+class PathsSpec(Strict):
+    state_db: str
+    tracker_db: str
+    runs: str
+    runs_retention_days: int = 90
+
+
+class RepoSpec(Strict):
+    url: str
+    profile: str = ".factory/profile.yaml"
+    default_branch: str = "main"
+
+
+class TrustSpec(Strict):
+    default_level: Literal["L0", "L1", "L2"] = "L0"
+    l1_streak: int = 5
+    l1_pattern_pass_rate: float = 0.9
+    l2_after_l1_tickets: int = 10
+    veto_window_h: float = 2
+
+
+class ClarificationSpec(Strict):
+    default_level: Literal["C0", "C1", "C2"] = "C0"
+    c1_hit_rate: float = 0.8
+    c2_hit_rate: float = 0.9
+    window_tickets: int = 8
+    low_confidence: float = 0.6
+
+
+class FactorySpec(Strict):
+    name: str
+    version: str
+    blueprint: str
+    agents_dir: str = "agents"
+    tools_dir: str = "tools"
+    skills_dir: str = "skills"
+    tracker: TrackerSpec
+    harness: HarnessSpec = HarnessSpec()
+    models: dict[str, ModelSpec]
+    budget_usd: dict[str, float]
+    concurrency: int = Field(2, ge=1, le=8)
+    paths: PathsSpec
+    repos: dict[str, RepoSpec]
+    trust: TrustSpec = TrustSpec()
+    clarification: ClarificationSpec = ClarificationSpec()
+
+
+class Factory(BaseModel):
+    """The loaded, cross-checked factory definition."""
+
+    root: Path
+    spec: FactorySpec
+    blueprint: Blueprint
+    agents: dict[str, AgentSpec]
+    tools: dict[str, ToolSpec]
+    skills: set[str]
+
+    def path(self, rel: str) -> Path:
+        return (self.root / rel).resolve()
+
+    def model_for(self, role: str) -> ModelSpec:
+        return self.spec.models[self.agents[role].model]
+
+
+# ---------- loading ----------
+
+
+def _yaml(path: Path) -> object:
+    with path.open() as f:
+        return yaml.safe_load(f)
+
+
+def _load(path: Path, model: type[BaseModel], problems: list[str]):
+    try:
+        return model.model_validate(_yaml(path))
+    except FileNotFoundError:
+        problems.append(f"{path}: file not found")
+    except yaml.YAMLError as e:
+        problems.append(f"{path}: invalid YAML: {e}")
+    except ValidationError as e:
+        for err in e.errors():
+            loc = ".".join(str(p) for p in err["loc"])
+            problems.append(f"{path.name}: {loc}: {err['msg']}")
+    return None
+
+
+def _check_blueprint(bp: Blueprint, problems: list[str]) -> None:
+    names = set(bp.states)
+    if bp.start not in names:
+        problems.append(f"blueprint: start state '{bp.start}' is not declared")
+    for t in bp.transitions:
+        for end in (t.from_, t.to):
+            if end not in names:
+                problems.append(f"blueprint: transition {t.from_} -> {t.to} uses undeclared state '{end}'")
+    seen: set[tuple[str, str, str | None]] = set()
+    for t in bp.transitions:
+        key = (t.from_, t.to, t.when)
+        if key in seen:
+            problems.append(f"blueprint: duplicate transition {t.from_} -> {t.to} ({t.when})")
+        seen.add(key)
+    for name, s in bp.states.items():
+        if s.terminal and any(t.from_ == name for t in bp.transitions):
+            problems.append(f"blueprint: terminal state '{name}' has outgoing transitions")
+    # every non-global state must be reachable from start
+    if bp.start in names:
+        reach, queue = {bp.start}, deque([bp.start])
+        while queue:
+            cur = queue.popleft()
+            for t in bp.transitions:
+                if t.from_ == cur and t.to not in reach:
+                    reach.add(t.to)
+                    queue.append(t.to)
+        for name, s in bp.states.items():
+            if name not in reach and not s.global_:
+                problems.append(f"blueprint: state '{name}' is unreachable from '{bp.start}'")
+
+
+def load_factory(root: str | Path = ".") -> Factory:
+    root = Path(root).resolve()
+    problems: list[str] = []
+    spec = _load(root / "factory.yaml", FactorySpec, problems)
+    if spec is None:
+        raise FactoryConfigError(problems)
+
+    bp = _load(root / spec.blueprint, Blueprint, problems)
+    if bp is not None:
+        _check_blueprint(bp, problems)
+
+    agents: dict[str, AgentSpec] = {}
+    for f in sorted((root / spec.agents_dir).glob("*.yaml")):
+        a = _load(f, AgentSpec, problems)
+        if a is None:
+            continue
+        if a.role != f.stem:
+            problems.append(f"{f.name}: role '{a.role}' must match the file name")
+        agents[a.role] = a
+
+    tools: dict[str, ToolSpec] = {}
+    for f in sorted((root / spec.tools_dir).glob("*.yaml")):
+        t = _load(f, ToolSpec, problems)
+        if t is not None:
+            tools[t.name] = t
+
+    skills = {p.parent.name for p in (root / spec.skills_dir).glob("*/SKILL.md")}
+
+    for role in ("pm", "tpm", "lead"):
+        if role not in agents:
+            problems.append(f"agents: required agent '{role}' is missing")
+    for a in agents.values():
+        if a.model not in spec.models:
+            problems.append(f"agents/{a.role}.yaml: model '{a.model}' is not in factory.yaml models")
+        for st in a.stages:
+            if bp is not None and st not in bp.states:
+                problems.append(f"agents/{a.role}.yaml: stage '{st}' is not a blueprint state")
+        for t in a.tools:
+            if t not in tools:
+                problems.append(f"agents/{a.role}.yaml: tool '{t}' is not in the registry ({spec.tools_dir}/)")
+        for s in a.skills:
+            if s not in skills:
+                problems.append(f"agents/{a.role}.yaml: skill '{s}' has no {spec.skills_dir}/{s}/SKILL.md")
+    for key in ("soft", "hard"):
+        if key not in spec.budget_usd:
+            problems.append(f"factory.yaml: budget_usd.{key} is required")
+    if {"soft", "hard"} <= spec.budget_usd.keys() and spec.budget_usd["soft"] >= spec.budget_usd["hard"]:
+        problems.append("factory.yaml: budget_usd.soft must be below budget_usd.hard")
+
+    if problems:
+        raise FactoryConfigError(problems)
+    return Factory(root=root, spec=spec, blueprint=bp, agents=agents, tools=tools, skills=skills)
+
+
+def validate(root: str | Path = ".") -> list[str]:
+    try:
+        load_factory(root)
+        return []
+    except FactoryConfigError as e:
+        return e.problems

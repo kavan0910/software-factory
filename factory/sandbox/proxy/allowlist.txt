@@ -1,0 +1,26 @@
+# Egress allowlist for factory sandboxes (squid dstdomain format).
+# One host per line. "host.example" matches exactly that host;
+# ".example.com" matches example.com and every subdomain. Lines starting with # are comments.
+# After editing: python sandbox.py reload   (no rebuild, no sandbox restart needed)
+
+# Python packages
+pypi.org
+files.pythonhosted.org
+
+# npm packages
+registry.npmjs.org
+
+# GitHub (clone/fetch over HTTPS, release/archive downloads)
+github.com
+codeload.github.com
+objects.githubusercontent.com
+
+# Model + scraping APIs (credentials are injected on the host, never in the sandbox)
+api.anthropic.com
+api.firecrawl.dev
+
+# Playwright browser downloads (only needed if a project pins a different
+# Playwright version than the one baked into the image)
+playwright.azureedge.net
+cdn.playwright.dev
+playwright.download.prss.microsoft.com

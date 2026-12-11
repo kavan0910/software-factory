@@ -1,0 +1,65 @@
+# Software Factory definition (layer 00). Everything the factory does is declared in this repo; changing these
+# files changes the factory. Validate with: factory validate
+name: software-factory
+version: 0.1.0
+
+blueprint: stages/blueprint.yaml
+agents_dir: agents
+tools_dir: tools
+skills_dir: skills
+
+# Where tickets come from. `local` is the built-in stand-in tracker (same tickets, comments, statuses and commands
+# as Jira) until a Jira site is available; switch `kind` to `jira` and fill `jira:` to go live. Only the
+# orchestrator ever talks to the tracker; agents never do.
+tracker:
+  kind: local
+  poll_minutes: 3
+  bot: factory-bot
+  projects: [FACT]
+  issue_types: [Bug, Story, Task]
+  jira:
+    site: ""                       # e.g. https://your-site.atlassian.net
+    email: ""                      # the Factory Bot account
+    token_keychain: factory/jira   # macOS Keychain service holding the API token
+
+# How agents call a model. `fake` = scripted, deterministic, no spend (the default until real calls are approved).
+# `sdk` = Claude Agent SDK (needs an API key in Keychain under factory/anthropic). `claude-cli` = Claude Code
+# headless (claude -p) on the operator's login.
+harness:
+  default: fake
+  allow_real_calls: false          # a guard: real harnesses refuse to run while this is false
+
+models:
+  # USD per million tokens. Benchmarks (Phase 4) may move any stage to another tier through a PR.
+  opus:   { id: claude-opus-5-5,   input: 5.0, output: 25.0, cache_read: 0.5 }
+  sonnet: { id: claude-sonnet-5-5, input: 3.0, output: 15.0, cache_read: 0.3 }
+  haiku:  { id: claude-haiku-5-5,  input: 1.0, output: 5.0,  cache_read: 0.1 }
+
+budget_usd: { soft: 15, hard: 30 }
+concurrency: 2                     # set 1 while perf runs on a 16 GB Mac
+
+paths:
+  state_db: .factory-state.nosync/factory.db       # .nosync: iCloud must never sync a live SQLite file
+  tracker_db: .factory-state.nosync/tracker.db
+  runs: runs.nosync                # runs.nosync/<ticket>/<agent>/<attempt>/, kept 90 days (outside iCloud sync)
+  runs_retention_days: 90
+
+repos:
+  pilot-tasktracker:
+    url: https://github.com/kavan0910/pilot-tasktracker
+    profile: .factory/profile.yaml   # read from the repo itself
+    default_branch: main
+
+trust:
+  default_level: L0
+  l1_streak: 5                     # consecutive plans approved with no edits
+  l1_pattern_pass_rate: 0.9
+  l2_after_l1_tickets: 10
+  veto_window_h: 2
+
+clarification:
+  default_level: C0
+  c1_hit_rate: 0.8
+  c2_hit_rate: 0.9
+  window_tickets: 8
+  low_confidence: 0.6

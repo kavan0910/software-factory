@@ -1,0 +1,527 @@
+"""The orchestrator (layer 05): runs stages/blueprint.yaml as an enforced state graph.
+
+Each `tick()` polls the tracker (code only, no model) and advances every active ticket through its state handler.
+All state lives in SQLite, every tracker comment is posted idempotently, and each handler only acts on data it has
+not acted on before, so a crash, sleep or restart resumes cleanly. Only the orchestrator writes to the tracker.
+
+    orch = Orchestrator(factory, con, tracker, harness)
+    orch.tick()
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import subprocess
+import time
+from dataclasses import dataclass
+
+from . import brevity, db, trust
+from .config import Factory
+from .harness import HarnessContext, OverBudget, run_agent
+from .harness.base import Harness
+from .schemas import Plan, Questions, Spec, TechReview
+from .tracker.base import STATUS_FOR_STATE, Comment, Tracker
+
+HUMAN_WAIT_STATES = ("awaiting-creator", "awaiting-approval", "awaiting-plan-approval")
+MAX_STEPS_PER_TICK = 8
+
+
+class IllegalTransition(RuntimeError):
+    pass
+
+
+@dataclass
+class Ticket:
+    row: sqlite3.Row
+
+    def __getattr__(self, k):
+        return self.row[k]
+
+    @property
+    def flags(self) -> dict:
+        return json.loads(self.row["flags_json"] or "{}")
+
+
+def notify_macos(title: str, message: str) -> None:  # pragma: no cover - side effect
+    script = f"display notification {json.dumps(message)} with title {json.dumps(title)}"
+    subprocess.run(["osascript", "-e", script], capture_output=True, timeout=5, check=False)
+
+
+class Orchestrator:
+    def __init__(
+        self,
+        factory: Factory,
+        con: sqlite3.Connection,
+        tracker: Tracker,
+        harness: Harness,
+        clock=time.time,
+        notify=None,
+    ):
+        self.f, self.con, self.tracker, self.clock, self.notify = factory, con, tracker, clock, notify
+        self.ctx = HarnessContext(factory=factory, con=con, harness=harness, clock=clock)
+        self.bp = factory.blueprint
+        self.pol = factory.blueprint.policies
+
+    # ------------------------------------------------------------------ loop
+
+    def tick(self) -> dict:
+        if db.get_control(self.con, "paused") == "1":
+            return {"paused": True}
+        new = self.intake()
+        advanced = 0
+        rows = self.con.execute("SELECT * FROM tickets WHERE paused = 0 ORDER BY created_at").fetchall()
+        for row in rows:
+            if self.bp.states[row["state"]].terminal:
+                continue
+            for _ in range(MAX_STEPS_PER_TICK):
+                before = self.ticket(row["key"]).state
+                try:
+                    self.step(row["key"])
+                except OverBudget as e:
+                    self.over_budget(row["key"], e)
+                except Exception as e:  # recorded; the ticket stays where it was and is retried next tick
+                    db.event(
+                        self.con,
+                        row["key"],
+                        "handler_error",
+                        self.clock(),
+                        state=before,
+                        error=f"{type(e).__name__}: {e}",
+                    )
+                    break
+                if self.ticket(row["key"]).state == before:
+                    break
+                advanced += 1
+        return {"new": new, "advanced": advanced}
+
+    def intake(self) -> list[str]:
+        spec = self.f.spec.tracker
+        new = []
+        for issue in self.tracker.search_assigned(spec.projects, spec.issue_types):
+            now = self.clock()
+            if self.con.execute("SELECT 1 FROM tickets WHERE key = ?", (issue.key,)).fetchone():
+                self.con.execute(
+                    "UPDATE tickets SET title = ?, description = ?, updated_at = ? WHERE key = ?",
+                    (issue.title, issue.description, now, issue.key),
+                )
+                continue
+            repo = next(iter(self.f.spec.repos))
+            self.con.execute(
+                "INSERT INTO tickets (key, repo, title, description, creator, issue_type, state, state_since,"
+                " created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    issue.key,
+                    repo,
+                    issue.title,
+                    issue.description,
+                    issue.reporter,
+                    issue.issue_type,
+                    self.bp.start,
+                    now,
+                    now,
+                    now,
+                ),
+            )
+            self.con.execute(
+                "INSERT INTO transitions (ticket, from_state, to_state, why, at) VALUES (?, ?, ?, ?, ?)",
+                (issue.key, None, self.bp.start, "assigned to the bot", now),
+            )
+            db.event(self.con, issue.key, "intake", now, title=issue.title)
+            new.append(issue.key)
+        return new
+
+    def step(self, key: str) -> None:
+        t = self.ticket(key)
+        self.handle_commands(t)
+        t = self.ticket(key)
+        handler = self.bp.states[t.state].handler
+        if t.state == "blocked":
+            return self.unblock(t)
+        if handler is None:
+            if not t.flags.get(f"held:{t.state}"):
+                self.set_flags(t, **{f"held:{t.state}": True})
+                db.event(self.con, key, "state_not_built", self.clock(), state=t.state)
+            return None
+        return getattr(self, f"h_{handler}")(t)
+
+    # ------------------------------------------------------------------ helpers
+
+    def ticket(self, key: str) -> Ticket:
+        return Ticket(self.con.execute("SELECT * FROM tickets WHERE key = ?", (key,)).fetchone())
+
+    def set_flags(self, t: Ticket, **changes) -> None:
+        flags = t.flags
+        for k, v in changes.items():
+            if v is None:
+                flags.pop(k, None)
+            else:
+                flags[k] = v
+        self.con.execute(
+            "UPDATE tickets SET flags_json = ?, updated_at = ? WHERE key = ?", (json.dumps(flags), self.clock(), t.key)
+        )
+
+    def transition(self, t: Ticket, to: str, when: str | None = None, why: str = "") -> None:
+        src = t.state
+        target = self.bp.states.get(to)
+        declared = any(x.from_ == src and x.to == to and x.when == when for x in self.bp.transitions)
+        global_ok = target is not None and target.global_ and not self.bp.states[src].terminal
+        if not (declared or global_ok):
+            db.event(self.con, t.key, "illegal_transition", self.clock(), src=src, dst=to, when=when)
+            raise IllegalTransition(f"{t.key}: {src} -> {to} ({when}) is not declared in the blueprint")
+        now = self.clock()
+        extra = {}
+        if target is not None and target.global_:
+            extra["blocked_from"] = src
+        self.con.execute(
+            "UPDATE tickets SET state = ?, state_since = ?, reminded_at = NULL, updated_at = ? WHERE key = ?",
+            (to, now, now, t.key),
+        )
+        if extra:
+            self.set_flags(self.ticket(t.key), **extra)
+        self.con.execute(
+            "INSERT INTO transitions (ticket, from_state, to_state, why, at) VALUES (?, ?, ?, ?, ?)",
+            (t.key, src, to, why or (when or ""), now),
+        )
+        status = STATUS_FOR_STATE.get(to)
+        if status:
+            try:
+                self.tracker.set_status(t.key, status)
+            except Exception as e:  # a missing tracker status must not stop the line
+                db.event(self.con, t.key, "status_failed", now, status=status, error=str(e))
+        if to in ("blocked", "escalated", "over-budget") and self.notify:
+            self.notify(f"Factory: {t.key} {to}", t.title)
+
+    def post(self, t: Ticket, idem: str, body: str, mention: bool = True) -> None:
+        key = f"{t.key}:{idem}"
+        if self.con.execute("SELECT 1 FROM posted WHERE idem_key = ?", (key,)).fetchone():
+            return
+        c = self.tracker.add_comment(t.key, body, mention=t.creator if mention else None)
+        self.con.execute(
+            "INSERT INTO posted (idem_key, ticket, comment_id, at) VALUES (?, ?, ?, ?)",
+            (key, t.key, c.id, self.clock()),
+        )
+        db.event(self.con, t.key, "comment_posted", self.clock(), idem=idem, chars=len(body))
+
+    def replies(self, t: Ticket, consume: bool = True) -> list[Comment]:
+        """New comments by people (not the factory's own posts) since the last one handled."""
+        ours = {r["comment_id"] for r in self.con.execute("SELECT comment_id FROM posted WHERE ticket = ?", (t.key,))}
+        new = self.tracker.comments(t.key, after_id=t.last_comment_id)
+        if consume and new:
+            self.con.execute("UPDATE tickets SET last_comment_id = ? WHERE key = ?", (new[-1].id, t.key))
+        return [c for c in new if c.id not in ours]
+
+    def wait_timers(self, t: Ticket) -> None:
+        elapsed_h = (self.clock() - t.state_since) / 3600
+        if elapsed_h >= self.pol.clarify.block_after_h:
+            self.post(
+                t,
+                f"blocked:{t.state}:{int(t.state_since)}",
+                f"Marked blocked: no reply in {self.pol.clarify.block_after_h:g}h. Reply here to continue.",
+            )
+            self.transition(t, "blocked", why=f"no reply in {self.pol.clarify.block_after_h:g}h")
+        elif elapsed_h >= self.pol.clarify.remind_after_h and not t.reminded_at:
+            self.post(t, f"remind:{t.state}:{int(t.state_since)}", brevity.reminder_comment(t.state))
+            self.con.execute("UPDATE tickets SET reminded_at = ? WHERE key = ?", (self.clock(), t.key))
+
+    def handle_commands(self, t: Ticket) -> None:
+        """/trust, /ask-me and /no-questions work in any state; /approve and /approve-plan are read by their state."""
+        rows = self.tracker.comments(t.key, after_id=t.last_comment_id)
+        for c in rows:
+            cmd = brevity.command(c.body)
+            idem = f"{t.key}:cmd:{c.id}"
+            if not cmd or self.con.execute("SELECT 1 FROM posted WHERE idem_key = ?", (idem,)).fetchone():
+                continue
+            if cmd.startswith("trust ") and c.author == t.creator:
+                refusal = trust.override(
+                    self.con, t.creator, t.repo, cmd.split()[1], self.clock(), self.f.spec.trust, by=c.author
+                )
+                db.event(self.con, t.key, "trust_override", self.clock(), level=cmd.split()[1], refused=refusal)
+            elif cmd in ("ask-me", "no-questions"):
+                self.set_flags(t, clarify_override=cmd)
+                t = self.ticket(t.key)
+            else:
+                continue
+            self.con.execute(
+                "INSERT INTO posted (idem_key, ticket, comment_id, at) VALUES (?, ?, NULL, ?)",
+                (idem, t.key, self.clock()),
+            )
+
+    def over_budget(self, key: str, e: OverBudget) -> None:
+        t = self.ticket(key)
+        if t.state == "over-budget":
+            return
+        self.post(
+            t,
+            f"over-budget:{int(self.clock())}",
+            f"Stopped: this ticket reached its ${e.hard:g} budget (spent ${e.spent:.2f}). An operator can"
+            " raise it and resume.",
+            mention=False,
+        )
+        self.transition(t, "over-budget", why=str(e))
+
+    def agent(self, t: Ticket, role: str, stage: str, inputs: dict):
+        out, _ = run_agent(self.ctx, ticket=t.key, role=role, stage=stage, inputs=inputs)
+        return out
+
+    def ticket_input(self, t: Ticket) -> dict:
+        return {
+            "key": t.key,
+            "title": t.title,
+            "description": t.description,
+            "type": t.issue_type,
+            "repo": t.repo,
+            "creator": t.creator,
+        }
+
+    # ------------------------------------------------------------------ handlers (one per blueprint state)
+
+    def h_intake(self, t: Ticket) -> None:
+        self.transition(t, "clarify", why="new ticket")
+
+    def h_clarify(self, t: Ticket) -> None:
+        round_no = t.round + 1
+        flags = t.flags
+        unanswered = flags.get("unanswered", [])
+        inputs = {"ticket": self.ticket_input(t), "round": round_no, "lessons": []}
+        if unanswered:
+            inputs["unanswered"] = unanswered
+        pm: Questions = self.agent(t, "pm", "clarify", inputs)
+        questions = list(pm.questions)
+        if round_no == 1:
+            tpm: TechReview = self.agent(t, "tpm", "clarify", {"ticket": self.ticket_input(t)})
+            self.con.execute(
+                "UPDATE tickets SET work_type = ?, size = ? WHERE key = ?", (tpm.work_type, tpm.size, t.key)
+            )
+            self.set_flags(t, sensitive=tpm.sensitive)
+            if tpm.oversized:
+                self.post(
+                    t,
+                    "rejected",
+                    f"This ticket is too large to build as one change ({tpm.size}): "
+                    f"{tpm.reason or 'please split it into smaller tickets'}.",
+                )
+                return self.transition(t, "rejected", "oversized", why=tpm.reason)
+            questions += tpm.questions
+        if flags.get("clarify_override") == "no-questions":
+            questions = []
+
+        kept = []
+        for q in questions[: self.pol.clarify.max_questions]:
+            if brevity.leaks_prediction(q.text, q.predicted):
+                db.event(self.con, t.key, "prediction_leak_dropped", self.clock(), question=q.text)
+                continue
+            kept.append(q)
+        if not kept:
+            if flags.get("clarify_override") == "no-questions":
+                # /no-questions: every open point becomes a stated assumption in the spec (R5.3 override).
+                assumed = [
+                    {"question": u.get("text") or u.get("question"), "predicted": u["predicted"]} for u in unanswered
+                ] + [{"question": q.text, "predicted": q.predicted} for q in pm.questions]
+                self.set_flags(t, unanswered_assumed=assumed, unanswered=None)
+                self.con.execute("UPDATE tickets SET round = ? WHERE key = ?", (round_no, t.key))
+                return self._skip_to_spec(t)
+            # Level C0 always asks (C1/C2 arrive in Phase 3): post one open question rather than skipping.
+            kept = Questions.model_validate(
+                {
+                    "questions": [
+                        {
+                            "text": "Is there anything about this ticket the team should know before building it?",
+                            "predicted": "no",
+                            "confidence": 0.5,
+                        }
+                    ]
+                }
+            ).questions
+
+        # Seal every prediction BEFORE anything is posted (R5.1): stored with a timestamp and a hash.
+        sealed = []
+        now = self.clock()
+        for i, q in enumerate(kept, 1):
+            payload = json.dumps(
+                {
+                    "ticket": t.key,
+                    "round": round_no,
+                    "qno": i,
+                    "question": q.text,
+                    "predicted": q.predicted,
+                    "confidence": q.confidence,
+                    "sealed_at": now,
+                },
+                sort_keys=True,
+            )
+            h = hashlib.sha256(payload.encode()).hexdigest()
+            self.con.execute(
+                "INSERT OR IGNORE INTO predictions (ticket, round, qno, agent, question, predicted, confidence,"
+                " sealed_hash, sealed_at, leading) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (t.key, round_no, i, "pm", q.text, q.predicted, q.confidence, h, now, int(brevity.is_leading(q.text))),
+            )
+            sealed.append({"qno": i, "sealed_hash": h, "sealed_at": now})
+        rec = self.f.path(self.f.spec.paths.runs) / t.key / "clarify"
+        rec.mkdir(parents=True, exist_ok=True)
+        (rec / f"round-{round_no}.sealed.json").write_text(json.dumps(sealed, indent=2))
+
+        # The comment is built from the question text (and shuffled options) only: no prediction can reach it.
+        body = brevity.questions_comment(
+            [(q.text, brevity.shuffled(q.options, f"{t.key}:{round_no}:{i}")) for i, q in enumerate(kept, 1)], round_no
+        )
+        self.post(t, f"questions:{round_no}", body)
+        self.con.execute(
+            "UPDATE predictions SET posted_at = ? WHERE ticket = ? AND round = ?", (self.clock(), t.key, round_no)
+        )
+        self.con.execute("UPDATE tickets SET round = ? WHERE key = ?", (round_no, t.key))
+        self.set_flags(self.ticket(t.key), unanswered=None)
+        self.transition(self.ticket(t.key), "awaiting-creator", "questions_posted", why=f"{len(kept)} questions")
+
+    def _skip_to_spec(self, t: Ticket) -> None:
+        # /no-questions for this ticket: the declared clarify -> spec skip, with every open point as an assumption.
+        self.transition(self.ticket(t.key), "spec", "skip_allowed", why="/no-questions")
+
+    def h_awaiting_creator(self, t: Ticket) -> None:
+        replies = self.replies(t)
+        text = "\n".join(brevity.strip_commands(c.body) for c in replies).strip()
+        if not text.strip():
+            if t.flags.get("clarify_override") == "no-questions":
+                open_qs = self.open_questions(t)
+                self.set_flags(t, unanswered_assumed=open_qs, unanswered=None)
+                return self.transition(self.ticket(t.key), "spec", "answered", why="/no-questions")
+            return self.wait_timers(t)
+        qs = self.con.execute(
+            "SELECT * FROM predictions WHERE ticket = ? AND round = ? ORDER BY qno", (t.key, t.round)
+        ).fetchall()
+        answers = brevity.parse_numbered(text, len(qs))
+        if not answers and len(qs) > 1:
+            answers = {q["qno"]: text.strip() for q in qs}  # an unnumbered reply answers them all in free text
+        log = t.flags.get("answers", [])
+        unanswered = []
+        for q in qs:
+            a = answers.get(q["qno"])
+            if a:
+                self.con.execute(
+                    "UPDATE predictions SET actual = ?, matched = ? WHERE id = ?",
+                    (a, int(brevity.answer_matches(q["predicted"], a)), q["id"]),
+                )
+                log.append({"question": q["question"], "answer": a})
+            else:
+                unanswered.append({"text": q["question"], "predicted": q["predicted"], "confidence": q["confidence"]})
+        self.set_flags(t, answers=log)
+        t = self.ticket(t.key)
+        if unanswered and t.round >= self.pol.clarify.max_rounds:
+            self.post(
+                t, f"escalated:{t.round}", f"Escalated to a person after {t.round} rounds of questions.", mention=False
+            )
+            return self.transition(t, "escalated", why=f"{t.round} Q&A rounds, {len(unanswered)} still open")
+        if unanswered:
+            self.set_flags(t, unanswered=unanswered)
+            return self.transition(
+                self.ticket(t.key), "clarify", "answered_need_more", why=f"{len(unanswered)} unanswered"
+            )
+        self.transition(t, "spec", "answered", why="all questions answered")
+
+    def open_questions(self, t: Ticket) -> list[dict]:
+        rows = self.con.execute("SELECT * FROM predictions WHERE ticket = ? AND actual IS NULL", (t.key,))
+        return [{"question": r["question"], "predicted": r["predicted"]} for r in rows]
+
+    def h_spec(self, t: Ticket) -> None:
+        flags = t.flags
+        inputs = {
+            "ticket": self.ticket_input(t),
+            "answers": flags.get("answers", []),
+            "unanswered_assumed": flags.get("unanswered_assumed", []),
+            "lessons": [],
+        }
+        if flags.get("spec_feedback"):
+            inputs["feedback"] = flags["spec_feedback"]
+            inputs["previous_spec"] = json.loads(t.spec_json) if t.spec_json else None
+        spec: Spec = self.agent(t, "pm", "spec", inputs)
+        spec, trimmed = brevity.fit_spec(spec)
+        if trimmed:
+            db.event(self.con, t.key, "brevity_trimmed", self.clock(), what="spec")
+        version = flags.get("spec_version", 0) + 1
+        self.con.execute("UPDATE tickets SET spec_json = ? WHERE key = ?", (spec.model_dump_json(), t.key))
+        self.set_flags(t, spec_version=version, spec_feedback=None)
+        self.post(self.ticket(t.key), f"spec:{version}", brevity.spec_comment(spec))
+        self.transition(self.ticket(t.key), "awaiting-approval", "spec_posted", why=f"spec v{version}")
+
+    def h_awaiting_approval(self, t: Ticket) -> None:
+        replies = self.replies(t)
+        if not replies:
+            return self.wait_timers(t)
+        for c in replies:
+            if brevity.command(c.body) == "approve":
+                self.set_flags(t, approved_by=c.author)
+                return self.transition(self.ticket(t.key), "plan", "approved", why=f"/approve by {c.author}")
+        feedback = "\n".join(brevity.strip_commands(c.body) for c in replies).strip()
+        if not feedback:
+            return None  # only other commands (e.g. /trust): nothing to revise
+        self.set_flags(t, spec_feedback=feedback)
+        self.transition(self.ticket(t.key), "spec", "feedback", why="spec feedback")
+
+    def h_plan(self, t: Ticket) -> None:
+        flags = t.flags
+        inputs = {"ticket": self.ticket_input(t), "spec": json.loads(t.spec_json), "size": t.size, "lessons": []}
+        if flags.get("plan_feedback"):
+            inputs["feedback"] = flags["plan_feedback"]
+            inputs["previous_plan"] = json.loads(t.plan_json) if t.plan_json else None
+        plan: Plan = self.agent(t, "lead", "plan", inputs)
+        level = trust.get(self.con, t.creator, t.repo, self.f.spec.trust, self.clock())["level"]
+        if plan.touches_sensitive and level != "L0":
+            trust.demote(self.con, t.creator, t.repo, "plan touches a sensitive path", self.clock(), self.f.spec.trust)
+            level = trust.get(self.con, t.creator, t.repo, self.f.spec.trust, self.clock())["level"]
+        kind, hours = trust.gate(level, plan, self.f.spec.trust)
+        version = flags.get("plan_version", 0) + 1
+        self.con.execute("UPDATE tickets SET plan_json = ? WHERE key = ?", (plan.model_dump_json(), t.key))
+        self.set_flags(t, plan_version=version, plan_feedback=None, plan_gate=kind, plan_level=level)
+        self.post(
+            self.ticket(t.key), f"plan:{version}", brevity.plan_comment(plan, level, hours if kind == "veto" else None)
+        )
+        self.transition(self.ticket(t.key), "awaiting-plan-approval", "plan_posted", why=f"plan v{version}, {level}")
+        if kind == "info":
+            self.approve_plan(self.ticket(t.key), by="L2 (informational)")
+
+    def h_awaiting_plan_approval(self, t: Ticket) -> None:
+        replies = self.replies(t)
+        for c in replies:
+            if brevity.command(c.body) == "approve-plan":
+                return self.approve_plan(t, by=c.author)
+        feedback = "\n".join(brevity.strip_commands(c.body) for c in replies).strip()
+        if feedback:
+            self.set_flags(t, plan_feedback=feedback, plan_revisions=t.flags.get("plan_revisions", 0) + 1)
+            return self.transition(self.ticket(t.key), "plan", "plan_feedback", why="plan feedback")
+        if t.flags.get("plan_gate") == "veto":
+            if (self.clock() - t.state_since) / 3600 >= self.f.spec.trust.veto_window_h:
+                return self.approve_plan(t, by=f"L1 veto window ({self.f.spec.trust.veto_window_h:g}h) passed")
+            return None
+        return self.wait_timers(t)
+
+    def approve_plan(self, t: Ticket, by: str) -> None:
+        trust.record_plan_outcome(
+            self.con,
+            t.creator,
+            t.repo,
+            approved_without_edits=t.flags.get("plan_revisions", 0) == 0,
+            pattern_pass_rate=None,
+            now=self.clock(),
+            spec=self.f.spec.trust,
+        )
+        self.transition(t, "implement", "plan_approved", why=f"plan approved by {by}")
+
+    def unblock(self, t: Ticket) -> None:
+        if not self.replies(t, consume=False):
+            return
+        back = t.flags.get("blocked_from")
+        if back not in HUMAN_WAIT_STATES:
+            return
+        self.transition(t, back, "creator_replied", why="creator replied")
+
+    # ------------------------------------------------------------------ operator actions
+
+    def resume(self, key: str) -> str:
+        t = self.ticket(key)
+        if t.state == "escalated":
+            self.transition(t, "clarify", "operator_resumed", why="operator resumed")
+        elif t.state == "over-budget":
+            self.transition(t, "plan", "budget_raised", why="operator raised the budget")
+        self.con.execute("UPDATE tickets SET paused = 0 WHERE key = ?", (key,))
+        return self.ticket(key).state

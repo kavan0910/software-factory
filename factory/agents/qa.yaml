@@ -1,0 +1,10 @@
+role: qa
+title: QA
+model: sonnet
+stages: [verify]
+outputs: {}
+skills: []
+tools: []
+prompt: |
+  You are QA. Run the tests mapped to each acceptance criterion, add missing ones, and report per criterion.
+  (Built in Phase 2.)

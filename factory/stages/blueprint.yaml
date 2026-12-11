@@ -1,0 +1,79 @@
+# The blueprint: the declared state graph every ticket follows (layer 05).
+# The orchestrator rejects any transition not declared here. `human: true` marks a state that waits on a person
+# (amber in the plan). `handler` names the orchestrator handler; states without one are declared for later phases
+# and hold the ticket until that phase is built.
+version: 1
+start: intake
+
+states:
+  intake:            { handler: intake, desc: "Poller picked up a ticket assigned to the Factory Bot. No model call." }
+  clarify:           { handler: clarify, desc: "PM + TPM draft at most 5 numbered questions, each with a sealed prediction." }
+  awaiting-creator:  { handler: awaiting_creator, human: true, desc: "Waiting for the creator's answers. Reminder 24h, blocked 72h." }
+  spec:              { handler: spec, desc: "PM turns answers into a spec of 15 lines or fewer with Given/When/Then criteria." }
+  awaiting-approval: { handler: awaiting_approval, human: true, desc: "Creator replies /approve; any other reply revises the spec." }
+  plan:              { handler: plan, desc: "Lead splits the work into subtasks with owners (plan.json)." }
+  awaiting-plan-approval: { handler: awaiting_plan_approval, human: true, desc: "Trust-gated: L0 waits for /approve-plan, L1 veto window, L2 informational." }
+  implement:         { desc: "Dev agents, tests first, in their own worktree (Phase 2)." }
+  verify:            { desc: "QA, E2E, Perf and Security in parallel (Phase 2)." }
+  report:            { desc: "The Lead writes the only report (Phase 2)." }
+  pr:                { desc: "The orchestrator opens the PR with the report attached (Phase 2)." }
+  awaiting-review:   { human: true, desc: "A person reviews and merges (Phase 2)." }
+  merged:            { desc: "Merged by a person (Phase 2)." }
+  deploy:            { desc: "Release agent deploys to staging (Phase 10)." }
+  canary:            { desc: "Canary against the error budget; automatic rollback (Phase 10)." }
+  released:          { desc: "Promoted with a release note (Phase 10)." }
+  monitor:           { desc: "14 days of revert / incident tracking (Phase 3)." }
+  done:              { terminal: true, desc: "Finished." }
+  # Global states, reachable from any non-terminal state.
+  blocked:           { human: true, global: true, desc: "72h with no reply from the creator." }
+  escalated:         { human: true, global: true, desc: "3 Q&A rounds or 3 failed rework loops; a person takes over." }
+  over-budget:       { human: true, global: true, desc: "The hard per-ticket budget was hit." }
+  rejected:          { terminal: true, desc: "TPM rejected the ticket as oversized (missions arrive in Phase 9)." }
+
+transitions:
+  - { from: intake, to: clarify }
+  - { from: intake, to: rejected, when: oversized }
+  - { from: clarify, to: awaiting-creator, when: questions_posted }
+  - { from: clarify, to: spec, when: skip_allowed }            # R5: only at clarification level C2 with no hard trigger
+  - { from: clarify, to: rejected, when: oversized }
+  - { from: awaiting-creator, to: clarify, when: answered_need_more }
+  - { from: awaiting-creator, to: spec, when: answered }
+  - { from: spec, to: awaiting-approval, when: spec_posted }
+  - { from: awaiting-approval, to: spec, when: feedback }      # any reply other than /approve revises the spec
+  - { from: awaiting-approval, to: plan, when: approved }
+  - { from: plan, to: awaiting-plan-approval, when: plan_posted }
+  - { from: awaiting-plan-approval, to: plan, when: plan_feedback }
+  - { from: awaiting-plan-approval, to: implement, when: plan_approved }
+  - { from: implement, to: verify }
+  - { from: verify, to: implement, when: verify_failed }       # failing evidence only, at most 3 loops
+  - { from: verify, to: report, when: verify_passed }
+  - { from: report, to: pr }
+  - { from: pr, to: awaiting-review }
+  - { from: awaiting-review, to: implement, when: changes_requested }
+  - { from: awaiting-review, to: merged, when: merged }
+  - { from: merged, to: deploy }
+  - { from: deploy, to: canary }
+  - { from: canary, to: released, when: healthy }
+  - { from: canary, to: merged, when: rolled_back }
+  - { from: released, to: monitor }
+  - { from: monitor, to: done }
+  # Leaving a global state needs a person.
+  - { from: blocked, to: awaiting-creator, when: creator_replied }        # back to the state it was blocked in
+  - { from: blocked, to: awaiting-approval, when: creator_replied }
+  - { from: blocked, to: awaiting-plan-approval, when: creator_replied }
+  - { from: escalated, to: clarify, when: operator_resumed }
+  - { from: over-budget, to: plan, when: budget_raised }
+
+policies:
+  clarify:
+    max_questions: 5
+    max_rounds: 3          # 3 Q&A rounds, then escalated
+    remind_after_h: 24
+    block_after_h: 72
+  spec:
+    max_lines: 15
+  rework:
+    max_loops: 3
+  budget_usd:
+    soft: 15               # the Lead pauses and checks
+    hard: 30               # the run stops: over-budget

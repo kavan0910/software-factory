@@ -1,0 +1,146 @@
+"""run_agent: the single entry point for every agent call. It builds the role's system prompt (role prompt + skills),
+enforces the per-ticket budget before and after the call, validates the output against the stage's schema (one
+retry on a schema error), records everything under runs/<ticket>/<agent>/<attempt>/ and writes a row to `runs`.
+
+    out, usage = run_agent(ctx, ticket="FACT-1", role="pm", stage="clarify", inputs={...})
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from pydantic import BaseModel, ValidationError
+
+from .. import db
+from ..config import Factory
+from ..schemas import SCHEMAS
+from .base import AgentCall, AgentOutputInvalid, Harness, OverBudget, RealCallsDisabled, Usage
+from .fake import FakeHarness
+from .real import ClaudeCliHarness, SdkHarness
+
+__all__ = ["AgentOutputInvalid", "HarnessContext", "OverBudget", "RealCallsDisabled", "make_harness", "run_agent"]
+
+
+@dataclass
+class HarnessContext:
+    factory: Factory
+    con: sqlite3.Connection
+    harness: Harness
+    clock: object = time.time
+
+
+def make_harness(factory: Factory, kind: str | None = None) -> Harness:
+    kind = kind or factory.spec.harness.default
+    allow = factory.spec.harness.allow_real_calls
+    if kind == "fake":
+        return FakeHarness()
+    if kind == "sdk":
+        return SdkHarness(allow)
+    if kind == "claude-cli":
+        return ClaudeCliHarness(allow)
+    raise ValueError(f"unknown harness {kind!r}")
+
+
+def system_prompt(factory: Factory, role: str) -> str:
+    agent = factory.agents[role]
+    parts = [agent.prompt.strip()]
+    for s in agent.skills:  # skills are small and cacheable; tools are loaded on demand, never all schemas
+        parts.append((factory.root / factory.spec.skills_dir / s / "SKILL.md").read_text().strip())
+    return "\n\n---\n\n".join(parts)
+
+
+def _next_attempt(con: sqlite3.Connection, ticket: str, role: str) -> int:
+    row = con.execute("SELECT COALESCE(MAX(attempt), 0) FROM runs WHERE ticket = ? AND agent = ?", (ticket, role))
+    return row.fetchone()[0] + 1
+
+
+def run_agent(ctx: HarnessContext, *, ticket: str, role: str, stage: str, inputs: dict) -> tuple[BaseModel, Usage]:
+    f = ctx.factory
+    agent = f.agents[role]
+    schema_name = agent.outputs.get(stage)
+    if not schema_name or schema_name not in SCHEMAS:
+        raise ValueError(f"agent {role!r} declares no output schema for stage {stage!r}")
+    schema = SCHEMAS[schema_name]
+    hard = f.spec.budget_usd["hard"]
+    spent = db.spent_usd(ctx.con, ticket)
+    if spent >= hard:
+        raise OverBudget(ticket, spent, hard)
+
+    model = f.model_for(role)
+    prompt = system_prompt(f, role)
+    last_error = None
+    for _ in range(2):  # one retry on a schema error
+        attempt = _next_attempt(ctx.con, ticket, role)
+        call = AgentCall(ticket=ticket, role=role, stage=stage, attempt=attempt, inputs=inputs, schema=schema)
+        run_dir = f.path(f.spec.paths.runs) / ticket / role / str(attempt)
+        run_dir.mkdir(parents=True, exist_ok=True)
+        started = ctx.clock()
+        (run_dir / "input.json").write_text(json.dumps(inputs, indent=2, default=str))
+        (run_dir / "system_prompt.md").write_text(prompt)
+        raw = ctx.harness.run(call, agent, model, prompt)
+        _write_transcript(run_dir, raw.transcript)
+        (run_dir / "usage.json").write_text(json.dumps(asdict(raw.usage), indent=2))
+        try:
+            out = schema.model_validate(raw.output)
+            status = "ok"
+            (run_dir / "output.json").write_text(out.model_dump_json(indent=2))
+        except ValidationError as e:
+            out, status, last_error = None, "invalid-output", e
+            (run_dir / "output.invalid.json").write_text(json.dumps(raw.output, indent=2, default=str))
+            (run_dir / "error.txt").write_text(str(e))
+        _record(ctx.con, ticket, role, stage, attempt, ctx.harness.name, raw.usage, status, run_dir, started)
+        db.event(
+            ctx.con,
+            ticket,
+            "agent_run",
+            ctx.clock(),
+            agent=role,
+            stage=stage,
+            attempt=attempt,
+            status=status,
+            cost=raw.usage.cost_usd,
+        )
+        spent = db.spent_usd(ctx.con, ticket)
+        soft = f.spec.budget_usd["soft"]
+        if spent >= soft and spent - raw.usage.cost_usd < soft:
+            db.event(ctx.con, ticket, "budget_soft", ctx.clock(), spent=round(spent, 4), soft=soft)
+        if out is not None:
+            if spent >= hard:
+                raise OverBudget(ticket, spent, hard)
+            return out, raw.usage
+        if spent >= hard:
+            raise OverBudget(ticket, spent, hard)
+    raise AgentOutputInvalid(f"{role}/{stage} returned output that does not match {schema_name}: {last_error}")
+
+
+def _write_transcript(run_dir: Path, transcript: list[dict]) -> None:
+    with (run_dir / "transcript.jsonl").open("w") as fh:
+        for item in transcript:
+            fh.write(json.dumps(item, default=str) + "\n")
+
+
+def _record(con, ticket, role, stage, attempt, harness, u: Usage, status, run_dir: Path, started) -> None:
+    con.execute(
+        "INSERT INTO runs (ticket, agent, stage, attempt, harness, model, tokens_in, tokens_out, tokens_cached,"
+        " cost_usd, duration_s, status, path, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            ticket,
+            role,
+            stage,
+            attempt,
+            harness,
+            u.model,
+            u.tokens_in,
+            u.tokens_out,
+            u.tokens_cached,
+            u.cost_usd,
+            u.duration_s,
+            status,
+            str(run_dir),
+            started,
+        ),
+    )

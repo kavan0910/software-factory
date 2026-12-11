@@ -1,0 +1,62 @@
+"""The tracker interface (layer 06). Only the orchestrator talks to the tracker; agents never do, so no tokens are
+spent on tracker tool schemas. Implementations: LocalTracker (built-in stand-in) and JiraTracker (Jira Cloud).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Protocol
+
+
+@dataclass(frozen=True)
+class Issue:
+    key: str
+    project: str
+    issue_type: str
+    title: str
+    description: str
+    reporter: str
+    assignee: str | None
+    status: str
+    updated: float
+
+
+@dataclass(frozen=True)
+class Comment:
+    id: str
+    issue: str
+    author: str
+    body: str
+    created: float
+    mentions: tuple[str, ...] = field(default_factory=tuple)
+
+
+class Tracker(Protocol):
+    bot: str
+
+    def search_assigned(self, projects: list[str], issue_types: list[str]) -> list[Issue]:
+        """Issues assigned to the bot in the allowed projects and types. No model is called (the poller is code)."""
+        ...
+
+    def get_issue(self, key: str) -> Issue: ...
+
+    def comments(self, key: str, after_id: str | None = None) -> list[Comment]:
+        """Comments in creation order, optionally only those after a given comment id."""
+        ...
+
+    def add_comment(self, key: str, body: str, mention: str | None = None) -> Comment: ...
+
+    def set_status(self, key: str, status: str) -> None: ...
+
+
+# Tracker statuses the factory sets (the plan's FACT project adds the three "Awaiting / Blocked" ones).
+STATUS_FOR_STATE = {
+    "awaiting-creator": "Awaiting creator",
+    "awaiting-approval": "Awaiting approval",
+    "awaiting-plan-approval": "Awaiting approval",
+    "blocked": "Blocked – needs info",
+    "escalated": "Blocked – needs info",
+    "over-budget": "Blocked – needs info",
+    "implement": "In Progress",
+    "rejected": "Won't Do",
+}

@@ -1,0 +1,5 @@
+name: playwright
+kind: mcp
+desc: Interactive browser debugging; specs themselves run with the Playwright CLI in the sandbox.
+server: playwright
+runs_in: sandbox

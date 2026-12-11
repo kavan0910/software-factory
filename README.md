@@ -13,6 +13,7 @@ A ticket-to-pull-request factory: Jira tickets go in, specialist agents work alo
 | `site/` | The landing page (Vite, React 18, TypeScript, three.js, GSAP). |
 | `video/` | The demo film (Remotion). Rendered cuts are in `video/out/`. |
 | `skills/agent-ready/` | A Claude Code skill that indexes a repo for agents (TOON index under `.factory/index/`). |
+| `factory/` | The factory engine (Python 3.12): factory-as-code definition, blueprint engine, tracker, harness, clarify loop, trust gate, sandbox. Phases 0–1 built; see `factory/README.md`. The pilot app lives in the private `kavan0910/pilot-tasktracker` repo. |
 
 ## Landing page
 

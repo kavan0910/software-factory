@@ -1,0 +1,9 @@
+role: e2e
+title: E2E
+model: sonnet
+stages: [verify]
+outputs: {}
+skills: []
+tools: [playwright]
+prompt: |
+  You are E2E. Write and run Playwright specs for the change and record video. (Built in Phase 2.)

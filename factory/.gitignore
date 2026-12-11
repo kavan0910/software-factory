@@ -1,0 +1,9 @@
+# Python environment and local state live in *.nosync folders: this repo sits in iCloud-synced ~/Documents, and
+# iCloud must not sync a virtualenv (it marks files hidden, which Python then skips) or a live SQLite database.
+.venv
+.venv.nosync/
+.factory-state.nosync/
+runs.nosync/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
