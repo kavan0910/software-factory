@@ -1,15 +1,20 @@
 from __future__ import annotations
 
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 from swfactory import db
 from swfactory.config import load_factory
+from swfactory.githost import FakeGitHost
 from swfactory.harness.fake import FakeHarness
 from swfactory.orchestrator import Orchestrator
+from swfactory.runner import LocalRunner
 from swfactory.tracker.local import LocalTracker
+from swfactory.workspace import Workspace
 
 ROOT = Path(__file__).resolve().parents[1]
 HOUR = 3600.0
@@ -26,6 +31,44 @@ class Clock:
         self.t += hours * HOUR
 
 
+FIXTURE_FILES = {
+    "calc/__init__.py": "def add(a, b):\n    return a + b\n",
+    "tests/__init__.py": "",
+    "tests/test_calc.py": (
+        "import unittest\n\nfrom calc import add\n\n\nclass AddTest(unittest.TestCase):\n"
+        "    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n"
+    ),
+    ".factory/profile.yaml": (
+        "name: calc\ncommands:\n  install: {}\n  test:\n    unit: python3 -m unittest discover -s tests -q\n"
+        "  perf: 'true'\n"
+        "sensitive_paths: [calc/secret.py]\n"
+    ),
+    ".factory/index/INDEX.toon": (
+        "# INDEX · calc\ntopics[1]{id,summary,entry,symbols,files}:\n"
+        "  calc,Arithmetic helpers add subtract,calc/__init__.py:1-2,add,calc/__init__.py;tests/test_calc.py\n"
+    ),
+    ".factory/index/patterns.toon": (
+        "patterns[1]{id,rule,confidence,examples,exceptions}:\n"
+        "  plain-functions,Helpers are plain functions,1.0,calc/__init__.py:1-2,none\n"
+    ),
+}
+
+
+def make_origin(tmp: Path) -> Path:
+    """A tiny repo with a profile and an agent-ready index, published as a bare 'origin'."""
+    src = tmp / "fixture-src"
+    for rel, body in FIXTURE_FILES.items():
+        (src / rel).parent.mkdir(parents=True, exist_ok=True)
+        (src / rel).write_text(body)
+    git = lambda *a, cwd=src: subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True)  # noqa: E731
+    git("init", "-q", "-b", "main")
+    git("-c", "user.name=t", "-c", "user.email=t@t", "add", "-A")
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init")
+    origin = tmp / "origin.git"
+    git("clone", "-q", "--bare", str(src), str(origin), cwd=tmp)
+    return origin
+
+
 @pytest.fixture
 def factory_root(tmp_path: Path) -> Path:
     """A private copy of the factory definition, so tests can edit it and keep state out of the repo."""
@@ -37,19 +80,29 @@ def factory_root(tmp_path: Path) -> Path:
             ".venv*", "*.nosync", "__pycache__", ".pytest_cache", "tests", "src", "sandbox", ".ruff_cache", "uv.lock"
         ),
     )
+    origin = make_origin(tmp_path)
+    cfg = yaml.safe_load((dst / "factory.yaml").read_text())
+    cfg["runner"]["kind"] = "local"
+    cfg["verify"] = {"e2e": False, "perf": False}
+    cfg["repos"] = {"pilot-tasktracker": {"url": str(origin), "default_branch": "main"}}
+    (dst / "factory.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
     return dst
 
 
 class Line:
     """A factory line wired to a local tracker, a fake model and a fake clock."""
 
-    def __init__(self, root: Path, script=None):
+    def __init__(self, root: Path, script=None, hold=("implement",)):
         self.clock = Clock()
         self.f = load_factory(root)
         self.con = db.connect(":memory:")
         self.tracker = LocalTracker(":memory:", bot=self.f.spec.tracker.bot, clock=self.clock)
         self.harness = FakeHarness(script)
         self.notes: list[tuple[str, str]] = []
+        self.githost = FakeGitHost()
+        self.runner = LocalRunner()
+        self.workspace = Workspace(root / "work", identity=("Factory Test", "factory@test"))
+        self.origin = Path(self.f.spec.repos["pilot-tasktracker"].url)
         self.orch = Orchestrator(
             self.f,
             self.con,
@@ -57,7 +110,12 @@ class Line:
             self.harness,
             clock=self.clock,
             notify=lambda title, msg: self.notes.append((title, msg)),
+            workspace=self.workspace,
+            runner=self.runner,
+            githost=self.githost,
         )
+        if hold:
+            db.set_control(self.con, "hold", ",".join(hold))
 
     def ticket(
         self,
@@ -98,3 +156,9 @@ def line(factory_root: Path) -> Line:
 @pytest.fixture
 def make_line(factory_root: Path):
     return lambda script=None: Line(factory_root, script)
+
+
+@pytest.fixture
+def build_line(factory_root: Path):
+    """A line that builds (no hold at implement), on the fixture repo with a local runner and a fake Git host."""
+    return lambda script=None: Line(factory_root, script, hold=())

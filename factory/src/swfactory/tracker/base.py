@@ -58,5 +58,6 @@ STATUS_FOR_STATE = {
     "escalated": "Blocked – needs info",
     "over-budget": "Blocked – needs info",
     "implement": "In Progress",
+    "awaiting-review": "In Review",
     "rejected": "Won't Do",
 }

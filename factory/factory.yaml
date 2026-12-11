@@ -28,6 +28,7 @@ tracker:
 harness:
   default: fake
   allow_real_calls: false          # a guard: real harnesses refuse to run while this is false
+  fake_scripts: fixtures/fake       # scripted outputs for known demo tickets (the fake model can't write code)
 
 models:
   # USD per million tokens. Benchmarks (Phase 4) may move any stage to another tier through a PR.
@@ -37,6 +38,18 @@ models:
 
 budget_usd: { soft: 15, hard: 30 }
 concurrency: 2                     # set 1 while perf runs on a 16 GB Mac
+
+# Where agent commands run: `docker` = one sandbox container per ticket (sandbox/), `local` = plain subprocess.
+runner:
+  kind: docker
+  cpus: 2
+  memory: 4g
+  sandbox: sandbox/sandbox.py
+  timeout_s: 900
+
+verify:
+  e2e: true
+  perf: true                       # Locust p95 on the branch vs main; fail when more than 10% worse
 
 paths:
   state_db: .factory-state.nosync/factory.db       # .nosync: iCloud must never sync a live SQLite file

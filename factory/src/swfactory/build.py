@@ -1,0 +1,330 @@
+"""Phase 2 handlers: implement → verify (→ implement with failing evidence, at most 3 loops) → report → pr →
+awaiting-review. Mixed into the Orchestrator; see orchestrator.py for the loop and the Phase 1 handlers.
+
+The Dev gets the spec, its subtasks, the repo's patterns and the relevant files (picked from the agent-ready
+index), never the whole repo, and on a rework loop only the failing evidence. Every command runs in the ticket's
+sandbox through the Runner; git push and the PR use host credentials, after the agents have finished.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+from . import db
+from . import report as reports
+from . import verify as V
+from .profile import RepoProfile, load_profile
+from .schemas import Change, Plan, QAReport, ReportSummary, SecurityReport
+from .workspace import Workspace, WorkspaceError, branch_for
+
+MAX_FILE_CHARS = 12_000
+MAX_CONTEXT_CHARS = 60_000
+MAX_DIFF_CHARS = 30_000
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z]{3,}", text.lower())}
+
+
+def context_files(worktree: Path, plan: Plan, text: str, max_topics: int = 3) -> tuple[str, dict[str, str]]:
+    """Patterns + the files a Dev needs: from the plan, then the agent-ready topics that best match the ticket."""
+    idx = worktree / ".factory" / "index"
+    patterns = (idx / "patterns.toon").read_text()[:4000] if (idx / "patterns.toon").exists() else ""
+    wanted: list[str] = [f for s in plan.subtasks for f in s.files]
+    if (idx / "INDEX.toon").exists():
+        words = _words(text)
+        scored = []
+        for line in (idx / "INDEX.toon").read_text().splitlines():
+            parts = line.strip().split(",")
+            if len(parts) >= 5 and not line.startswith(("#", "topics", "areas", "commands")) and ":" in parts[2]:
+                score = len(words & _words(" ".join(parts[:4])))
+                scored.append((score, parts[-1].split(";")))
+        for score, files in sorted(scored, key=lambda x: -x[0])[:max_topics]:
+            if score:
+                wanted += files
+    files: dict[str, str] = {}
+    total = 0
+    for rel in dict.fromkeys(wanted):
+        p = worktree / rel
+        if p.is_file() and total < MAX_CONTEXT_CHARS:
+            body = p.read_text(errors="replace")[:MAX_FILE_CHARS]
+            files[rel] = body
+            total += len(body)
+    return patterns, files
+
+
+class BuildHandlers:
+    """Requires: self.f, self.con, self.clock, self.tracker, self.workspace, self.runner, self.githost, self.post,
+    self.transition, self.agent, self.set_flags, self.ticket, self.ticket_input (from Orchestrator)."""
+
+    # ------------------------------------------------------------------ helpers
+
+    def repo_spec(self, t):
+        return self.f.spec.repos[t.repo]
+
+    def ensure_workspace(self, t) -> tuple[Path, RepoProfile]:
+        repo = self.repo_spec(t)
+        path = self.workspace.checkout(t.key, repo.url, repo.default_branch)
+        self.runner.prepare(t.key, path)
+        profile = load_profile(path, repo.profile, sandbox=self.f.spec.runner.kind == "docker")
+        if not t.flags.get("installed"):
+            runs = V.install(self.runner, t.key, profile, self.f.spec.runner.timeout_s)
+            failed = [r for r in runs if not r.result.ok]
+            db.event(
+                self.con,
+                t.key,
+                "install",
+                self.clock(),
+                ok=not failed,
+                steps={r.name: r.result.exit_code for r in runs},
+            )
+            if failed:
+                raise RuntimeError(f"install failed: {failed[0].name}: {failed[0].result.tail(20)}")
+            self.set_flags(t, installed=True)
+        return path, profile
+
+    def run_dir(self, t) -> Path:
+        d = self.f.path(self.f.spec.paths.runs) / t.key
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def rework(self, t, evidence: list[dict], why: str) -> None:
+        """A failed loop: back to implement with only the failing evidence, or a draft PR after the limit."""
+        loops = t.flags.get("rework", 0) + 1
+        self.set_flags(t, rework=loops, evidence=evidence)
+        t = self.ticket(t.key)
+        if loops >= self.bp.policies.rework["max_loops"]:
+            self.set_flags(t, draft=True)
+            return self.transition(self.ticket(t.key), "report", "rework_exhausted", why=f"{why}; {loops} loops")
+        return self.transition(t, "implement", "verify_failed", why=f"{why} (loop {loops})")
+
+    # ------------------------------------------------------------------ handlers
+
+    def h_implement(self, t) -> None:
+        path, profile = self.ensure_workspace(t)
+        plan = Plan.model_validate_json(t.plan_json)
+        spec = json.loads(t.spec_json)
+        patterns, files = context_files(path, plan, f"{t.title} {t.description} {json.dumps(spec)}")
+        inputs = {
+            "ticket": self.ticket_input(t),
+            "spec": spec,
+            "subtasks": [s.model_dump() for s in plan.subtasks if s.owner == "dev"],
+            "pattern_breaks": [b.model_dump() for b in plan.pattern_breaks],
+            "patterns": patterns,
+            "files": files,
+            "loop": t.flags.get("rework", 0),
+        }
+        if t.flags.get("evidence"):
+            inputs["failing_evidence"] = t.flags["evidence"]  # only what failed, never the whole reports
+        change: Change = self.agent(t, "dev", "implement", inputs)
+        try:
+            changed = Workspace.apply(
+                path, change.edits, profile.sensitive_paths, allow_sensitive=plan.touches_sensitive
+            )
+        except WorkspaceError as e:
+            db.event(self.con, t.key, "edit_rejected", self.clock(), error=str(e))
+            loops = t.flags.get("rework", 0) + 1
+            self.set_flags(t, rework=loops, evidence=[{"check": "apply edits", "output_tail": str(e)}])
+            if loops >= self.bp.policies.rework["max_loops"]:
+                self.post(
+                    t,
+                    f"escalated:apply:{loops}",
+                    f"Escalated: the Dev's edits could not be applied {loops} times ({e}).",
+                    mention=False,
+                )
+                self.transition(self.ticket(t.key), "escalated", why=str(e))
+            return None
+        self.set_flags(
+            t,
+            change_summary=change.summary,
+            tests_added=change.tests_added,
+            changed=sorted(set(t.flags.get("changed", [])) | set(changed)),
+            evidence=None,
+        )
+        self.transition(self.ticket(t.key), "verify", why=f"{len(changed)} files changed")
+
+    def h_verify(self, t) -> None:
+        path, profile = self.ensure_workspace(t)
+        timeout = self.f.spec.runner.timeout_s
+        spec = json.loads(t.spec_json)
+        diff = Workspace.diff(path)
+        changed = Workspace.changed_files(path)
+        out = V.VerifyOutcome()
+
+        if self.f.spec.verify.e2e and profile.commands.e2e:
+            e2e: Change = self.agent(
+                t, "e2e", "verify", {"ticket": self.ticket_input(t), "spec": spec, "diff": diff[:MAX_DIFF_CHARS]}
+            )
+            e2e_edits = [e for e in e2e.edits if e.path.startswith("e2e/")]
+            if e2e_edits:
+                Workspace.apply(path, e2e_edits, profile.sensitive_paths, allow_sensitive=False)
+        out.suites = V.run_suites(self.runner, t.key, profile, timeout)
+        if self.f.spec.verify.e2e and profile.commands.e2e:
+            out.e2e = self.runner.run(t.key, profile.commands.e2e, timeout)
+        if self.f.spec.verify.perf and profile.commands.perf:
+            out.perf = self.perf_vs_main(t, path, profile)
+
+        suites = [
+            {"name": s.name, "ok": s.result.ok, "seconds": s.result.duration_s, "tail": s.result.tail(15)}
+            for s in out.suites
+        ]
+        if out.e2e is not None:
+            suites.append({"name": "e2e", "ok": out.e2e.ok, "seconds": out.e2e.duration_s, "tail": out.e2e.tail(15)})
+        qa: QAReport = self.agent(
+            t, "qa", "verify", {"criteria": spec["criteria"], "suites": suites, "changed_files": changed}
+        )
+        sec: SecurityReport = self.agent(
+            t, "security", "verify", {"diff": diff[:MAX_DIFF_CHARS], "changed_files": changed}
+        )
+        summary = {
+            "suites": [{k: s[k] for k in ("name", "ok", "seconds")} for s in suites],
+            "criteria": [c.model_dump() for c in qa.criteria],
+            "missing_tests": qa.missing_tests,
+            "perf": out.perf.__dict__ if out.perf else None,
+            "security": sec.model_dump(),
+            "changed_files": changed,
+        }
+        loop = t.flags.get("rework", 0)
+        (self.run_dir(t) / f"verify-{loop + 1}.json").write_text(json.dumps(summary, indent=2, default=str))
+        self.set_flags(t, verify=summary)
+
+        if out.perf is not None and out.perf.infra:
+            # Not the Dev's fault: escalate now instead of spending rework loops on it.
+            db.event(self.con, t.key, "infra_error", self.clock(), check="perf", note=out.perf.note[-500:])
+            self.post(
+                t,
+                f"escalated:infra:{loop + 1}",
+                "Escalated: the perf check could not run in the sandbox "
+                "(an environment problem, not the change). An operator can fix it and resume.",
+                mention=False,
+            )
+            return self.transition(self.ticket(t.key), "escalated", why="perf infrastructure error")
+        evidence = out.failing_evidence()
+        evidence += [
+            {"check": f"criterion {c.index}", "output_tail": c.evidence} for c in qa.criteria if c.status == "fail"
+        ]
+        evidence += [
+            {"check": f"security ({f.severity})", "output_tail": f"{f.file}: {f.issue}. Fix: {f.fix}"}
+            for f in sec.findings
+            if f.severity in ("critical", "high")
+        ]
+        if not changed:
+            evidence.append({"check": "diff", "output_tail": "No files changed on the branch."})
+        if evidence:
+            return self.rework(self.ticket(t.key), evidence, why=f"{len(evidence)} failing checks")
+        self.transition(self.ticket(t.key), "report", "verify_passed", why="all checks passed")
+
+    def perf_vs_main(self, t, path: Path, profile: RepoProfile) -> V.PerfResult:
+        repo = self.repo_spec(t)
+        timeout = self.f.spec.runner.timeout_s
+        branch_run = self.runner.run(t.key, profile.commands.perf, timeout)
+        branch = (
+            V.p95_from_locust((path / profile.perf_results).read_text())
+            if branch_run.ok and (path / profile.perf_results).exists()
+            else None
+        )
+        main_key = f"{t.key}-main"
+        main_path = self.workspace.base_checkout(repo.url, repo.default_branch, name=main_key)
+        self.runner.prepare(main_key, main_path)
+        try:
+            for step in V.install(self.runner, main_key, profile, timeout):
+                if not step.result.ok:
+                    return V.PerfResult(
+                        branch, None, ok=False, infra=True, note=f"main install failed: {step.result.tail(10)}"
+                    )
+            main_run = self.runner.run(main_key, profile.commands.perf, timeout)
+            main = (
+                V.p95_from_locust((main_path / profile.perf_results).read_text())
+                if main_run.ok and (main_path / profile.perf_results).exists()
+                else None
+            )
+        finally:
+            self.runner.release(main_key)
+        res = V.compare_perf(branch, main)
+        if main is None:
+            res.infra = True
+            res.note = f"perf could not be measured on main, so the environment is at fault: {main_run.tail(10)}"
+        elif branch is None and not branch_run.ok:
+            res.note = f"perf run failed on the branch: {branch_run.tail(10)}"
+        return res
+
+    def h_report(self, t) -> None:
+        spec, plan = json.loads(t.spec_json), json.loads(t.plan_json)
+        verify = t.flags.get("verify", {})
+        lead: ReportSummary = self.agent(
+            t,
+            "lead",
+            "report",
+            {
+                "ticket": self.ticket_input(t),
+                "spec": spec,
+                "plan": plan,
+                "verify": verify,
+                "change_summary": t.flags.get("change_summary", ""),
+                "rework_loops": t.flags.get("rework", 0),
+            },
+        )
+        md, data = reports.build(
+            self.con,
+            {"key": t.key, "title": t.title},
+            spec,
+            plan,
+            verify,
+            lead.model_dump(),
+            pr_draft=bool(t.flags.get("draft")),
+            rework_loops=t.flags.get("rework", 0),
+        )
+        d = self.run_dir(t)
+        (d / "report.md").write_text(md)
+        (d / "report.json").write_text(json.dumps(data, indent=2))
+        self.set_flags(t, report_summary=lead.summary)
+        self.transition(self.ticket(t.key), "pr", why="report written")
+
+    def h_pr(self, t) -> None:
+        path, _ = self.ensure_workspace(t)
+        repo = self.repo_spec(t)
+        draft = bool(t.flags.get("draft"))
+        sha = Workspace.commit(
+            path, f"[{t.key}] {t.title}\n\n{t.flags.get('change_summary', '')}\n\nBuilt by the Software Factory."
+        )
+        if sha is None and not t.flags.get("pr"):
+            self.post(t, "escalated:empty", "Escalated: there is nothing to commit for this ticket.", mention=False)
+            return self.transition(t, "escalated", why="empty change at PR time")
+        branch = Workspace.push(path, t.key)
+        body = (self.run_dir(t) / "report.md").read_text()
+        pr = self.githost.open_pr(repo.url, branch, repo.default_branch, f"[{t.key}] {t.title}", body, draft)
+        self.set_flags(t, pr={"number": pr.number, "url": pr.url, "branch": branch_for(t.key)})
+        lines = "\n".join(t.flags.get("report_summary", []))
+        self.post(
+            self.ticket(t.key),
+            f"pr:{pr.number}:{sha or 'same'}",
+            f"{'Draft pull request' if draft else 'Pull request'}: {pr.url}\n{lines}",
+        )
+        self.runner.release(t.key)
+        self.transition(self.ticket(t.key), "awaiting-review", why=f"PR #{pr.number}{' (draft)' if draft else ''}")
+        if draft:
+            self.transition(self.ticket(t.key), "escalated", why="verification failed after the rework limit")
+
+    def h_awaiting_review(self, t) -> None:
+        pr = t.flags.get("pr")
+        if not pr:
+            return None
+        st = self.githost.status(self.repo_spec(t).url, pr["number"])
+        if st.state == "MERGED":
+            return self.transition(t, "merged", "merged", why=f"PR #{pr['number']} merged")
+        if st.review_decision == "CHANGES_REQUESTED":
+            seen = t.flags.get("review_seen", 0)
+            if len(st.review_comments) > seen or not st.review_comments:
+                ev = [{"check": "review", "output_tail": c} for c in st.review_comments[seen:]] or [
+                    {"check": "review", "output_tail": "The reviewer requested changes."}
+                ]
+                self.set_flags(
+                    t,
+                    review_seen=len(st.review_comments),
+                    evidence=ev,
+                    review_rounds=t.flags.get("review_rounds", 0) + 1,
+                )
+                return self.transition(self.ticket(t.key), "implement", "changes_requested", why="review changes")
+        return None

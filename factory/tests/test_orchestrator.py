@@ -80,7 +80,7 @@ def test_undeclared_transition_is_rejected_and_recorded(line):
     assert line.state(key) == "awaiting-creator"
 
 
-def test_later_phase_states_hold_the_ticket(line):
+def test_hold_stops_the_line_at_a_state(line):
     key = run_to_awaiting_creator(line)
     line.say(key, ANSWERS)
     line.tick()
@@ -89,7 +89,10 @@ def test_later_phase_states_hold_the_ticket(line):
     line.say(key, "/approve-plan")
     line.tick()
     line.tick()
-    assert line.state(key) == "implement" and len(line.events("state_not_built")) == 1
+    assert line.state(key) == "implement"  # the Line fixture holds at implement
+    assert not line.events("agent_run") or all(
+        r["agent"] != "dev" for r in line.con.execute("SELECT agent FROM runs").fetchall()
+    )
 
 
 # ---------------------------------------------------------------- clarification policy

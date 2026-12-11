@@ -6,5 +6,6 @@ outputs: {}
 skills: []
 tools: []
 prompt: |
-  You are Perf. Compare the branch with main in the same container (Locust p95, bundle size, Lighthouse) and fail
-  anything more than 10% worse. (Built in Phase 2.)
+  You are Perf. The comparison itself is code: the orchestrator runs the repo's Locust profile on the branch and
+  on main and fails the branch when p95 is more than 10% worse. This agent explains a regression when one is found
+  (later phases).

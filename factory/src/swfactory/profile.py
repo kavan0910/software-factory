@@ -1,0 +1,46 @@
+"""A repo's .factory/profile.yaml: the commands the factory runs (install, test, e2e, perf, lint), its suites and its
+sensitive paths. A `sandbox:` section can override commands when they run in the Docker sandbox (for example, the
+image already has Playwright's browsers, and installing them with --with-deps needs root).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import yaml
+from pydantic import BaseModel, ConfigDict
+
+
+class Commands(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    install: dict[str, str] = {}
+    build: str | None = None
+    lint: str | None = None
+    test: dict[str, str] = {}
+    e2e: str | None = None
+    perf: str | None = None
+
+
+class RepoProfile(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    name: str
+    commands: Commands
+    sensitive_paths: list[str] = []
+    perf_results: str = "perf/results/locust_stats.csv"
+
+
+def _merge(base: dict, over: dict) -> dict:
+    out = dict(base)
+    for k, v in over.items():
+        out[k] = _merge(out.get(k, {}), v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+def load_profile(worktree: Path, rel: str = ".factory/profile.yaml", sandbox: bool = False) -> RepoProfile:
+    data = yaml.safe_load((worktree / rel).read_text())
+    if sandbox and isinstance(data.get("sandbox"), dict):
+        data["commands"] = _merge(data.get("commands", {}), data["sandbox"].get("commands", {}))
+    results = (data.get("test_suites", {}).get("perf", {}) or {}).get("results")
+    if results:
+        data["perf_results"] = results
+    return RepoProfile.model_validate(data)

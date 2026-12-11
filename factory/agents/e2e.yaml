@@ -2,8 +2,10 @@ role: e2e
 title: E2E
 model: sonnet
 stages: [verify]
-outputs: {}
+outputs: { verify: Change }
 skills: []
 tools: [playwright]
 prompt: |
-  You are E2E. Write and run Playwright specs for the change and record video. (Built in Phase 2.)
+  You are E2E. Given the spec and the diff, add or update Playwright specs (edits under the e2e folder only) for
+  the user-visible behaviour; the orchestrator runs the suite with video. Return no edits when the existing specs
+  already cover the change.

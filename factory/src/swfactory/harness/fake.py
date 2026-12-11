@@ -3,7 +3,9 @@ from the ticket text so the whole pipeline runs end to end, and reports usage pr
 token estimates (about 4 characters per token), so budgets, telemetry and reports behave as they will live.
 
 Tests (and demo seeds) can override any call with a script: {(role, stage): [output_dict, ...]} consumed in order,
-or a callable (call) -> output_dict.
+or a callable (call) -> output_dict. A scripts folder (factory.yaml harness.fake_scripts) holds YAML files named
+after a ticket's title slug ({role: {stage: [output, ...]}}), so a known demo ticket gets real code edits; the
+fake model can't write code on its own, so by default Dev returns no edits and verification shows it.
 """
 
 from __future__ import annotations
@@ -11,6 +13,9 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable
+from pathlib import Path
+
+import yaml
 
 from ..config import AgentSpec, ModelSpec
 from .base import AgentCall, RawResult, Usage, price
@@ -29,9 +34,30 @@ def _has(text: str, *words: str) -> bool:
 class FakeHarness:
     name = "fake"
 
-    def __init__(self, script: Script | None = None):
+    def __init__(self, script: Script | None = None, scripts_dir: str | Path | None = None):
         self.script = dict(script or {})
+        self.scripts_dir = Path(scripts_dir) if scripts_dir else None
         self.calls: list[AgentCall] = []
+        self._used: dict[tuple[str, str, str], int] = {}
+
+    @staticmethod
+    def slug(title: str) -> str:
+        return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:60]
+
+    def _from_dir(self, call: AgentCall) -> dict | None:
+        if not self.scripts_dir:
+            return None
+        slug = self.slug(call.inputs.get("ticket", {}).get("title", ""))
+        path = self.scripts_dir / f"{slug}.yaml"
+        if not slug or not path.exists():
+            return None
+        outputs = (yaml.safe_load(path.read_text()) or {}).get(call.role, {}).get(call.stage) or []
+        key = (slug, call.role, call.stage)
+        i = self._used.get(key, 0)
+        if i >= len(outputs):
+            return None
+        self._used[key] = i + 1
+        return outputs[i]
 
     def run(self, call: AgentCall, agent: AgentSpec, model: ModelSpec, system_prompt: str) -> RawResult:
         self.calls.append(call)
@@ -41,7 +67,9 @@ class FakeHarness:
         elif scripted:
             output = scripted.pop(0)
         else:
-            output = getattr(self, f"_{call.role}_{call.stage.replace('-', '_')}")(call.inputs)
+            output = self._from_dir(call)
+            if output is None:
+                output = getattr(self, f"_{call.role}_{call.stage.replace('-', '_')}")(call.inputs)
         prompt_in = json.dumps(call.inputs, default=str)
         out_text = json.dumps(output)
         cached = _tok(system_prompt) if call.attempt > 1 else 0
@@ -240,4 +268,65 @@ class FakeHarness:
             "touches_schema": _has(text, "migrat", "schema", "column"),
             "pattern_breaks": [],
             "risks": [],
+        }
+
+    # ---------------- Phase 2 roles ----------------
+
+    def _dev_implement(self, inputs: dict) -> dict:
+        return {
+            "edits": [],
+            "tests_added": [],
+            "summary": "The scripted model has no edits for this ticket (no fake_scripts entry).",
+            "self_review": "",
+        }
+
+    def _e2e_verify(self, inputs: dict) -> dict:
+        return {"edits": [], "tests_added": [], "summary": "Existing specs cover the change.", "self_review": ""}
+
+    def _qa_verify(self, inputs: dict) -> dict:
+        suites = inputs.get("suites", [])
+        all_ok = bool(suites) and all(s["ok"] for s in suites)
+        failed = [s["name"] for s in suites if not s["ok"]]
+        changed = inputs.get("changed_files", [])
+        tests_changed = [f for f in changed if "test" in f.lower()]
+        out = []
+        for i, _ in enumerate(inputs.get("criteria", []), 1):
+            if not all_ok:
+                out.append({"index": i, "status": "fail", "evidence": "failing: " + ", ".join(failed)})
+            elif not changed:
+                out.append({"index": i, "status": "untested", "evidence": "no change was made on the branch"})
+            elif tests_changed:
+                out.append({"index": i, "status": "pass", "evidence": f"suites green; tests in {tests_changed[0]}"})
+            else:
+                out.append({"index": i, "status": "untested", "evidence": "suites green but no test was added"})
+        missing = [] if tests_changed or not changed else ["a test for the new behaviour"]
+        return {"criteria": out, "missing_tests": missing}
+
+    def _security_verify(self, inputs: dict) -> dict:
+        diff = inputs.get("diff", "")
+        findings = []
+        if re.search(r"(api[_-]?key|secret|password)\s*=\s*['\"][^'\"]{6,}", diff, re.I):
+            findings.append(
+                {
+                    "severity": "high",
+                    "file": "",
+                    "issue": "a hard-coded secret in the diff",
+                    "fix": "read it from settings",
+                }
+            )
+        return {"verdict": "fail" if findings else "pass", "findings": findings}
+
+    def _lead_report(self, inputs: dict) -> dict:
+        v = inputs.get("verify", {})
+        crit = v.get("criteria", [])
+        passed = sum(c["status"] == "pass" for c in crit)
+        t = inputs.get("ticket", {})
+        return {
+            "summary": [
+                f"{t.get('title', 'The change')}: {inputs.get('change_summary') or 'see the diff'}"[:200],
+                f"Verified: {passed}/{len(crit)} criteria pass; suites "
+                f"{'green' if all(s['ok'] for s in v.get('suites', [])) else 'NOT green'}.",
+                "Watch: review the diff against the repo patterns before merging.",
+            ],
+            "risks": [c["evidence"] for c in crit if c["status"] != "pass"][:5],
         }

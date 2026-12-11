@@ -64,6 +64,9 @@ SANDBOX_ENV = {
     "NODE_USE_ENV_PROXY": "1",  # Node >=22.21 built-in fetch honours *_PROXY
     "npm_config_proxy": PROXY_URL,
     "npm_config_https_proxy": PROXY_URL,
+    # The root filesystem is read-only. Tools installed in the image stay in /opt/uv-tools (their launchers point
+    # there), but `uvx` creates tool environments at run time, so they go to the writable home tmpfs.
+    "UV_TOOL_DIR": "/home/agent/.local/share/uv/tools",
 }
 
 

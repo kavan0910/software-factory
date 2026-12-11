@@ -178,6 +178,19 @@ def cmd_control(args) -> int:
     return 0
 
 
+def cmd_hold(args) -> int:
+    f, con = _setup(args)
+    held = {x for x in db.get_control(con, "hold").split(",") if x}
+    for st in args.states:
+        if st not in f.blueprint.states:
+            print(f"no state {st!r} in the blueprint")
+            return 1
+    held = (held - set(args.states)) if args.release else (held | set(args.states))
+    db.set_control(con, "hold", ",".join(sorted(held)))
+    print("held states: " + (", ".join(sorted(held)) or "none"))
+    return 0
+
+
 def cmd_trust(args) -> int:
     f, con = _setup(args)
     if args.tcmd == "set":
@@ -228,6 +241,11 @@ def main(argv: list[str] | None = None) -> int:
         x.add_argument("key", nargs="?")
         x.set_defaults(fn=cmd_control)
     sub.add_parser("stop").set_defaults(fn=cmd_control, key=None)
+
+    h = sub.add_parser("hold", help="stop the line at these states (e.g. implement), or --release them")
+    h.add_argument("states", nargs="*")
+    h.add_argument("--release", action="store_true")
+    h.set_defaults(fn=cmd_hold)
 
     tu = sub.add_parser("trust")
     tusub = tu.add_subparsers(dest="tcmd", required=True)

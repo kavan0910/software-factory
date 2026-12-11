@@ -37,7 +37,8 @@ def make_harness(factory: Factory, kind: str | None = None) -> Harness:
     kind = kind or factory.spec.harness.default
     allow = factory.spec.harness.allow_real_calls
     if kind == "fake":
-        return FakeHarness()
+        scripts = factory.spec.harness.fake_scripts
+        return FakeHarness(scripts_dir=factory.path(scripts) if scripts else None)
     if kind == "sdk":
         return SdkHarness(allow)
     if kind == "claude-cli":

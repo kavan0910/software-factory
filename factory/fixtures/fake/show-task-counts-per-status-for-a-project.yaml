@@ -1,0 +1,102 @@
+# Scripted outputs for the demo ticket "Show task counts per status for a project" on pilot-tasktracker.
+# The fake model can't write code, so this file plays the Lead's plan and the Dev's edits; everything else
+# (clarify, spec, QA, security, report) comes from the fake model's defaults, and every check really runs.
+# Generated with exact strings (block-scalar YAML would strip the class indentation).
+lead:
+  plan:
+  - subtasks:
+    - id: S1
+      title: 'Tests first: counts per status, empty project, non-member 404'
+      owner: dev
+      files:
+      - backend/tests/conftest.py
+      - backend/tests/test_tasks.py
+      criteria:
+      - 1
+    - id: S2
+      title: TaskSummary schema, count_by_status query, TaskService.summary, GET endpoint
+      owner: dev
+      files:
+      - backend/app/schemas/task.py
+      - backend/app/repositories/tasks.py
+      - backend/app/services/tasks.py
+      - backend/app/routers/tasks.py
+      criteria:
+      - 1
+    - id: S3
+      title: Verify each criterion and the membership check
+      owner: qa
+      files: []
+      criteria:
+      - 1
+    size: S
+    touches_sensitive: true
+    touches_schema: false
+    pattern_breaks: []
+    risks:
+    - New read endpoint; must keep the 404-for-non-members rule (hide-nonmembers pattern)
+dev:
+  implement:
+  - summary: GET /api/projects/{id}/tasks/summary returns counts per status and a total, members only.
+    self_review: Router -> service -> repository layering kept; require_member first so non-members get 404; statuses
+      come from the TaskStatus enum so a new status is counted; three API tests.
+    tests_added:
+    - backend/tests/test_task_summary.py
+    edits:
+    - path: backend/tests/test_task_summary.py
+      action: write
+      content: "from fastapi.testclient import TestClient\n\n\ndef test_summary_counts_tasks_per_status(client:\
+        \ TestClient, project, alice, create_task):\n    create_task(project[\"id\"], alice)\n    create_task(project[\"\
+        id\"], alice, status=\"doing\")\n    create_task(project[\"id\"], alice, status=\"done\")\n    create_task(project[\"\
+        id\"], alice, status=\"done\")\n    response = client.get(f\"/api/projects/{project['id']}/tasks/summary\"\
+        , headers=alice)\n    assert response.status_code == 200\n    assert response.json() == {\"todo\": 1, \"\
+        doing\": 1, \"done\": 2, \"total\": 4}\n\n\ndef test_summary_of_an_empty_project_is_all_zero(client: TestClient,\
+        \ project, alice) -> None:\n    response = client.get(f\"/api/projects/{project['id']}/tasks/summary\",\
+        \ headers=alice)\n    assert response.json() == {\"todo\": 0, \"doing\": 0, \"done\": 0, \"total\": 0}\n\
+        \n\ndef test_summary_is_hidden_from_non_members(client: TestClient, project, bob) -> None:\n    response\
+        \ = client.get(f\"/api/projects/{project['id']}/tasks/summary\", headers=bob)\n    assert response.status_code\
+        \ == 404\n"
+    - path: backend/app/schemas/task.py
+      action: append
+      content: "\n\nclass TaskSummary(BaseModel):\n    \"\"\"Task counts per status for one project.\"\"\"\n\n \
+        \   todo: int\n    doing: int\n    done: int\n    total: int\n"
+    - path: backend/app/repositories/tasks.py
+      action: replace
+      find: '    def add(self, task: Task) -> Task:
+
+        '
+      content: "    def count_by_status(self, project_id: int) -> dict[str, int]:\n        rows = self.session.execute(\n\
+        \            select(Task.status, func.count())\n            .where(Task.project_id == project_id)\n    \
+        \        .group_by(Task.status)\n        ).all()\n        return {str(status): count for status, count in\
+        \ rows}\n\n    def add(self, task: Task) -> Task:\n"
+    - path: backend/app/services/tasks.py
+      action: replace
+      find: 'from app.models import ProjectRole, Task, User
+
+        '
+      content: 'from app.models import ProjectRole, Task, TaskStatus, User
+
+        '
+    - path: backend/app/services/tasks.py
+      action: replace
+      find: '    def get(self, task_id: int, user: User) -> Task:
+
+        '
+      content: "    def summary(self, project_id: int, user: User) -> dict[str, int]:\n        self.project_service.require_member(project_id,\
+        \ user)\n        counts = self.tasks.count_by_status(project_id)\n        by_status = {status.value: counts.get(status.value,\
+        \ 0) for status in TaskStatus}\n        return {**by_status, \"total\": sum(by_status.values())}\n\n   \
+        \ def get(self, task_id: int, user: User) -> Task:\n"
+    - path: backend/app/routers/tasks.py
+      action: replace
+      find: 'from app.schemas.task import TaskCreate, TaskFilters, TaskOut, TaskUpdate
+
+        '
+      content: 'from app.schemas.task import TaskCreate, TaskFilters, TaskOut, TaskSummary, TaskUpdate
+
+        '
+    - path: backend/app/routers/tasks.py
+      action: replace
+      find: "@router.post(\n    \"/projects/{project_id}/tasks\", response_model=TaskOut"
+      content: "@router.get(\"/projects/{project_id}/tasks/summary\", response_model=TaskSummary)\ndef task_summary(project_id:\
+        \ int, user: CurrentUser, service: TaskServiceDep) -> dict:\n    return service.summary(project_id, user)\n\
+        \n\n@router.post(\n    \"/projects/{project_id}/tasks\", response_model=TaskOut"

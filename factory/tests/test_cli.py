@@ -10,14 +10,31 @@ def run(root, *args, capsys=None):
 
 
 def test_cli_drives_a_ticket_from_creation_to_plan(factory_root, capsys):
-    code, out = run(factory_root, "tracker", "create", "--title", "Filter tasks by status", "--reporter", "alice",
-                    "--assign", capsys=capsys)
+    code, out = run(
+        factory_root,
+        "tracker",
+        "create",
+        "--title",
+        "Filter tasks by status",
+        "--reporter",
+        "alice",
+        "--assign",
+        capsys=capsys,
+    )
     assert code == 0 and out.strip() == "FACT-1"
     assert run(factory_root, "tick", capsys=capsys)[0] == 0
     code, out = run(factory_root, "tracker", "show", "FACT-1", capsys=capsys)
     assert "status: Awaiting creator" in out and "1. " in out
-    run(factory_root, "tracker", "comment", "FACT-1", "--author", "alice",
-        "1. a count of matches\n2. status and priority\n3. members of the project", capsys=capsys)
+    run(
+        factory_root,
+        "tracker",
+        "comment",
+        "FACT-1",
+        "--author",
+        "alice",
+        "1. a count of matches\n2. status and priority\n3. members of the project",
+        capsys=capsys,
+    )
     run(factory_root, "tick", capsys=capsys)
     run(factory_root, "tracker", "comment", "FACT-1", "--author", "alice", "/approve", capsys=capsys)
     run(factory_root, "tick", capsys=capsys)

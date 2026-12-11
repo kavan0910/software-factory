@@ -124,6 +124,15 @@ class TrackerSpec(Strict):
 class HarnessSpec(Strict):
     default: Literal["fake", "sdk", "claude-cli"] = "fake"
     allow_real_calls: bool = False
+    fake_scripts: str | None = None  # folder of scripted outputs for the fake model (demo and benchmark seeds)
+
+
+class RunnerSpec(Strict):
+    kind: Literal["docker", "local"] = "docker"
+    cpus: float = 2
+    memory: str = "4g"
+    sandbox: str = "sandbox/sandbox.py"
+    timeout_s: float = 900
 
 
 class PathsSpec(Strict):
@@ -131,6 +140,7 @@ class PathsSpec(Strict):
     tracker_db: str
     runs: str
     runs_retention_days: int = 90
+    work: str = ".factory-state.nosync/work"  # clones and per-ticket worktrees
 
 
 class RepoSpec(Strict):
@@ -155,6 +165,11 @@ class ClarificationSpec(Strict):
     low_confidence: float = 0.6
 
 
+class VerifySpec(Strict):
+    e2e: bool = True
+    perf: bool = True
+
+
 class FactorySpec(Strict):
     name: str
     version: str
@@ -168,6 +183,8 @@ class FactorySpec(Strict):
     budget_usd: dict[str, float]
     concurrency: int = Field(2, ge=1, le=8)
     paths: PathsSpec
+    runner: RunnerSpec = RunnerSpec()
+    verify: VerifySpec = VerifySpec()
     repos: dict[str, RepoSpec]
     trust: TrustSpec = TrustSpec()
     clarification: ClarificationSpec = ClarificationSpec()

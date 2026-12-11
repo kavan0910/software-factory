@@ -86,4 +86,58 @@ class Plan(Out):
     risks: list[str] = Field(default=[], max_length=5)
 
 
-SCHEMAS: dict[str, type[Out]] = {c.__name__: c for c in (Questions, TechReview, Spec, Plan)}
+class Edit(Out):
+    """One file edit. `replace` swaps one exact, unique occurrence of `find` for `content` (like a str_replace tool)."""
+
+    path: str = Field(min_length=1)
+    action: Literal["write", "replace", "append", "delete"]
+    content: str | None = None
+    find: str | None = None
+
+
+class Change(Out):
+    """Dev (implement) and E2E (verify): a set of edits applied by the orchestrator in the ticket's worktree."""
+
+    edits: list[Edit] = Field(default=[], max_length=40)
+    tests_added: list[str] = []
+    summary: str = Field(default="", max_length=600)
+    self_review: str = Field(default="", max_length=600, description="What the Dev checked in its own diff.")
+
+
+class CriterionResult(Out):
+    index: int = Field(ge=1, description="1-based index into spec.criteria")
+    status: Literal["pass", "fail", "untested"]
+    evidence: str = Field(default="", max_length=400)
+
+
+class QAReport(Out):
+    """QA (verify): results per acceptance criterion, from the suite results it is given."""
+
+    criteria: list[CriterionResult]
+    missing_tests: list[str] = Field(default=[], max_length=5)
+
+
+class Finding(Out):
+    severity: Literal["critical", "high", "medium", "low"]
+    file: str = ""
+    issue: str = Field(max_length=300)
+    fix: str = Field(default="", max_length=300)
+
+
+class SecurityReport(Out):
+    """Security (verify): review of the diff."""
+
+    verdict: Literal["pass", "fail"]
+    findings: list[Finding] = Field(default=[], max_length=10)
+
+
+class ReportSummary(Out):
+    """Lead (report): the prose parts of the only final report; the tables are built from the run store."""
+
+    summary: list[str] = Field(min_length=1, max_length=3, description="3 lines for the tracker comment")
+    risks: list[str] = Field(default=[], max_length=5)
+
+
+SCHEMAS: dict[str, type[Out]] = {
+    c.__name__: c for c in (Questions, TechReview, Spec, Plan, Change, QAReport, SecurityReport, ReportSummary)
+}

@@ -18,11 +18,15 @@ import time
 from dataclasses import dataclass
 
 from . import brevity, db, trust
+from .build import BuildHandlers
 from .config import Factory
+from .githost import GhCli, GitHost
 from .harness import HarnessContext, OverBudget, run_agent
 from .harness.base import Harness
+from .runner import DockerRunner, LocalRunner, Runner
 from .schemas import Plan, Questions, Spec, TechReview
 from .tracker.base import STATUS_FOR_STATE, Comment, Tracker
+from .workspace import Workspace
 
 HUMAN_WAIT_STATES = ("awaiting-creator", "awaiting-approval", "awaiting-plan-approval")
 MAX_STEPS_PER_TICK = 8
@@ -49,7 +53,7 @@ def notify_macos(title: str, message: str) -> None:  # pragma: no cover - side e
     subprocess.run(["osascript", "-e", script], capture_output=True, timeout=5, check=False)
 
 
-class Orchestrator:
+class Orchestrator(BuildHandlers):
     def __init__(
         self,
         factory: Factory,
@@ -58,8 +62,17 @@ class Orchestrator:
         harness: Harness,
         clock=time.time,
         notify=None,
+        workspace: Workspace | None = None,
+        runner: Runner | None = None,
+        githost: GitHost | None = None,
     ):
         self.f, self.con, self.tracker, self.clock, self.notify = factory, con, tracker, clock, notify
+        self.workspace = workspace or Workspace(factory.path(factory.spec.paths.work))
+        rs = factory.spec.runner
+        self.runner = runner or (
+            DockerRunner(factory.path(rs.sandbox), rs.cpus, rs.memory) if rs.kind == "docker" else LocalRunner()
+        )
+        self.githost = githost or GhCli()
         self.ctx = HarnessContext(factory=factory, con=con, harness=harness, clock=clock)
         self.bp = factory.blueprint
         self.pol = factory.blueprint.policies
@@ -139,6 +152,8 @@ class Orchestrator:
         handler = self.bp.states[t.state].handler
         if t.state == "blocked":
             return self.unblock(t)
+        if t.state in self.held_states():
+            return None  # the operator holds the line at this state (`factory hold <state>`)
         if handler is None:
             if not t.flags.get(f"held:{t.state}"):
                 self.set_flags(t, **{f"held:{t.state}": True})
@@ -147,6 +162,9 @@ class Orchestrator:
         return getattr(self, f"h_{handler}")(t)
 
     # ------------------------------------------------------------------ helpers
+
+    def held_states(self) -> set[str]:
+        return {x for x in db.get_control(self.con, "hold").split(",") if x}
 
     def ticket(self, key: str) -> Ticket:
         return Ticket(self.con.execute("SELECT * FROM tickets WHERE key = ?", (key,)).fetchone())

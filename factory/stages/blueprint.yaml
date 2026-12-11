@@ -13,11 +13,11 @@ states:
   awaiting-approval: { handler: awaiting_approval, human: true, desc: "Creator replies /approve; any other reply revises the spec." }
   plan:              { handler: plan, desc: "Lead splits the work into subtasks with owners (plan.json)." }
   awaiting-plan-approval: { handler: awaiting_plan_approval, human: true, desc: "Trust-gated: L0 waits for /approve-plan, L1 veto window, L2 informational." }
-  implement:         { desc: "Dev agents, tests first, in their own worktree (Phase 2)." }
-  verify:            { desc: "QA, E2E, Perf and Security in parallel (Phase 2)." }
-  report:            { desc: "The Lead writes the only report (Phase 2)." }
-  pr:                { desc: "The orchestrator opens the PR with the report attached (Phase 2)." }
-  awaiting-review:   { human: true, desc: "A person reviews and merges (Phase 2)." }
+  implement:         { handler: implement, desc: "Dev agents, tests first, in the ticket's own worktree and sandbox." }
+  verify:            { handler: verify, desc: "Suites, E2E, Perf vs main, QA per criterion and a Security review of the diff." }
+  report:            { handler: report, desc: "The Lead writes the only report (Markdown + JSON)." }
+  pr:                { handler: pr, desc: "The orchestrator pushes the branch and opens the PR with the report attached." }
+  awaiting-review:   { handler: awaiting_review, human: true, desc: "A person reviews and merges; the factory never merges." }
   merged:            { desc: "Merged by a person (Phase 2)." }
   deploy:            { desc: "Release agent deploys to staging (Phase 10)." }
   canary:            { desc: "Canary against the error budget; automatic rollback (Phase 10)." }
@@ -47,6 +47,7 @@ transitions:
   - { from: implement, to: verify }
   - { from: verify, to: implement, when: verify_failed }       # failing evidence only, at most 3 loops
   - { from: verify, to: report, when: verify_passed }
+  - { from: verify, to: report, when: rework_exhausted }      # draft PR + escalate after 3 failed loops
   - { from: report, to: pr }
   - { from: pr, to: awaiting-review }
   - { from: awaiting-review, to: implement, when: changes_requested }

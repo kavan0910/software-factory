@@ -1,0 +1,91 @@
+"""Pull requests (layer 06), behind an adapter so GitLab or Bitbucket can follow. Only the orchestrator calls it,
+after the agents have finished, so the GitHub credential never enters a sandbox.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from dataclasses import dataclass, field
+from typing import Protocol
+
+
+@dataclass
+class PullRequest:
+    number: int
+    url: str
+
+
+@dataclass
+class PrStatus:
+    state: str  # OPEN | MERGED | CLOSED
+    review_decision: str  # APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED | ""
+    review_comments: list[str] = field(default_factory=list)
+
+
+class GitHost(Protocol):
+    def open_pr(self, repo_url: str, branch: str, base: str, title: str, body: str, draft: bool) -> PullRequest: ...
+
+    def status(self, repo_url: str, number: int) -> PrStatus: ...
+
+
+def _repo(repo_url: str) -> str:
+    return repo_url.rstrip("/").removesuffix(".git").split("github.com/")[-1]
+
+
+class GhCli:
+    def _gh(self, *args: str) -> str:
+        p = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=120)
+        if p.returncode != 0:
+            raise RuntimeError(f"gh {' '.join(args[:3])} failed: {p.stderr.strip()[-1500:]}")
+        return p.stdout
+
+    def open_pr(self, repo_url: str, branch: str, base: str, title: str, body: str, draft: bool) -> PullRequest:
+        repo = _repo(repo_url)
+        existing = json.loads(
+            self._gh("pr", "list", "--repo", repo, "--head", branch, "--state", "open", "--json", "number,url")
+        )
+        if existing:
+            n = existing[0]["number"]
+            self._gh("pr", "edit", str(n), "--repo", repo, "--title", title, "--body", body)
+            return PullRequest(n, existing[0]["url"])
+        args = ["pr", "create", "--repo", repo, "--head", branch, "--base", base, "--title", title, "--body", body]
+        url = self._gh(*args, *(["--draft"] if draft else [])).strip().splitlines()[-1]
+        return PullRequest(int(url.rstrip("/").split("/")[-1]), url)
+
+    def status(self, repo_url: str, number: int) -> PrStatus:
+        d = json.loads(
+            self._gh("pr", "view", str(number), "--repo", _repo(repo_url), "--json", "state,reviewDecision,reviews")
+        )
+        comments = [r.get("body", "") for r in d.get("reviews", []) if r.get("state") == "CHANGES_REQUESTED"]
+        return PrStatus(d["state"], d.get("reviewDecision") or "", [c for c in comments if c])
+
+
+class FakeGitHost:
+    """In-memory GitHost for tests and dry runs."""
+
+    def __init__(self):
+        self.prs: dict[int, dict] = {}
+
+    def open_pr(self, repo_url: str, branch: str, base: str, title: str, body: str, draft: bool) -> PullRequest:
+        for n, pr in self.prs.items():
+            if pr["branch"] == branch and pr["state"] == "OPEN":
+                pr.update(title=title, body=body)
+                return PullRequest(n, pr["url"])
+        n = len(self.prs) + 1
+        self.prs[n] = {
+            "branch": branch,
+            "base": base,
+            "title": title,
+            "body": body,
+            "draft": draft,
+            "state": "OPEN",
+            "review": "REVIEW_REQUIRED",
+            "comments": [],
+            "url": f"{repo_url.rstrip('/')}/pull/{n}",
+        }
+        return PullRequest(n, self.prs[n]["url"])
+
+    def status(self, repo_url: str, number: int) -> PrStatus:
+        pr = self.prs[number]
+        return PrStatus(pr["state"], pr["review"], list(pr["comments"]))
