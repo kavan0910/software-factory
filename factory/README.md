@@ -1,7 +1,7 @@
 # The factory
 
 The Software Factory engine: a ticket-to-pull-request line defined as code (layer 00), built and tested through
-the plan's Phase 3. Plan: [`../docs/software-factory-plan.html`](../docs/software-factory-plan.html).
+the plan's Phase 4. Plan: [`../docs/software-factory-plan.html`](../docs/software-factory-plan.html).
 
 ## Status
 
@@ -11,7 +11,8 @@ the plan's Phase 3. Plan: [`../docs/software-factory-plan.html`](../docs/softwar
 | 1 · Spine | Blueprint engine (enforced, resumable, pausable); tracker interface with a local stand-in and a Jira Cloud adapter; harness interface (fake, Agent SDK, Claude Code headless); run recording; usage telemetry and the $15/$30 budget guard; PM + TPM clarify loop with sealed predictions; spec and `/approve`; trust-gated plan approval (L0–L2) | Real model calls (off by design until approved); live Jira |
 | 2 · Build & verify | Per-ticket git worktree + Docker sandbox; Dev edits from the agent-ready index and patterns (path-checked, sensitive paths gated); verify = the repo's suites + Playwright + Perf vs main (+10% limit) + QA per criterion + Security review; rework with failing evidence only (≤3), then a draft PR + escalation; the Lead's report (Markdown + JSON from the run store); PR via gh; ticket comment with the link + 3-line summary; review changes loop back | Real Dev reasoning (scripted demo edits until real calls are approved); parallel verifiers (sequential for now, 16 GB) |
 | 3 · Improvement loop | 8 scorers (`scorers/*.yaml`: code checks + a Haiku judge, thresholds, backfill, own cost); metrics from the run store; Lead retro → lessons (pending → live → retired) served top-k into PM and Lead; learned clarification C0–C2 with hard triggers, step-downs and pins; 14-day monitor (reverts, linked bugs); improver PRs against this repo | A real Haiku judge and Opus improver (scripted until real calls are approved); the benchmark gate (Phase 4) |
-| 4+ | States are declared in the blueprint and hold the ticket | Benchmarks, console, missions, release lane, … |
+| 4 · Benchmarks & inference | Cases from merged tickets (pinned before the merge, accepted tests as the oracle); isolated replays of implement (the real loop, in the sandbox) and of clarify, spec, plan and review; variants and Default Model Selection suites per stage; cost vs quality scatter; promotion through a PR; the benchmark gate on improver PRs; `claude -p` harness checked against a stub | Real quality numbers (the scripted model is tier-blind, so runs measure cost only and promotion refuses them); more cases (one merged ticket so far) |
+| 5+ | States are declared in the blueprint and hold the ticket | Console, MCP, missions, release lane, … |
 
 ## Run it
 
@@ -27,7 +28,9 @@ uv run factory status FACT-1              # transitions, agent runs with cost, s
 uv run factory score FACT-1               # the 8 scorers on one run (--backfill re-scores every run)
 uv run factory metrics                    # cost per merged PR, revert rate, cycle times, scorer pass rates
 uv run factory improve --dry-run          # what the improver would change, from failing scores
-uv run pytest                             # 88 tests
+uv run factory bench case FACT-2          # a merged ticket becomes a benchmark case
+uv run factory bench run implement-models # replay; writes the cost vs quality scatter
+uv run pytest                             # 106 tests
 ```
 
 `factory pause | resume [KEY] | stop`, `factory hold STATE... [--release]` (stop the line at a state, for step-by-step demos), `factory trust show | set USER L0|L1|L2`,
@@ -44,9 +47,10 @@ uv run pytest                             # 88 tests
 | `tools/*.yaml` | the tool registry; agents get tools on demand, never every schema |
 | `skills/*/SKILL.md` | skills injected into a role's prompt (brevity, lessons, tdd, self-review) |
 | `scorers/*.yaml` | the 8 online evals: kind (code / hybrid), threshold, owner agent, the file a fix usually lands in, the judge's rubric |
-| `benchmarks/ automations/ runners/` | declared for Phases 4 and 11 |
+| `benchmarks/` | cases, variants and suites ([README](benchmarks/README.md)) |
+| `automations/ runners/` | declared for Phase 11 |
 | `sandbox/` | per-ticket Docker sandbox and egress allowlist proxy |
-| `src/swfactory/` | the engine: `config`, `db`, `orchestrator` (Phase 1 handlers), `build` (Phase 2 handlers), `workspace`, `runner`, `verify`, `report`, `githost`, `profile`, `brevity`, `trust`, `schemas`, `scoring`, `metrics`, `lessons`, `clarify`, `improver`, `tracker/`, `harness/`, `cli` |
+| `src/swfactory/` | the engine: `config`, `db`, `orchestrator` (Phase 1 handlers), `build` (Phase 2 handlers), `workspace`, `runner`, `verify`, `report`, `githost`, `profile`, `brevity`, `trust`, `schemas`, `scoring`, `metrics`, `lessons`, `clarify`, `improver`, `bench`, `benchviz`, `tracker/`, `harness/`, `cli` |
 | `fixtures/fake/` | scripted model outputs for known demo tickets (the fake model can't write code) |
 
 ## How the pieces behave

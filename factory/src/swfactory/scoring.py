@@ -195,7 +195,11 @@ def _question_lines(body: str) -> list[str]:
 
 
 def check_verbosity(run: Run) -> CodeResult | None:
-    posted = [_strip_mention(c["body"]) for c in run.comments if c["bot"]]
+    return verbosity_of([_strip_mention(c["body"]) for c in run.comments if c["bot"]])
+
+
+def verbosity_of(posted: list[str]) -> CodeResult | None:
+    """The Verbosity code checks on a list of posted comments (also used by benchmark replays of clarify)."""
     if not posted:
         return None
     failed, findings = 0, []

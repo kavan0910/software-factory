@@ -91,8 +91,10 @@ class SdkHarness:
 class ClaudeCliHarness:
     name = "claude-cli"
 
-    def __init__(self, allow_real_calls: bool, binary: str = "claude", timeout_s: int = 600):
-        self.allow, self.binary, self.timeout = allow_real_calls, binary, timeout_s
+    def __init__(self, allow_real_calls: bool, binary: str = "claude", timeout_s: int = 600, max_call_usd: float = 2.0):
+        # Flags checked against `claude --help` (2026-12): -p, --output-format json, --model, --system-prompt,
+        # --tools "", --no-session-persistence, --max-budget-usd.
+        self.allow, self.binary, self.timeout, self.max_call_usd = allow_real_calls, binary, timeout_s, max_call_usd
 
     def run(self, call: AgentCall, agent: AgentSpec, model: ModelSpec, system_prompt: str) -> RawResult:
         if not self.allow:
@@ -107,8 +109,11 @@ class ClaudeCliHarness:
             model.id,
             "--system-prompt",
             system_prompt,
-            "--max-turns",
-            "1",
+            "--tools",
+            "",  # no built-in tools: the agent answers once with JSON; commands run in the sandbox, not here
+            "--no-session-persistence",
+            "--max-budget-usd",
+            f"{self.max_call_usd:g}",
         ]
         t0 = time.time()
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=self.timeout)

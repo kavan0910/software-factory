@@ -1,0 +1,4 @@
+name: implement-models
+stage: implement
+desc: Default Model Selection for implement. Replays the implement -> verify loop from each case's base commit; quality = the accepted tests passing.
+variants: [current, dev-sonnet, dev-haiku]

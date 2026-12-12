@@ -1,0 +1,2 @@
+name: current
+desc: The factory as defined in factory.yaml and agents/ (the baseline every suite compares against).

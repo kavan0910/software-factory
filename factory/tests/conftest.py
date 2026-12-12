@@ -77,7 +77,16 @@ def factory_root(tmp_path: Path) -> Path:
         ROOT,
         dst,
         ignore=shutil.ignore_patterns(
-            ".venv*", "*.nosync", "__pycache__", ".pytest_cache", "tests", "src", "sandbox", ".ruff_cache", "uv.lock"
+            ".venv*",
+            "*.nosync",
+            "__pycache__",
+            "cases",
+            ".pytest_cache",
+            "tests",
+            "src",
+            "sandbox",
+            ".ruff_cache",
+            "uv.lock",
         ),
     )
     origin = make_origin(tmp_path)

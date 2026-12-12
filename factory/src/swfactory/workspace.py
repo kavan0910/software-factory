@@ -68,7 +68,10 @@ class Workspace:
     def worktree(self, ticket: str) -> Path:
         return self.root / "work" / ticket
 
-    def checkout(self, ticket: str, repo_url: str, base: str, branch: str | None = None) -> Path:
+    def checkout(
+        self, ticket: str, repo_url: str, base: str, branch: str | None = None, start: str | None = None
+    ) -> Path:
+        """A worktree for the ticket on its branch, from origin/<base> or, for a benchmark replay, a commit SHA."""
         clone = self.clone_dir(repo_url)
         if not (clone / ".git").exists() and not (clone / "HEAD").exists():
             clone.parent.mkdir(parents=True, exist_ok=True)
@@ -77,8 +80,19 @@ class Workspace:
         path = self.worktree(ticket)
         if path.exists():
             return path  # resuming: keep the work already done
+        if start:
+            self.ensure_commit(repo_url, start)
         path.parent.mkdir(parents=True, exist_ok=True)
-        _git(clone, "worktree", "add", "--quiet", "-B", branch or branch_for(ticket), str(path), f"origin/{base}")
+        _git(
+            clone,
+            "worktree",
+            "add",
+            "--quiet",
+            "-B",
+            branch or branch_for(ticket),
+            str(path),
+            start or f"origin/{base}",
+        )
         name, email = self.identity
         _git(path, "config", "user.name", name)
         _git(path, "config", "user.email", email)
@@ -89,6 +103,31 @@ class Workspace:
         with exclude.open("a") as fh:
             fh.write("\n" + "\n".join(GENERATED) + "\n")
         return path
+
+    def ensure_commit(self, repo_url: str, sha: str) -> Path:
+        """Make a commit available in the clone (fetching every branch, then the SHA itself if needed)."""
+        clone = self.clone_dir(repo_url)
+        if _git(clone, "cat-file", "-t", sha, check=False).strip() != "commit":
+            _git(clone, "fetch", "--quiet", "origin", "+refs/heads/*:refs/remotes/origin/*", check=False)
+        if _git(clone, "cat-file", "-t", sha, check=False).strip() != "commit":
+            _git(clone, "fetch", "--quiet", "origin", sha)
+        return clone
+
+    def show(self, repo_url: str, sha: str, rel: str) -> str:
+        return _git(self.ensure_commit(repo_url, sha), "show", f"{sha}:{rel}")
+
+    def files_between(self, repo_url: str, base: str, head: str) -> list[str]:
+        clone = self.ensure_commit(repo_url, base)
+        self.ensure_commit(repo_url, head)
+        return [f for f in _git(clone, "diff", "--name-only", base, head).splitlines() if f]
+
+    @staticmethod
+    def shas(path: Path, base: str) -> dict:
+        """The commit the branch started from and its head (recorded on the PR, so benchmarks can replay it)."""
+        return {
+            "base_sha": _git(path, "merge-base", "HEAD", f"origin/{base}").strip(),
+            "head_sha": _git(path, "rev-parse", "HEAD").strip(),
+        }
 
     def base_checkout(self, repo_url: str, base: str, name: str = "_main") -> Path:
         """A clean worktree of the base branch (Perf compares the branch with it)."""

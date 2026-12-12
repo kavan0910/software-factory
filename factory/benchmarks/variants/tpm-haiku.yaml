@@ -1,0 +1,3 @@
+name: tpm-haiku
+desc: TPM on Haiku instead of Sonnet
+models: { tpm: haiku }

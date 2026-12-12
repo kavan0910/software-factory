@@ -21,7 +21,7 @@ from . import db
 from .config import Factory, validate
 from .githost import GitHost
 from .harness import HarnessContext, run_agent
-from .schemas import Improvement
+from .schemas import Edit, Improvement
 from .workspace import Workspace, WorkspaceError
 
 MAX_FILE_CHARS = 8000
@@ -98,8 +98,8 @@ def pr_body(f: Factory, scorer: str, imp: Improvement, fails: list[dict], stat: 
         "```",
         "",
         "- `factory validate` passes on this branch.",
-        "- Benchmark gate (Phase 4): past tickets are replayed and the change merges only with no drop in quality"
-        " and no rise in cost. Until then a person reviews it.",
+        "- Benchmark gate: the stages this change touches are replayed on every benchmark case, main vs this"
+        " branch; the verdict is posted as a comment. A person reviews and merges.",
         "- The factory never merges its own changes.",
         "",
         "_Opened by the Software Factory improver (learning Loop 3)._",
@@ -120,8 +120,15 @@ def sync(con, githost: GitHost) -> None:
 
 
 def improve(
-    ctx: HarnessContext, workspace: Workspace, githost: GitHost, dry_run: bool = False, only: str | None = None
+    ctx: HarnessContext,
+    workspace: Workspace,
+    githost: GitHost,
+    dry_run: bool = False,
+    only: str | None = None,
+    gate: bool = True,
+    gate_harness=None,
 ) -> list[dict]:
+    """gate=True runs the benchmark gate on each new PR (when benchmark cases exist) and posts the verdict."""
     f, con = ctx.factory, ctx.con
     si = f.spec.self_improvement
     now = ctx.clock()
@@ -171,37 +178,84 @@ def improve(
                 }
             )
             continue
-        if not si.repo_url:
-            results.append(
-                _record(con, scorer, tickets, imp.title, "refused", now, "self_improvement.repo_url is empty")
-            )
-            continue
         n = con.execute("SELECT COUNT(*) FROM improvements").fetchone()[0] + 1
-        key = f"improve-{n}"
         branch = f"improver/{scorer.replace('_', '-')}-{n}"
-        try:
-            wt = workspace.checkout(key, si.repo_url, si.base, branch=branch)
-            Workspace.apply(wt / si.subdir, imp.edits, [], True)
-            problems = validate(wt / si.subdir)
-            if problems:
-                results.append(_record(con, scorer, tickets, imp.title, "invalid", now, "; ".join(problems[:5])))
-                workspace.remove(key, si.repo_url)
-                continue
-            stat = Workspace.diff(wt).split("\n\n")[0]
-            msg = f"Improver: {imp.title}\n\n{imp.rationale}\n\nEvidence: {', '.join(tickets)} ({sc.title})."
-            Workspace.commit(wt, msg)
-            Workspace.push(wt, key, branch=branch)
-            pr = githost.open_pr(
-                si.repo_url, branch, si.base, f"[improver] {imp.title}", pr_body(f, scorer, imp, fails, stat), False
-            )
-            workspace.remove(key, si.repo_url)
-        except (WorkspaceError, RuntimeError) as e:
-            results.append(_record(con, scorer, tickets, imp.title, "failed", now, str(e)[-500:]))
+        res = open_definition_pr(
+            f,
+            workspace,
+            githost,
+            key=f"improve-{n}",
+            branch=branch,
+            edits=[e.model_dump() for e in imp.edits],
+            title=f"[improver] {imp.title}",
+            body_for=lambda stat, imp=imp, fails=fails, scorer=scorer: pr_body(f, scorer, imp, fails, stat),
+            message=f"Improver: {imp.title}\n\n{imp.rationale}\n\nEvidence: {', '.join(tickets)} ({sc.title}).",
+            gate_with=(con, gate_harness) if gate else None,
+        )
+        if res["status"] != "open":
+            results.append(_record(con, scorer, tickets, imp.title, res["status"], now, res.get("detail", "")))
             continue
-        r = _record(con, scorer, tickets, imp.title, "open", now, "", branch=branch, pr_url=pr.url)
-        db.event(con, None, "improver_pr", now, scorer=scorer, tickets=tickets, pr=pr.url)
+        r = _record(con, scorer, tickets, imp.title, "open", now, "", branch=branch, pr_url=res["pr_url"])
+        r["gate"] = res.get("gate")
+        db.event(con, None, "improver_pr", now, scorer=scorer, tickets=tickets, pr=res["pr_url"], gate=res.get("gate"))
         results.append(r)
     return results
+
+
+def open_definition_pr(
+    f: Factory,
+    workspace: Workspace,
+    githost: GitHost,
+    *,
+    key: str,
+    branch: str,
+    edits: list[dict],
+    title: str,
+    body_for,
+    message: str,
+    gate_with: tuple | None = None,
+) -> dict:
+    """Apply edits to the factory definition on a new branch, validate, push and open a PR; optionally run the
+    benchmark gate (main vs this branch) and post the verdict as a PR comment. Shared by the improver and
+    `factory bench promote`."""
+    from .bench import gate as bench_gate
+    from .bench import gate_comment, list_cases
+
+    si = f.spec.self_improvement
+    if not si.repo_url:
+        return {"status": "refused", "detail": "self_improvement.repo_url is empty"}
+    try:
+        wt = workspace.checkout(key, si.repo_url, si.base, branch=branch)
+        Workspace.apply(wt / si.subdir, [Edit.model_validate(e) for e in edits], [], True)
+        problems = validate(wt / si.subdir)
+        if problems:
+            workspace.remove(key, si.repo_url)
+            return {"status": "invalid", "detail": "; ".join(problems[:5])}
+        stat = Workspace.diff(wt).split("\n\n")[0]
+        prefix = si.subdir.rstrip("/") + "/"
+        changed = [x.removeprefix(prefix) for x in Workspace.changed_files(wt) if x.startswith(prefix)]
+        Workspace.commit(wt, message)
+        Workspace.push(wt, key, branch=branch)
+        pr = githost.open_pr(si.repo_url, branch, si.base, title, body_for(stat), False)
+        verdict = None
+        if gate_with and list_cases(f):
+            con, harness_for = gate_with
+            main_key = f"{key}-main"
+            main_wt = workspace.checkout(main_key, si.repo_url, si.base, branch=f"bench/main-{key}")
+            try:
+                verdict = bench_gate(f, con, main_wt / si.subdir, wt / si.subdir, changed, harness_for=harness_for)
+                githost.comment(si.repo_url, pr.number, gate_comment(verdict, f))
+            finally:
+                workspace.remove(main_key, si.repo_url)
+        workspace.remove(key, si.repo_url)
+    except (WorkspaceError, RuntimeError, ValueError) as e:
+        return {"status": "failed", "detail": str(e)[-500:]}
+    return {
+        "status": "open",
+        "pr_url": pr.url,
+        "branch": branch,
+        "gate": None if verdict is None else {"pass": verdict["pass"], "stages": list(verdict["stages"])},
+    }
 
 
 def _record(con, scorer, tickets, title, status, now, detail, branch=None, pr_url=None) -> dict:

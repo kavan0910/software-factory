@@ -1,0 +1,3 @@
+name: dev-sonnet
+desc: Dev on Sonnet instead of Opus
+models: { dev: sonnet }

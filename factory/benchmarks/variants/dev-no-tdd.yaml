@@ -1,0 +1,3 @@
+name: dev-no-tdd
+desc: Dev without the tdd skill ("if we remove skill X, does quality drop?")
+drop_skills: { dev: [tdd] }

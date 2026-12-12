@@ -15,6 +15,7 @@ factory lessons list [--status S] | approve ID | retire ID
 factory retro KEY                                 run the Lead's retro on a ticket now
 factory improve [--dry-run] [--scorer S]          open improver PRs against the factory repo from low scores
 factory clarify-level [CREATOR REPO TYPE LEVEL] [--unpin]   show or pin clarification levels (C0/C1/C2)
+factory bench case KEY | list | run SUITE [--yes] | gate --pr N [--no-comment] | promote RUN [--dry-run]
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import clarify, db, improver, scoring, trust
+from . import bench, clarify, db, improver, scoring, trust
 from . import metrics as M
 from .config import FactoryConfigError, load_factory, validate
 from .githost import GhCli
@@ -53,6 +54,8 @@ def _orch(args) -> Orchestrator:
 
 def cmd_validate(args) -> int:
     problems = validate(_root(args))
+    if not problems:
+        problems = bench.check_definitions(load_factory(_root(args)))
     if problems:
         print(f"factory validate: {len(problems)} problem(s)")
         for p in problems:
@@ -346,6 +349,62 @@ def cmd_clarify_level(args) -> int:
     return 0
 
 
+def cmd_bench(args) -> int:
+    orch = _orch(args)
+    f, con = orch.f, orch.con
+    gh = GhCli()
+    if args.bcmd == "case":
+        case = bench.build_case(f, con, gh, orch.workspace, args.key)
+        print(
+            f"{bench.save_case(f, case)}: base {case['base_sha'][:10]}, oracle {len(case['oracle_tests'])} test file(s)"
+        )
+        return 0
+    if args.bcmd == "list":
+        for c in bench.list_cases(f):
+            print(f"case  {c['key']:<10} {c['title']}  (oracle: {', '.join(c['oracle_tests'])})")
+        for p in sorted((bench.bench_dir(f) / "suites").glob("*.yaml")):
+            s = bench.load_suite(f, p.stem)
+            print(f"suite {s.name:<18} stage {s.stage:<9} variants {', '.join(s.variants)}")
+        return 0
+    if args.bcmd == "run":
+        data = bench.run_suite(f, con, args.suite, yes=args.yes)
+        for n, v in data["summary"].items():
+            print(f"{n:<14} quality {v['quality']:.3f}  ${v['cost_per_case_usd']:.4f}/case  ({v['cases']} cases)")
+        print(f"winner (best quality, then cheapest): {bench.winner(data)}")
+        if data["scripted"]:
+            print("scripted model: quality is equal by construction; this run measures cost only")
+        print(data["report"])
+        return 0
+    if args.bcmd == "gate":
+        si = f.spec.self_improvement
+        shas = gh.pr_shas(si.repo_url, args.pr)
+        key = f"gate-{args.pr}"
+        wt = orch.workspace.checkout(key, si.repo_url, si.base, branch=f"bench/{key}", start=shas["head_sha"])
+        main_wt = orch.workspace.checkout(f"{key}-main", si.repo_url, si.base, branch=f"bench/{key}-main")
+        try:
+            prefix = si.subdir.rstrip("/") + "/"
+            changed = [
+                x.removeprefix(prefix)
+                for x in orch.workspace.files_between(si.repo_url, shas["base_sha"], shas["head_sha"])
+                if x.startswith(prefix)
+            ]
+            verdict = bench.gate(f, con, main_wt / si.subdir, wt / si.subdir, changed)
+        finally:
+            orch.workspace.remove(key, si.repo_url)
+            orch.workspace.remove(f"{key}-main", si.repo_url)
+        body = bench.gate_comment(verdict, f)
+        print(body)
+        if not args.no_comment:
+            gh.comment(si.repo_url, args.pr, body)
+        return 0 if verdict["pass"] else 1
+    if args.bcmd == "promote":
+        run_dir = Path(args.run) if Path(args.run).exists() else f.path(f.spec.benchmarks.out) / args.run
+        res = bench.promote(f, con, run_dir, orch.workspace, gh, allow_fake=args.allow_fake, dry_run=args.dry_run)
+        print(json.dumps(res, indent=2, default=str))
+        return 0 if res["status"] in ("open", "kept", "dry-run") else 1
+    return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="factory", description="Software Factory")
     p.add_argument("--root", default=".", help="factory repo root (where factory.yaml is)")
@@ -425,6 +484,22 @@ def main(argv: list[str] | None = None) -> int:
     cl.add_argument("level", nargs="?", choices=["C0", "C1", "C2"])
     cl.add_argument("--unpin", action="store_true")
     cl.set_defaults(fn=cmd_clarify_level)
+
+    be = sub.add_parser("bench", help="benchmark cases, replays, the improver gate and promotion")
+    bsub = be.add_subparsers(dest="bcmd", required=True)
+    bsub.add_parser("case").add_argument("key")
+    bsub.add_parser("list")
+    br = bsub.add_parser("run")
+    br.add_argument("suite")
+    br.add_argument("--yes", action="store_true", help="run even above benchmarks.spend_cap_usd (real harness)")
+    bg = bsub.add_parser("gate")
+    bg.add_argument("--pr", type=int, required=True)
+    bg.add_argument("--no-comment", action="store_true")
+    bp = bsub.add_parser("promote")
+    bp.add_argument("run", help="a run id under benchmarks.out, or its folder")
+    bp.add_argument("--dry-run", action="store_true")
+    bp.add_argument("--allow-fake", action="store_true", help="tests only: promote from scripted results")
+    be.set_defaults(fn=cmd_bench)
 
     args = p.parse_args(argv)
     try:

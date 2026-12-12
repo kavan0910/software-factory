@@ -1,0 +1,4 @@
+name: clarify-models
+stage: clarify
+desc: Default Model Selection for triage and clarify. Quality = Verbosity of the questions and sealed-prediction hits on the creator's real answers.
+variants: [current, pm-haiku, pm-opus, tpm-haiku]

@@ -298,7 +298,15 @@ class BuildHandlers:
         branch = Workspace.push(path, t.key)
         body = (self.run_dir(t) / "report.md").read_text()
         pr = self.githost.open_pr(repo.url, branch, repo.default_branch, f"[{t.key}] {t.title}", body, draft)
-        self.set_flags(t, pr={"number": pr.number, "url": pr.url, "branch": branch_for(t.key)})
+        self.set_flags(
+            t,
+            pr={
+                "number": pr.number,
+                "url": pr.url,
+                "branch": branch_for(t.key),
+                **Workspace.shas(path, repo.default_branch),
+            },
+        )
         lines = "\n".join(t.flags.get("report_summary", []))
         self.post(
             self.ticket(t.key),

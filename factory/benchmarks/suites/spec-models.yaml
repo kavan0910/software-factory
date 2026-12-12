@@ -1,0 +1,4 @@
+name: spec-models
+stage: spec
+desc: Default Model Selection for spec. Quality = recall of the approved criteria and the 15-line limit.
+variants: [current, pm-haiku, pm-opus]

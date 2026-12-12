@@ -1,0 +1,3 @@
+name: lead-sonnet
+desc: Lead on Sonnet instead of Opus
+models: { lead: sonnet }

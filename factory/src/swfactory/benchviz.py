@@ -1,0 +1,153 @@
+"""The benchmark scatter (Fig 8): cost per case (x) against quality (y), one point per variant, target upper left.
+
+Standalone dark HTML with an inline SVG: a validated 3-slot categorical palette (dark steps on #191919; checked
+with the dataviz validator, all pairs), a distinct marker shape per variant as secondary encoding, direct labels, a
+legend, a hover tooltip and a table view. At most 3 variants per chart (the palette's all-pairs cap); more are
+listed in the table only.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+
+SERIES = ["#338ced", "#e76624", "#00a888"]  # dark categorical slots 1-3 (blue, orange, aqua)
+SHAPES = ["circle", "square", "diamond"]
+W, H = 640, 360
+PAD = {"l": 64, "r": 150, "t": 24, "b": 52}
+
+
+def _marker(shape: str, x: float, y: float, color: str) -> str:
+    ring = 'stroke="var(--surface-1)" stroke-width="2"'
+    if shape == "circle":
+        return f'<circle cx="{x:.1f}" cy="{y:.1f}" r="7" fill="{color}" {ring}/>'
+    if shape == "square":
+        return f'<rect x="{x - 6.5:.1f}" y="{y - 6.5:.1f}" width="13" height="13" rx="2" fill="{color}" {ring}/>'
+    return (
+        f'<path d="M{x:.1f} {y - 8.5:.1f} L{x + 8.5:.1f} {y:.1f} L{x:.1f} {y + 8.5:.1f} L{x - 8.5:.1f} {y:.1f} Z" '
+        f'fill="{color}" {ring}/>'
+    )
+
+
+def scatter_svg(data: dict) -> str:
+    s = data["summary"]
+    names = list(s)[:3]
+    costs = [s[n]["cost_per_case_usd"] for n in names]
+    xmax = max(costs) * 1.15 if costs and max(costs) > 0 else 1.0
+    iw, ih = W - PAD["l"] - PAD["r"], H - PAD["t"] - PAD["b"]
+
+    def X(c):
+        return PAD["l"] + c / xmax * iw
+
+    def Y(q):
+        return PAD["t"] + (1 - q) * ih
+
+    parts = [
+        f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="Quality against cost per case for each variant" '
+        'class="viz">'
+    ]
+    for q in (0, 0.25, 0.5, 0.75, 1.0):
+        parts.append(
+            f'<line x1="{PAD["l"]}" x2="{PAD["l"] + iw}" y1="{Y(q):.1f}" y2="{Y(q):.1f}" class="grid"/>'
+            f'<text x="{PAD["l"] - 10}" y="{Y(q) + 4:.1f}" text-anchor="end" class="tick">{q:.2f}</text>'
+        )
+    for i in range(5):
+        c = xmax * i / 4
+        parts.append(f'<text x="{X(c):.1f}" y="{PAD["t"] + ih + 20}" text-anchor="middle" class="tick">${c:.3f}</text>')
+    parts.append(
+        f'<text x="{PAD["l"] + iw / 2}" y="{H - 10}" text-anchor="middle" class="axis">cost per case (USD)</text>'
+        f'<text transform="translate(16 {PAD["t"] + ih / 2}) rotate(-90)" text-anchor="middle" class="axis">'
+        "quality (0–1)</text>"
+        f'<text x="{PAD["l"] + 6}" y="{PAD["t"] + 14}" class="hint">↖ target: cheaper and better</text>'
+    )
+    placed: list[float] = []
+    for i, n in enumerate(names):
+        x, y = X(s[n]["cost_per_case_usd"]), Y(s[n]["quality"])
+        tip = f"{n}: quality {s[n]['quality']:.2f}, ${s[n]['cost_per_case_usd']:.4f} per case, {s[n]['cases']} case(s)"
+        parts.append(
+            f'<g class="pt" data-tip="{html.escape(tip)}" tabindex="0"><circle cx="{x:.1f}" cy="{y:.1f}" r="16" '
+            f'fill="transparent"/>{_marker(SHAPES[i], x, y, SERIES[i])}</g>'
+        )
+        ly = y - 14
+        while any(abs(ly - p) < 15 for p in placed):  # equal quality: stack labels instead of colliding
+            ly -= 15
+        placed.append(ly)
+        parts.append(f'<text x="{x + 10:.1f}" y="{ly:.1f}" class="label">{html.escape(n)}</text>')
+    lx = PAD["l"] + iw + 24
+    for i, n in enumerate(names):
+        ly = PAD["t"] + 10 + i * 24
+        parts.append(_marker(SHAPES[i], lx, ly, SERIES[i]))
+        parts.append(f'<text x="{lx + 14}" y="{ly + 4}" class="legend">{html.escape(n)}</text>')
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+PAGE_CSS = (
+    "body{background:#111;color:#efefef;font:14px system-ui,sans-serif;max-width:980px;margin:32px auto;"
+    "padding:0 16px}table{border-collapse:collapse;width:100%;font-size:12px}"
+    "td,th{border-bottom:1px solid #2e2e2e;padding:6px;text-align:left;vertical-align:top}.caption{color:#9c9c9c}"
+)
+CSS = """
+.viz-root{color-scheme:dark;--surface-1:#191919;--text-primary:#efefef;--text-secondary:#9c9c9c;--grid:#2e2e2e}
+.viz-root{background:var(--surface-1);color:var(--text-primary);border-radius:10px;padding:16px;position:relative}
+.viz{width:100%;height:auto;font-family:ui-monospace,Menlo,monospace}
+.viz .grid{stroke:var(--grid);stroke-width:1}
+.viz .tick,.viz .legend{fill:var(--text-secondary);font-size:11px}
+.viz .axis{fill:var(--text-secondary);font-size:12px}
+.viz .hint{fill:var(--text-secondary);font-size:11px;font-style:italic}
+.viz .label{fill:var(--text-primary);font-size:12px}
+.viz .pt{cursor:default;outline:none}
+.tip{position:absolute;pointer-events:none;background:#2a2a2a;color:var(--text-primary);border:1px solid #444;
+  border-radius:6px;padding:6px 8px;font:12px ui-monospace,Menlo,monospace;display:none;white-space:nowrap}
+"""
+JS = """
+document.querySelectorAll('.viz-root').forEach(function(root){
+  var tip=root.querySelector('.tip');
+  root.querySelectorAll('.pt').forEach(function(g){
+    function show(e){var r=root.getBoundingClientRect(),b=g.getBoundingClientRect();tip.textContent=g.dataset.tip;
+      tip.style.display='block';tip.style.left=(b.left-r.left+b.width/2+12)+'px';tip.style.top=(b.top-r.top-8)+'px';}
+    g.addEventListener('mouseenter',show);g.addEventListener('focus',show);
+    g.addEventListener('mouseleave',function(){tip.style.display='none'});
+    g.addEventListener('blur',function(){tip.style.display='none'});
+  });
+});
+"""
+
+
+def figure(data: dict) -> str:
+    """The scatter, its caption and its table view, as an HTML fragment (embeddable in a report)."""
+    s = data["summary"]
+    cap = (
+        "Scripted model: every model variant returns the same output, so quality is equal by construction and only "
+        "the simulated cost (priced at each tier's real rates) differs. Real calls give real quality."
+        if data.get("scripted")
+        else f"Harness: {', '.join(data.get('harness', []))}."
+    )
+    models = {v["name"]: v.get("models", {}) for v in data.get("variants", [])}
+    rows = "".join(
+        f"<tr><td>{html.escape(n)}</td><td>{html.escape(json.dumps(models.get(n, {})))}</td>"
+        f"<td>{v['quality']:.3f}</td><td>${v['cost_per_case_usd']:.4f}</td><td>{v['cases']}</td></tr>"
+        for n, v in s.items()
+    )
+    return (
+        f'<div class="viz-root">{scatter_svg(data)}<div class="tip"></div></div>'
+        f'<p class="caption">{html.escape(data["suite"])} · stage <b>{html.escape(data["stage"])}</b> · run '
+        f"{html.escape(data['run_id'])}. {html.escape(cap)}</p>"
+        "<details><summary>Table view</summary><table><thead><tr><th>Variant</th><th>Models</th><th>Quality</th>"
+        f"<th>Cost per case</th><th>Cases</th></tr></thead><tbody>{rows}</tbody></table></details>"
+    )
+
+
+def report_html(data: dict) -> str:
+    per_case = "".join(
+        f"<tr><td>{html.escape(r['variant'])}</td><td>{html.escape(r['case'])}</td><td>{r['quality']:.3f}</td>"
+        f"<td>${r['cost_usd']:.4f}</td><td>{r['tokens_in']}/{r['tokens_out']}</td><td>{r['seconds']}s</td>"
+        f"<td><code>{html.escape(json.dumps(r['detail'], default=str)[:300])}</code></td></tr>"
+        for r in data["results"]
+    )
+    return f"""<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Benchmark {html.escape(data["run_id"])}</title><style>{PAGE_CSS}{CSS}</style></head><body>
+<h1>Benchmark: {html.escape(data["suite"])}</h1>{figure(data)}
+<h2>Every replay</h2><table><thead><tr><th>Variant</th><th>Case</th><th>Quality</th><th>Cost</th><th>Tokens in/out</th>
+<th>Time</th><th>Detail</th></tr></thead><tbody>{per_case}</tbody></table><script>{JS}</script></body></html>"""

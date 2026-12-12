@@ -204,6 +204,38 @@ class SelfImprovementSpec(Strict):
     editable: list[str] = ["agents/", "skills/", "stages/", "tools/", "scorers/", "factory.yaml"]
 
 
+class GateSpec(Strict):
+    quality_tolerance: float = 0.02  # a change may lose at most this much quality on any replayed stage
+    cost_tolerance: float = 0.10  # and raise cost by at most this share (longer prompts cost a little more)
+
+
+class BenchmarksSpec(Strict):
+    dir: str = "benchmarks"  # cases/, variants/, suites/
+    out: str = "runs.nosync/_bench"
+    spend_cap_usd: float = 25  # a benchmark run refuses to start above this estimate with a real harness
+    gate: GateSpec = GateSpec()
+
+
+class VariantSpec(Strict):
+    """benchmarks/variants/<name>.yaml: an overlay on the factory definition."""
+
+    name: str
+    desc: str = ""
+    models: dict[str, str] = {}  # agent role -> model tier
+    drop_skills: dict[str, list[str]] = {}  # agent role -> skills removed ("does quality drop without skill X?")
+    harness: Literal["fake", "sdk", "claude-cli"] | None = None
+
+
+class SuiteSpec(Strict):
+    """benchmarks/suites/<name>.yaml: which stage to replay, against which variants, on which cases."""
+
+    name: str
+    stage: Literal["clarify", "spec", "plan", "implement", "review"]
+    desc: str = ""
+    variants: list[str] = Field(min_length=1)
+    cases: list[str] | Literal["all"] = "all"
+
+
 class MonitorSpec(Strict):
     days: float = 14
     check_every_h: float = 6
@@ -236,6 +268,7 @@ class FactorySpec(Strict):
     lessons: LessonsSpec = LessonsSpec()
     self_improvement: SelfImprovementSpec = SelfImprovementSpec()
     monitor: MonitorSpec = MonitorSpec()
+    benchmarks: BenchmarksSpec = BenchmarksSpec()
 
 
 # Stages an agent can declare that are not ticket states: they run beside the line (Phase 3).

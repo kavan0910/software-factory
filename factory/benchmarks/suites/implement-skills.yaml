@@ -1,0 +1,4 @@
+name: implement-skills
+stage: implement
+desc: Skill ablation for implement - does the tdd skill earn its tokens?
+variants: [current, dev-no-tdd]

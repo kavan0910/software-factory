@@ -28,6 +28,12 @@ class GitHost(Protocol):
 
     def status(self, repo_url: str, number: int) -> PrStatus: ...
 
+    def pr_shas(self, repo_url: str, number: int) -> dict:
+        """{base_sha, head_sha, merge_sha} of a PR (benchmark cases replay from base_sha)."""
+        ...
+
+    def comment(self, repo_url: str, number: int, body: str) -> None: ...
+
     def find_revert(self, repo_url: str, number: int, marker: str) -> dict | None:
         """A merged PR that reverts this one (GitHub's revert button titles it 'Revert "<title>"')."""
         ...
@@ -63,6 +69,21 @@ class GhCli:
         )
         comments = [r.get("body", "") for r in d.get("reviews", []) if r.get("state") == "CHANGES_REQUESTED"]
         return PrStatus(d["state"], d.get("reviewDecision") or "", [c for c in comments if c])
+
+    def pr_shas(self, repo_url: str, number: int) -> dict:
+        d = json.loads(
+            self._gh(
+                "pr", "view", str(number), "--repo", _repo(repo_url), "--json", "baseRefOid,headRefOid,mergeCommit"
+            )
+        )
+        return {
+            "base_sha": d["baseRefOid"],
+            "head_sha": d["headRefOid"],
+            "merge_sha": (d.get("mergeCommit") or {}).get("oid"),
+        }
+
+    def comment(self, repo_url: str, number: int, body: str) -> None:
+        self._gh("pr", "comment", str(number), "--repo", _repo(repo_url), "--body", body)
 
     def find_revert(self, repo_url: str, number: int, marker: str) -> dict | None:
         items = json.loads(
@@ -116,3 +137,10 @@ class FakeGitHost:
 
     def find_revert(self, repo_url: str, number: int, marker: str) -> dict | None:
         return self.reverts.get(number)
+
+    def pr_shas(self, repo_url: str, number: int) -> dict:
+        pr = self.prs[number]
+        return {k: pr.get(k) for k in ("base_sha", "head_sha", "merge_sha")}
+
+    def comment(self, repo_url: str, number: int, body: str) -> None:
+        self.prs[number].setdefault("posted", []).append(body)

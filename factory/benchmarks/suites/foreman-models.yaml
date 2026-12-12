@@ -1,0 +1,4 @@
+name: foreman-models
+stage: plan
+desc: Default Model Selection for the Foreman (Lead plan). Quality = recall of the files the accepted change touched and criteria mapped to subtasks.
+variants: [current, lead-sonnet]

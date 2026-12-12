@@ -1,0 +1,3 @@
+name: pm-haiku
+desc: PM on Haiku instead of Sonnet
+models: { pm: haiku }

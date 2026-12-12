@@ -1,0 +1,4 @@
+name: review-models
+stage: review
+desc: Default Model Selection for review. Quality = QA agreeing with the accepted change on every criterion, and Security passing it.
+variants: [current, qa-haiku]

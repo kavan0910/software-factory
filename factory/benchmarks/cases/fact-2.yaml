@@ -1,0 +1,74 @@
+# Benchmark case from FACT-2 (https://github.com/kavan0910/pilot-tasktracker/pull/2). Oracle: the accepted tests at oracle_sha.
+key: FACT-2
+repo: pilot-tasktracker
+title: Show task counts per status for a project
+description: On a project, people want to see how many tasks are in todo, doing and done at a glance. Add an API
+  that returns those counts for a project.
+creator: alice
+issue_type: Story
+work_type: API change
+size: M
+pr: https://github.com/kavan0910/pilot-tasktracker/pull/2
+base_sha: 5439ecff4f63588df7399911fb2ccc9f0f9ae3e4
+oracle_sha: 62990a5cb9b07c303f94a7a571665071ed9b7636
+spec:
+  summary: Show task counts per status for a project
+  criteria:
+  - given: a signed-in project member
+    when: 'they use: Show task counts per status for a project'
+    then: the change works as described in the ticket
+  - given: the feature is available
+    when: 'it comes to: what should the user see when this works as intended'
+    then: The counts for todo, doing and done, plus a total
+  - given: the feature is available
+    when: 'it comes to: which users should be able to use this'
+    then: members of the project
+  assumptions: []
+  out_of_scope: []
+plan:
+  subtasks:
+  - id: S1
+    title: 'Tests first: counts per status, empty project, non-member 404'
+    owner: dev
+    files:
+    - backend/tests/conftest.py
+    - backend/tests/test_tasks.py
+    criteria:
+    - 1
+  - id: S2
+    title: TaskSummary schema, count_by_status query, TaskService.summary, GET endpoint
+    owner: dev
+    files:
+    - backend/app/schemas/task.py
+    - backend/app/repositories/tasks.py
+    - backend/app/services/tasks.py
+    - backend/app/routers/tasks.py
+    criteria:
+    - 1
+  - id: S3
+    title: Verify each criterion and the membership check
+    owner: qa
+    files: []
+    criteria:
+    - 1
+  size: S
+  touches_sensitive: true
+  touches_schema: false
+  pattern_breaks: []
+  risks:
+  - New read endpoint; must keep the 404-for-non-members rule (hide-nonmembers pattern)
+answers:
+- question: What should the user see when this works as intended?
+  answer: The counts for todo, doing and done, plus a total
+  predicted: the updated list with the change applied
+- question: Which users should be able to use this?
+  answer: members of the project
+  predicted: members of the project
+changed_files:
+- backend/app/repositories/tasks.py
+- backend/app/routers/tasks.py
+- backend/app/schemas/task.py
+- backend/app/services/tasks.py
+- backend/tests/test_task_summary.py
+oracle_tests:
+- backend/tests/test_task_summary.py
