@@ -94,7 +94,14 @@ const TABS = ["Timeline", "Thread", "Agents", "Artifacts", "Scores", "Prediction
 function TicketDetail({ ticketKey, version, toast, now }: { ticketKey: string; version?: string; toast: (m: string) => void; now?: number }) {
   const { data: d, error, reload } = useLive<Detail>(`/api/tickets/${encodeURIComponent(ticketKey)}`, version);
   const [tab, setTab] = useState<(typeof TABS)[number]>("Timeline");
-  if (error) return <div className="card error">{error}</div>;
+  if (error)
+    return (
+      <div className="card state-card" role="alert">
+        <h2>No ticket called {ticketKey}</h2>
+        <p className="muted">It may have been typed wrong, or it hasn't reached the factory yet. Ticket ids look like FACT-7.</p>
+        <a className="btn" href="#/runs">Back to all runs</a>
+      </div>
+    );
   if (!d) return <div className="card muted">Loading {ticketKey}…</div>;
   const pr = d.flags.pr as { number: number; url: string } | undefined;
 

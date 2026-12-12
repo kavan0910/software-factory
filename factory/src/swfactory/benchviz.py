@@ -115,7 +115,7 @@ CSS = """
 .card .viz-root{background:transparent;padding:0}
 .viz{width:100%;height:auto;font-family:ui-monospace,Menlo,monospace}
 .viz .v-grid{stroke:var(--grid);stroke-width:1}
-.viz .v-tick,.viz .v-legend{fill:var(--text-secondary);font-size:11px}
+.viz .v-tick,.viz .v-legend{fill:var(--text-secondary);font-size:12px}
 .viz .v-axis{fill:var(--text-secondary);font-size:12px}
 .viz .v-hint{fill:var(--text-secondary);font-size:11px;font-style:italic}
 .viz .v-label{fill:var(--text-primary);font-size:12px}

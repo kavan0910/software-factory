@@ -137,7 +137,9 @@ function Runner({ state, error }: { state: LineState | null; error: string | nul
 }
 
 function LineChip({ state }: { state: LineState }) {
-  return state.line === "paused" ? <span className="chip person">Line paused</span> : <span className="chip line">Line running</span>;
+  if (state.line === "paused") return <span className="chip person">Line paused</span>;
+  if (!state.runner.alive) return <span className="chip quiet">Line idle</span>;
+  return <span className="chip line">Line running</span>;
 }
 
 function HoldChip({ held, onDone }: { held: string[]; onDone: (m: string) => void }) {
@@ -159,7 +161,7 @@ function HoldChip({ held, onDone }: { held: string[]; onDone: (m: string) => voi
 
 function LineToggle({ state, onDone }: { state: LineState | null; onDone: (m: string) => void }) {
   const [busy, setBusy] = useState(false);
-  if (!state) return null;
+  if (!state || (!state.runner.alive && state.line !== "paused")) return null; // nothing to pause without a runner
   const paused = state.line === "paused";
   return (
     <button

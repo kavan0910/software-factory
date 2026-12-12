@@ -17,8 +17,8 @@ const PADX = 64;
 const PADR = 150; // room for the U-turn between the rows
 const ROW1 = 196; // headroom for 3 tokens and a "+n more" above a station (62 + 3 x 34 + margin)
 const ROW2 = 376;
-const GLOBAL_Y = 526;
-const TOKEN_W = 92;
+const GLOBAL_Y = 540;
+const TOKEN_W = 78; // at the narrowest station gap (900 px wide) two neighbouring stacks still keep 8 px apart
 const STACK = 3; // tokens shown per station; more collapse into "+n"
 
 /** The line snakes: ranks left to right on the top row, then back right to left on the second, like a transit
@@ -108,9 +108,9 @@ export function Blueprint({ version, go, now }: { version?: string; go: Go; now?
         </div>
       </section>
 
-      <div className="grid stats" style={{ marginBottom: 16 }}>
+      <div className="ledger" style={{ marginBottom: 16 }}>
         {waiting.length > 0 ? (
-          <div className="card lit stat span-3 lead">
+          <div className="stat lead">
             <div className="v" style={{ color: "var(--person)" }}>{waiting.length}</div>
             <div className="k">Waiting on a person</div>
             <button className="btn small person-act" onClick={() => go("runs", waiting[0].key)}>
@@ -118,7 +118,7 @@ export function Blueprint({ version, go, now }: { version?: string; go: Go; now?
             </button>
           </div>
         ) : (
-          <Stat v="0" k="Waiting on a person" s="nobody: the line is moving" />
+          <Stat v="0" k="Waiting on a person" s="nobody is waiting" />
         )}
         <Stat v={String(active.length)} k="On the line" s={`${(tickets ?? []).length} tickets in all`} />
         <Stat v={String(merged)} k="Merged by people" s="the factory never merges" />
@@ -129,6 +129,7 @@ export function Blueprint({ version, go, now }: { version?: string; go: Go; now?
         <div className="card span-8 map-card" ref={ref} style={{ padding: 0 }}>
           <p className="scroll-hint">Scroll the line sideways</p>
           <LineMap bp={bp} geo={geo} W={W} go={go} fresh={fresh} />
+          <OffLine bp={bp} go={go} />
         </div>
         <div className="card span-4">
           <h2>Latest moves<small>from the run store</small></h2>
@@ -159,7 +160,7 @@ export function Blueprint({ version, go, now }: { version?: string; go: Go; now?
 
 function Stat({ v, k, s }: { v: string; k: string; s: string }) {
   return (
-    <div className="card lit stat span-3">
+    <div className="stat">
       <div className="v">{v}</div>
       <div className="k">{k}</div>
       <div className="s">{s}</div>
@@ -180,6 +181,13 @@ function LineMap({ bp, geo, W, go, fresh }: { bp: BP; geo: ReturnType<typeof pla
     (t) => bp.layout.nodes.find((n) => n.id === t.to)?.lane && pos[t.from] && !bp.states[t.from].global,
   );
   const arrivals = new Set(bp.recent.filter((x) => fresh.has(x.id)).map((x) => x.ticket));
+  const prev = useRef<Record<string, string>>({});
+  const stationOf: Record<string, string> = {};
+  for (const [state, list] of Object.entries(bp.tickets)) for (const t of list) stationOf[t.key] = state;
+  const movedNow = new Set(Object.keys(stationOf).filter((k) => prev.current[k] && prev.current[k] !== stationOf[k]));
+  useEffect(() => {
+    prev.current = stationOf;
+  });
 
   const tokens: { key: string; title: string; paused: boolean; state: string; x: number; y: number }[] = [];
   const more: { state: string; n: number; x: number; y: number; keys: string[] }[] = [];
@@ -192,12 +200,12 @@ function LineMap({ bp, geo, W, go, fresh }: { bp: BP; geo: ReturnType<typeof pla
     const g = p.row === 2;
     const xy = (i: number) =>
       g
-        ? { x: i === 0 ? p.x + 18 : p.x - TOKEN_W / 2, y: i === 0 ? p.y - 14 : p.y + 46 + (i - 1) * 34 }
+        ? { x: p.x - TOKEN_W / 2 + i * (TOKEN_W + 8), y: p.y - 43 } // above its own ring, then to the right
         : { x: p.x - TOKEN_W / 2, y: p.y - 62 - i * 34 };
     list.slice(0, STACK).forEach((t, i) => tokens.push({ ...t, state, ...xy(i) }));
     if (list.length > STACK)
       more.push({ state, n: list.length - STACK, ...xy(STACK), keys: list.slice(STACK).map((t) => t.key) });
-    if (g) lowest = Math.max(lowest, xy(Math.min(list.length, STACK + 1) - 1).y + 40);
+
   }
   const H = lowest + 12;
 
@@ -208,8 +216,8 @@ function LineMap({ bp, geo, W, go, fresh }: { bp: BP; geo: ReturnType<typeof pla
       {branches.map((t, i) => (
         <path key={i} className="branch" d={`M ${pos[t.from].x} ${pos[t.from].y + 46} L ${pos[t.to].x} ${pos[t.to].y - 12}`} />
       ))}
-      <text className="row-label" x={PADX - 20} y={GLOBAL_Y - 62}>From any station, when needed</text>
-      <line x1={PADX - 20} x2={W - PADR + 70} y1={GLOBAL_Y - 50} y2={GLOBAL_Y - 50} stroke="var(--hair)" />
+      <text className="row-label" x={PADX - 20} y={GLOBAL_Y - 76}>From any station, when needed</text>
+      <line x1={PADX - 20} x2={W - PADR + 70} y1={GLOBAL_Y - 64} y2={GLOBAL_Y - 64} stroke="var(--hair)" />
 
       {Object.entries(pos).map(([id, p]) => {
         const s = bp.states[id];
@@ -232,7 +240,8 @@ function LineMap({ bp, geo, W, go, fresh }: { bp: BP; geo: ReturnType<typeof pla
           <g
             key={t.key}
             className={`token${person ? " person" : ""}${t.paused ? " paused" : ""}${arrivals.has(t.key) ? " arrived" : ""}`}
-            style={{ transform: `translate(${t.x}px, ${t.y}px)` }}
+            // The ticket that moved travels now; the ones that stay re-stack only after it has landed.
+            style={{ transform: `translate(${t.x}px, ${t.y}px)`, transitionDelay: movedNow.size && !movedNow.has(t.key) ? "820ms" : "0ms" }}
             tabIndex={0}
             role="link"
             aria-label={`${t.key} at ${label(t.state)}${person ? ", waiting on a person" : ""}${t.paused ? ", paused" : ""}`}
@@ -264,5 +273,22 @@ function StationLabel({ x, y, text }: { x: number; y: number; text: string }) {
     <text x={x} y={y} textAnchor="middle">
       {lines.map((l, i) => <tspan key={i} x={x} dy={i ? 16 : 0}>{l}</tspan>)}
     </text>
+  );
+}
+
+/** Phones: tickets that left the line (escalated, blocked, …) as a plain list, so they are never scrolled away. */
+function OffLine({ bp, go }: { bp: BP; go: Go }) {
+  const off = bp.layout.globals.flatMap((g) => (bp.tickets[g] ?? []).map((t) => ({ ...t, state: g })));
+  if (!off.length) return null;
+  return (
+    <ul className="offline">
+      {off.map((t) => (
+        <li key={t.key}>
+          <button className="btn small" onClick={() => go("runs", t.key)}>
+            <span className="mono">{t.key}</span> {label(t.state)}: a person acts
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
