@@ -26,11 +26,13 @@ from pathlib import Path
 from . import brevity, clarify, db, scoring, trust
 from . import hooks as H
 from .build import BuildHandlers
+from .charters import CharterHandlers
 from .config import Factory
 from .githost import GhCli, GitHost
 from .harness import HarnessContext, OverBudget, run_agent
 from .harness.base import Harness
 from .lessons import Lessons
+from .missions import MissionHandlers
 from .runner import DockerRunner, LocalRunner, Runner
 from .schemas import Plan, Questions, Retro, Spec, TechReview
 from .tracker.base import STATUS_FOR_STATE, Comment, Tracker
@@ -38,7 +40,7 @@ from .workspace import Workspace, branch_for
 
 HANDOFF_DIR = ".factory-handoff"
 
-HUMAN_WAIT_STATES = ("awaiting-creator", "awaiting-approval", "awaiting-plan-approval")
+HUMAN_WAIT_STATES = ("awaiting-creator", "awaiting-approval", "awaiting-plan-approval", "awaiting-mission-approval")
 MAX_STEPS_PER_TICK = 8
 
 
@@ -67,7 +69,7 @@ def notify_macos(title: str, message: str) -> None:  # pragma: no cover - side e
     subprocess.run(["osascript", "-e", script], capture_output=True, timeout=5, check=False)
 
 
-class Orchestrator(BuildHandlers):
+class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers):
     def __init__(
         self,
         factory: Factory,
@@ -156,6 +158,7 @@ class Orchestrator(BuildHandlers):
     def _tick(self) -> dict:
         delay = float(db.get_control(self.con, "step_delay", "0") or 0)  # demo pacing; 0 in normal runs
         new = self.intake()
+        self.charters_tick()  # standing goals on their heartbeat; the tickets they file are picked up next intake
         advanced = 0
         rows = self.con.execute("SELECT * FROM tickets WHERE paused = 0 ORDER BY created_at").fetchall()
         for row in rows:
@@ -221,9 +224,16 @@ class Orchestrator(BuildHandlers):
                 (issue.key, None, self.bp.start, "assigned to the bot", now),
             )
             source = db.get_control(self.con, f"source:{issue.key}", "tracker")  # tracker, mcp, console, ci
-            self.con.execute(
-                "UPDATE tickets SET flags_json = ? WHERE key = ?", (json.dumps({"source": source}), issue.key)
-            )
+            flags = {"source": source}
+            child = self.con.execute(
+                "SELECT parent, child_id FROM mission_children WHERE ticket = ?", (issue.key,)
+            ).fetchone()
+            if child:  # the mission's approval covers its children's scope: no questions, spec and plan pre-approved
+                flags.update(mission=child["parent"], mission_child=child["child_id"], clarify_override="no-questions")
+            ch = self.con.execute("SELECT charter FROM charter_tickets WHERE ticket = ?", (issue.key,)).fetchone()
+            if ch:
+                flags.update(charter=ch["charter"])
+            self.con.execute("UPDATE tickets SET flags_json = ? WHERE key = ?", (json.dumps(flags), issue.key))
             db.event(self.con, issue.key, "intake", now, title=issue.title)
             new.append(issue.key)
         return new
@@ -737,7 +747,7 @@ class Orchestrator(BuildHandlers):
             if tpm.migration_note.strip() and not t.flags.get("tpm_note"):
                 self.set_flags(t, tpm_note=tpm.migration_note.strip(), tpm_note_by="tpm")
             t = self.ticket(t.key)
-            if tpm.oversized:
+            if tpm.oversized and t.flags.get("mission"):  # a mission child must itself be one reviewable change
                 self.post(
                     t,
                     "rejected",
@@ -745,6 +755,8 @@ class Orchestrator(BuildHandlers):
                     f"{tpm.reason or 'please split it into smaller tickets'}.",
                 )
                 return self.transition(t, "rejected", "oversized", why=tpm.reason)
+            if tpm.oversized:  # R6.2: no longer a rejection; the Lead proposes a mission
+                return self.transition(t, "mission-plan", "oversized_mission", why=tpm.reason or tpm.size)
             questions += tpm.questions
             if flags.get("clarify_override") != "no-questions":
                 # Learned clarification (R5.2): the creator x repo x work type profile decides how much to ask.
@@ -938,6 +950,10 @@ class Orchestrator(BuildHandlers):
 
     def h_awaiting_approval(self, t: Ticket) -> None:
         replies = self.replies(t)
+        if not replies and t.flags.get("mission"):
+            by = f"/approve-mission on {t.flags['mission']}"
+            self.set_flags(t, approved_by=by)
+            return self.transition(self.ticket(t.key), "plan", "approved", why=f"covered by {by}")
         if not replies:
             return self.wait_timers(t)
         feedback = "\n".join(brevity.strip_commands(c.body) for c in replies).strip()
@@ -1011,6 +1027,8 @@ class Orchestrator(BuildHandlers):
             inputs["previous_plan"] = json.loads(t.plan_json) if t.plan_json else None
         plan: Plan = self.agent(t, "lead", "plan", inputs)
         level = trust.get(self.con, t.creator, t.repo, self.f.spec.trust, self.clock())["level"]
+        if t.flags.get("charter"):
+            level = "L0"  # R6.1: a charter's tickets start at L0, whatever the owner's own trust
         if plan.touches_sensitive and level != "L0":
             trust.demote(self.con, t.creator, t.repo, "plan touches a sensitive path", self.clock(), self.f.spec.trust)
             level = trust.get(self.con, t.creator, t.repo, self.f.spec.trust, self.clock())["level"]
@@ -1027,6 +1045,8 @@ class Orchestrator(BuildHandlers):
 
     def h_awaiting_plan_approval(self, t: Ticket) -> None:
         replies = self.replies(t)
+        if not replies and t.flags.get("mission"):
+            return self.approve_plan(t, by=f"/approve-mission on {t.flags['mission']}")
         for c in replies:
             if brevity.command(c.body) == "approve-plan":
                 return self.approve_plan(t, by=c.author)

@@ -220,6 +220,47 @@ class SealedScenarios(Out):
     scenarios: list[SealedScenario] = Field(default=[], max_length=8)
 
 
+ID = r"^[A-Za-z][A-Za-z0-9_-]{0,15}$"
+
+
+class MissionChild(Out):
+    id: str = Field(pattern=ID, description="e.g. C1")
+    title: str = Field(min_length=3, max_length=120)
+    description: str = Field(default="", max_length=800)
+    depends_on: list[str] = Field(default=[], max_length=7)
+    milestone: str = Field(pattern=ID)
+
+
+class Milestone(Out):
+    id: str = Field(pattern=ID, description="e.g. M1")
+    title: str = Field(min_length=3, max_length=120)
+    goal: str = Field(max_length=400, description="What is true end to end, on main, when this milestone closes.")
+
+
+class MissionPlan(Out):
+    """Lead, mission-plan stage: an oversized ticket as child tickets with dependencies and ordered milestones."""
+
+    summary: str = Field(default="", max_length=400)
+    oversized: bool = Field(False, description="True when even a mission can't split it into reviewable tickets.")
+    reason: str = Field(default="", max_length=300)
+    milestones: list[Milestone] = Field(default=[], max_length=4)
+    children: list[MissionChild] = Field(default=[], max_length=8)
+
+
+class CharterTicket(Out):
+    objective: str = Field(pattern=ID + "|^[a-z0-9-]{1,40}$")
+    signal: str = Field(default="", max_length=80, description="The evidence this fixes, e.g. a Sentry issue id.")
+    title: str = Field(min_length=5, max_length=120)
+    description: str = Field(max_length=1500)
+
+
+class CharterActions(Out):
+    """Charter Manager, charter stage: tickets to file (it never edits code) and a wiki entry."""
+
+    tickets: list[CharterTicket] = Field(default=[], max_length=3)
+    wiki: str = Field(default="", max_length=1200, description="What changed since the last heartbeat and why.")
+
+
 SCHEMAS: dict[str, type[Out]] = {
     c.__name__: c
     for c in (
@@ -238,5 +279,7 @@ SCHEMAS: dict[str, type[Out]] = {
         ExploitPlan,
         TriageReport,
         SealedScenarios,
+        MissionPlan,
+        CharterActions,
     )
 }

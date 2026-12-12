@@ -59,6 +59,8 @@ STATUS_FOR_STATE = {
     "awaiting-creator": "Awaiting creator",
     "awaiting-approval": "Awaiting approval",
     "awaiting-plan-approval": "Awaiting approval",
+    "awaiting-mission-approval": "Awaiting approval",
+    "mission": "In Progress",
     "blocked": "Blocked – needs info",
     "escalated": "Blocked – needs info",
     "over-budget": "Blocked – needs info",

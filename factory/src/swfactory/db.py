@@ -278,6 +278,64 @@ CREATE TABLE IF NOT EXISTS hook_runs (
   at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS hook_runs_ticket ON hook_runs(ticket, id);
+CREATE TABLE IF NOT EXISTS mission_children (
+  parent TEXT NOT NULL,
+  child_id TEXT NOT NULL,
+  ord INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  milestone TEXT NOT NULL,
+  depends_on TEXT NOT NULL DEFAULT '[]',
+  ticket TEXT,                    -- the child's tracker key, once filed
+  status TEXT NOT NULL DEFAULT 'waiting',   -- waiting | filed | landed | stuck
+  filed_at REAL,
+  landed_at REAL,
+  PRIMARY KEY (parent, child_id)
+);
+CREATE INDEX IF NOT EXISTS mission_children_ticket ON mission_children(ticket);
+CREATE TABLE IF NOT EXISTS mission_milestones (
+  parent TEXT NOT NULL,
+  milestone TEXT NOT NULL,
+  ord INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  goal TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'open',      -- open | failing | closed
+  sealed_json TEXT NOT NULL DEFAULT '{}',   -- {status, digest, count}
+  checked_sha TEXT,
+  result_json TEXT NOT NULL DEFAULT '{}',
+  closed_at REAL,
+  PRIMARY KEY (parent, milestone)
+);
+CREATE TABLE IF NOT EXISTS charters (
+  name TEXT PRIMARY KEY,
+  status TEXT NOT NULL DEFAULT 'active',    -- active | paused
+  paused_reason TEXT,
+  last_beat_at REAL,
+  beats INTEGER NOT NULL DEFAULT 0,
+  rejected_streak INTEGER NOT NULL DEFAULT 0,
+  objectives_json TEXT NOT NULL DEFAULT '[]'
+);
+CREATE TABLE IF NOT EXISTS charter_tickets (
+  charter TEXT NOT NULL,
+  ticket TEXT NOT NULL PRIMARY KEY,
+  objective TEXT NOT NULL,
+  signal TEXT NOT NULL DEFAULT '',
+  filed_at REAL NOT NULL,
+  outcome TEXT NOT NULL DEFAULT 'open'      -- open | landed | rejected
+);
+CREATE TABLE IF NOT EXISTS sentry_issues (   -- the local stand-in for a Sentry project (no Sentry account yet)
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project TEXT NOT NULL,
+  title TEXT NOT NULL,
+  culprit TEXT NOT NULL DEFAULT '',
+  level TEXT NOT NULL DEFAULT 'error',
+  count INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL DEFAULT 'unresolved',  -- unresolved | resolved
+  first_seen REAL NOT NULL,
+  last_seen REAL NOT NULL,
+  resolved_at REAL,
+  resolved_by TEXT
+);
 """
 
 

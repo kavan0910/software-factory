@@ -23,6 +23,9 @@ factory report KEY                                the ticket's final report
 factory console [--port 8787] [--run]             the local console (and, with --run, the runner)
 factory mcp                                       the MCP server over stdio (see ../.mcp.json)
 factory redteam run [--plant P] [--no-file] | verify FINDING | status   red team on an isolated staging replica
+factory mission KEY [--recheck]                   a mission's milestones and children (recheck: run open checks again)
+factory charter [list] | beat NAME | pause NAME | resume NAME   charter managers (standing goals on a heartbeat)
+factory sentry add "TITLE" [--culprit C] | list    the local Sentry stand-in (no Sentry project yet)
 factory hooks [list [KEY]] | retry KEY | note KEY "rollout, backfill, rollback"   policy hooks and blocked moves
 """
 
@@ -470,6 +473,62 @@ def cmd_hooks(args) -> int:
     return 0
 
 
+def cmd_mission(args) -> int:
+    if args.recheck:
+        print(_orch(args).recheck_mission(args.key))
+        return 0
+    v = _ops(args).mission(args.key)
+    if "milestones" not in v:
+        print(v["error"])
+        return 1
+    for m in v["milestones"]:
+        print(f"{m['id']}  {m['status']:<8} {m['title']}  (sealed: {m['sealed'].get('status', '-')})")
+        for c in v["children"]:
+            if c["milestone"] == m["id"]:
+                after = f" after {','.join(c['depends_on'])}" if c["depends_on"] else ""
+                print(
+                    f"    {c['id']}  {c['ticket'] or '(not filed)':<9} {c['state'] or c['status']:<16}"
+                    f" {c['title']}{after}"
+                )
+    return 0
+
+
+def cmd_charter(args) -> int:
+    ops = _ops(args)
+    if args.ccmd in ("pause", "resume"):
+        print(json.dumps(ops.charter_set(args.name, args.ccmd == "resume"), indent=2))
+        return 0
+    if args.ccmd == "beat":
+        orch = _orch(args)
+        with orch.lease() as holder:
+            if holder:
+                print(f"the line is busy ({holder}); the runner beats due charters itself")
+                return 1
+            print(json.dumps(orch.charter_beat(args.name), indent=2))
+        return 0
+    for c in ops.charters():
+        met = sum(1 for o in c["objectives"] if o.get("met"))
+        print(
+            f"{c['name']:<20} {c['status']:<10} every {c['heartbeat_min']}m  {met}/{len(c['objectives'])} met"
+            f"  beats={c['beats']}  tickets={len(c['tickets'])}  {c['title']}"
+        )
+        if c["paused_reason"]:
+            print(f"    paused: {c['paused_reason']}")
+    return 0
+
+
+def cmd_sentry(args) -> int:
+    from .sentry import make_sentry
+
+    if args.scmd == "add":
+        print(json.dumps(_ops(args).sentry_add(args.title, args.culprit), indent=2))
+        return 0
+    f, con = _setup(args)
+    for i in make_sentry(f, con, time.time).issues(args.query):
+        print(f"{i['id']:>5}  {i['count']:>4}x  {i['title']}  ({i['culprit']})")
+    return 0
+
+
 def cmd_report(args) -> int:
     r = _ops(args).report(args.key)
     print(r["report"] or json.dumps(r, indent=2, default=str))
@@ -655,6 +714,23 @@ def main(argv: list[str] | None = None) -> int:
     rtsub.add_parser("verify").add_argument("finding", type=int)
     rtsub.add_parser("status")
     rt.set_defaults(fn=cmd_redteam)
+    mi = sub.add_parser("mission", help="a mission's milestones and child tickets")
+    mi.add_argument("key")
+    mi.add_argument("--recheck", action="store_true", help="run the open milestones' sealed checks again")
+    mi.set_defaults(fn=cmd_mission)
+    ch = sub.add_parser("charter", help="charter managers: standing goals on a heartbeat")
+    ch.set_defaults(fn=cmd_charter, ccmd="list")
+    csub = ch.add_subparsers(dest="ccmd")
+    csub.add_parser("list")
+    for c in ("beat", "pause", "resume"):
+        csub.add_parser(c).add_argument("name")
+    se2 = sub.add_parser("sentry", help="the local Sentry stand-in")
+    ssub = se2.add_subparsers(dest="scmd", required=True)
+    sa = ssub.add_parser("add")
+    sa.add_argument("title")
+    sa.add_argument("--culprit", default="")
+    ssub.add_parser("list").add_argument("--query", default="is:unresolved")
+    se2.set_defaults(fn=cmd_sentry)
     hk = sub.add_parser("hooks", help="policy hooks: declared, recent runs, blocked moves")
     hk.set_defaults(fn=cmd_hooks, hcmd="list")
     hsub = hk.add_subparsers(dest="hcmd")

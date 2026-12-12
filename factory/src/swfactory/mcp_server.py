@@ -114,6 +114,20 @@ def build_server(root: str | Path = ".") -> MCPServer:
             return out({"ok": False, "error": str(e)})
 
     @server.tool()
+    def charters() -> str:
+        """Charter managers (R6.1): each standing goal, its objectives (met or not), heartbeat, paused or active,
+        progress history and the tickets it filed."""
+        return out(ops.charters())
+
+    @server.tool()
+    def mission(key: str) -> str:
+        """A mission (R6.2): its milestones (open, failing, closed, in order) and child tickets with their states."""
+        try:
+            return out(ops.mission(key))
+        except KeyError as e:
+            return out({"ok": False, "error": str(e)})
+
+    @server.tool()
     def hooks(key: str = "") -> str:
         """Hooks (R6.7): the declared policy hooks, recent runs (pass and fail) and any ticket a hook is holding.
         With `key`: only that ticket's runs."""

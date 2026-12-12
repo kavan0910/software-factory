@@ -480,6 +480,10 @@ class BuildHandlers:
         ):
             self.set_flags(t, first_review_at=self.clock())
             t = self.ticket(t.key)
+        if st.state == "CLOSED" and not t.flags.get("pr_closed"):  # closed without merging: a person said no
+            self.set_flags(t, pr_closed=self.clock())
+            db.event(self.con, t.key, "pr_closed", self.clock(), pr=pr["number"])
+            return None
         if st.state == "MERGED":
             self.set_flags(t, merged_at=self.clock())
             return self.transition(self.ticket(t.key), "merged", "merged", why=f"PR #{pr['number']} merged")

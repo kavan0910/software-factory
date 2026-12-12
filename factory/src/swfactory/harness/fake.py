@@ -323,6 +323,56 @@ class FakeHarness:
             )
         return {"verdict": "fail" if findings else "pass", "findings": findings}
 
+    def _lead_mission_plan(self, inputs: dict) -> dict:
+        t = inputs.get("ticket", {})
+        text = self._text(inputs)
+        if _has(text, "rewrite", "redesign everything", "whole app", "entire app"):
+            return {"oversized": True, "reason": "a rewrite can't be split into reviewable tickets"}
+        # Split the title's list ("A, B and C") into one child and one milestone each, landing in order.
+        title = re.sub(r"^(add|build|ship|support)\s+", "", t.get("title", "the work"), flags=re.I)
+        parts = [x.strip() for x in re.split(r",|\band\b|;", title) if x.strip()][:8] or [title]
+        if len(parts) == 1:
+            parts = [f"{parts[0]}: backend", f"{parts[0]}: frontend"]
+        children, milestones = [], []
+        for i, part in enumerate(parts, 1):
+            milestones.append({"id": f"M{i}", "title": part[:120], "goal": f"{part} works end to end on main."})
+            children.append(
+                {
+                    "id": f"C{i}",
+                    "title": part[:120],
+                    "description": f"Part {i} of: {t.get('title', '')}",
+                    "depends_on": [f"C{i - 1}"] if i > 1 else [],
+                    "milestone": f"M{i}",
+                }
+            )
+        return {"summary": f"{len(children)} tickets landing in order", "milestones": milestones, "children": children}
+
+    def _charter_charter(self, inputs: dict) -> dict:
+        open_signals = {x.get("signal") for x in inputs.get("open_tickets", [])}
+        tickets = []
+        for o in inputs.get("objectives", []):
+            if o.get("met"):
+                continue
+            for ev in o.get("evidence", []):
+                sig = str(ev.get("signal", ""))
+                if sig in open_signals or len(tickets) >= 3:
+                    continue
+                tickets.append(
+                    {
+                        "objective": o["id"],
+                        "signal": sig,
+                        "title": f"Fix {ev.get('title', 'the failing objective')}"[:120],
+                        "description": f"{o['desc']} is not met ({o.get('value')} vs target {o.get('target')}). "
+                        f"Evidence: {ev.get('detail', ev.get('title', ''))}. Fixed means the evidence stops "
+                        "reproducing and a test covers it.",
+                    }
+                )
+        met = sum(1 for o in inputs.get("objectives", []) if o.get("met"))
+        return {
+            "tickets": tickets,
+            "wiki": f"{met}/{len(inputs.get('objectives', []))} objectives met; filed {len(tickets)} ticket(s).",
+        }
+
     def _lead_report(self, inputs: dict) -> dict:
         v = inputs.get("verify", {})
         crit = v.get("criteria", [])

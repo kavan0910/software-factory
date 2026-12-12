@@ -69,6 +69,12 @@ hooks:
     trigger: { tool: edit }
     run: python3 {factory}/hooks/no_secrets.py
 
+# Where `sentry` charter objectives read issues. `local` is a stand-in table until a Sentry project exists
+# (`factory sentry add` raises an issue); `api` reads Sentry's REST API with a token from the Keychain.
+sentry:
+  kind: local
+  project: pilot-tasktracker
+
 repos:
   pilot-tasktracker:
     url: https://github.com/kavan0910/pilot-tasktracker

@@ -127,6 +127,21 @@ def compute(con: sqlite3.Connection, since: float | None = None) -> dict:
         "SELECT hook, COUNT(*) AS n, SUM(ok = 0 AND blocking = 1) AS blocked FROM hook_runs GROUP BY hook ORDER BY hook"
     ).fetchall()
     out["hooks"] = {h["hook"]: {"runs": h["n"], "blocked": h["blocked"] or 0} for h in hooks}
+    out["charters"] = {
+        r["name"]: {
+            "status": r["status"],
+            "beats": r["beats"],
+            "objectives_met": sum(1 for o in json.loads(r["objectives_json"]) if o.get("met")),
+            "objectives": len(json.loads(r["objectives_json"])),
+        }
+        for r in con.execute("SELECT * FROM charters ORDER BY name")
+    }
+    out["missions"] = {
+        r["parent"]: {"milestones": r["n"], "closed": r["closed"]}
+        for r in con.execute(
+            "SELECT parent, COUNT(*) AS n, SUM(status = 'closed') AS closed FROM mission_milestones GROUP BY parent"
+        )
+    }
     out["scorer_cost_usd"] = round(sum(s["cost_usd"] for s in out["scorers"].values()), 4)
     out["per_ticket"] = per
     return out

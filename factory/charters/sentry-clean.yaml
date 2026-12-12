@@ -1,0 +1,21 @@
+# A Charter Manager (R6.1): a standing goal on a heartbeat. The manager only files tickets; every fix it causes runs
+# the whole line (spec, plan at trust L0, verify, review by a person). Shipped disabled: set `enabled: true` to let
+# the runner start filing tickets.
+name: sentry-clean
+title: No unresolved Sentry issues
+owner: alice                 # answers and approves this charter's tickets
+repo: pilot-tasktracker
+enabled: false
+heartbeat_min: 60            # 15 min to a day
+max_rejected_in_a_row: 3     # then the charter pauses until a person resumes it
+objectives:
+  - id: no-unresolved-sentry
+    desc: No unresolved Sentry issues in the pilot
+    kind: sentry
+    query: is:unresolved
+    target: 0
+scope:
+  issue_type: Bug
+  paths: [backend/, frontend/src/]
+  max_open_tickets: 2
+  budget_usd_per_heartbeat: 1.0

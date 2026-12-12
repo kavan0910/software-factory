@@ -14,7 +14,7 @@ type Metrics = {
   budget: { soft: number; hard: number };
 };
 
-const TABS = ["Productivity", "Spending", "Scorers"] as const;
+const TABS = ["Productivity", "Spending", "Scorers", "Charters"] as const;
 const n = (x: number | null | undefined, d = 2) => (x === null || x === undefined ? "–" : Number(x).toFixed(d).replace(/\.?0+$/, "") || "0");
 const pct = (x: number | null | undefined) => (x === null || x === undefined ? "–" : `${Math.round(x * 100)}%`);
 const hours = (x: number | null | undefined) =>
@@ -35,7 +35,7 @@ export function Dashboard({ version }: { version?: string }) {
         {TABS.map((t) => <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>{t}</button>)}
       </div>
       {error && <p className="error">{error}</p>}
-      {!m ? <div className="empty">Loading metrics…</div> : tab === "Productivity" ? <Productivity m={m} /> : tab === "Spending" ? <Spending m={m} /> : <ScorerRates m={m} />}
+      {!m ? <div className="empty">Loading metrics…</div> : tab === "Productivity" ? <Productivity m={m} /> : tab === "Spending" ? <Spending m={m} /> : tab === "Charters" ? <Charters version={version} /> : <ScorerRates m={m} />}
     </>
   );
 }
@@ -158,6 +158,44 @@ function ScorerRates({ m }: { m: Metrics }) {
           <tbody>{rows.map(([k, s]) => <tr key={k}><td>{k.replace(/_/g, " ")}</td><td className="num">{s.runs}</td><td className="num">{s.mean_score.toFixed(2)}</td><td className="num">{usd(s.cost_usd)}</td></tr>)}</tbody>
         </table></div>
       </div>
+    </div>
+  );
+}
+
+type Charter = {
+  name: string; title: string; owner: string; status: string; paused_reason: string | null; heartbeat_min: number;
+  beats: number; last_beat_at: number | null;
+  objectives: { id: string; desc: string; value?: number | null; target?: number; op?: string; met: boolean | null }[];
+  history: { at: number; met: number; total: number }[];
+  tickets: { ticket: string; objective: string; signal: string; outcome: string; state: string | null }[];
+};
+
+function Charters({ version }: { version?: string }) {
+  const { data } = useLive<Charter[]>("/api/charters", version);
+  if (!data) return <div className="empty">Loading charters…</div>;
+  if (!data.length) return <div className="empty">No charters in charters/.</div>;
+  return (
+    <div className="grid">
+      {data.map((c) => (
+        <div className="card span-6" key={c.name} aria-label={`Charter ${c.name}`}>
+          <div className="mono faint" style={{ fontSize: 12.5 }}>{c.name} · every {c.heartbeat_min} min · owner {c.owner} · {c.status}</div>
+          <h2 style={{ margin: "4px 0 10px" }}>{c.title}</h2>
+          {c.paused_reason && <p className="error" style={{ margin: "0 0 8px" }}>Paused: {c.paused_reason}</p>}
+          <Bars
+            rows={c.objectives.map((o) => ({ name: `${o.met ? "met" : o.met === false ? "not met" : "not measured"} · ${o.desc}`, value: o.met ? 1 : 0.02, tone: o.met === false ? "fail" : undefined }))}
+            max={1}
+            fmt={(v) => (v >= 1 ? "met" : "open")}
+          />
+          <p className="muted" style={{ fontSize: 13 }}>
+            {c.beats} heartbeats{c.history.length ? ` · progress ${c.history.map((h) => `${h.met}/${h.total}`).join(" → ")}` : ""}
+          </p>
+          {c.tickets.length > 0 && (
+            <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>
+              {c.tickets.map((t) => <li key={t.ticket}><a href={`#/runs/${t.ticket}`}>{t.ticket}</a> · {t.outcome} · {t.state ?? "not picked up yet"} · {t.signal || t.objective}</li>)}
+            </ul>
+          )}
+        </div>
+      ))}
     </div>
   );
 }

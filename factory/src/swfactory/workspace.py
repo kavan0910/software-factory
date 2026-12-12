@@ -69,15 +69,19 @@ class Workspace:
     def worktree(self, ticket: str) -> Path:
         return self.root / "work" / ticket
 
-    def checkout(
-        self, ticket: str, repo_url: str, base: str, branch: str | None = None, start: str | None = None
-    ) -> Path:
-        """A worktree for the ticket on its branch, from origin/<base> or, for a benchmark replay, a commit SHA."""
+    def fetched_clone(self, repo_url: str, base: str) -> Path:
         clone = self.clone_dir(repo_url)
         if not (clone / ".git").exists() and not (clone / "HEAD").exists():
             clone.parent.mkdir(parents=True, exist_ok=True)
             _git(clone.parent, "clone", "--quiet", repo_url, clone.name, timeout=600)
         _git(clone, "fetch", "--quiet", "origin", base)
+        return clone
+
+    def checkout(
+        self, ticket: str, repo_url: str, base: str, branch: str | None = None, start: str | None = None
+    ) -> Path:
+        """A worktree for the ticket on its branch, from origin/<base> or, for a benchmark replay, a commit SHA."""
+        clone = self.fetched_clone(repo_url, base)
         path = self.worktree(ticket)
         if path.exists():
             return path  # resuming: keep the work already done
@@ -131,8 +135,8 @@ class Workspace:
         }
 
     def base_checkout(self, repo_url: str, base: str, name: str = "_main") -> Path:
-        """A clean worktree of the base branch (Perf compares the branch with it)."""
-        clone = self.clone_dir(repo_url)
+        """A clean worktree of the base branch as origin has it now (Perf compares with it; missions test on it)."""
+        clone = self.fetched_clone(repo_url, base)
         path = self.root / "work" / name
         if path.exists():
             _git(path, "checkout", "--quiet", "--detach", f"origin/{base}")

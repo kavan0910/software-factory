@@ -118,6 +118,7 @@ class Operator:
             "pr": (flags.get("pr") or {}).get("url"),
             "recent": [f"{r['from_state'] or '·'} -> {r['to_state']} ({r['why']})" for r in trans][::-1],
             "last_factory_comment": bot_comments[0] if bot_comments else None,
+            "mission": __import__("swfactory.missions", fromlist=["view"]).view(self.con, key),
             "held_by_hook": flags.get("hook_block")
             if (flags.get("hook_block") or {}).get("from") == t["state"]
             else None,
@@ -171,6 +172,49 @@ class Operator:
         if r["ok"]:
             self.wake()
         return r
+
+    def mission(self, key: str) -> dict:
+        from . import missions
+
+        self._ticket(key)
+        v = missions.view(self.con, key)
+        return v or {"ok": False, "error": f"{key} is not a mission"}
+
+    def charters(self) -> list[dict]:
+        from . import charters
+
+        return charters.status(self.f, self.con)
+
+    def charter_set(self, name: str, active: bool) -> dict:
+        if name not in self.f.charters:
+            raise KeyError(f"no charter {name} in {self.f.spec.charters_dir}/")
+        self.con.execute("INSERT OR IGNORE INTO charters (name) VALUES (?)", (name,))
+        self.con.execute(
+            "UPDATE charters SET status = ?, paused_reason = ?, rejected_streak = CASE WHEN ? THEN 0"
+            " ELSE rejected_streak END WHERE name = ?",
+            ("active" if active else "paused", None if active else "paused by a person", active, name),
+        )
+        if active:
+            self.con.execute(  # a resumed charter starts a fresh streak: earlier rejections are settled
+                "UPDATE charter_tickets SET outcome = 'acknowledged' WHERE charter = ? AND outcome = 'rejected'",
+                (name,),
+            )
+        db.event(self.con, None, "charter_resumed" if active else "charter_paused", self.clock(), charter=name)
+        self.wake()
+        return {
+            "ok": True,
+            "charter": name,
+            "status": "active" if active else "paused",
+            "enabled": self.f.charters[name].enabled,
+        }
+
+    def sentry_add(self, title: str, culprit: str = "", count: int = 1) -> dict:
+        from .sentry import LocalSentry
+
+        if self.f.spec.sentry.kind != "local":
+            return {"ok": False, "error": "sentry.kind is api: issues come from Sentry itself"}
+        sid = LocalSentry(self.con, self.f.spec.sentry.project, self.clock).add(title, culprit, count=count)
+        return {"ok": True, "id": sid, "stand_in": True}
 
     def runner_status(self) -> dict:
         beat = float(db.get_control(self.con, "runner_heartbeat", "0") or 0)

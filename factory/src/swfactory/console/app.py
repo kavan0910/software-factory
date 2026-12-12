@@ -24,6 +24,7 @@ from .. import bench, benchviz, db
 from .. import metrics as M
 from ..config import Factory, load_factory
 from ..hooks import runs as hook_runs
+from ..missions import view as mission_view
 from ..service import Operator
 
 STATIC = Path(__file__).parent / "static"
@@ -280,6 +281,7 @@ def create_app(root: str | Path = ".", port: int = 8787) -> FastAPI:
             ],
             "artifacts": artifacts,
             "hook_runs": hook_runs(con, key, 50),
+            "mission": mission_view(con, key),
         }
 
     def ticket_dir(key: str) -> Path:
@@ -530,6 +532,16 @@ def create_app(root: str | Path = ".", port: int = 8787) -> FastAPI:
     @app.post("/api/tickets/{key}/resume")
     def resume(key: str):
         return act(ops.resume, key)
+
+    @app.get("/api/charters")
+    def charters_view():
+        return ops.charters()
+
+    @app.post("/api/charters/{name}/{what}")
+    def charter_action(name: str, what: str):
+        if what not in ("pause", "resume"):
+            raise HTTPException(404, "pause or resume")
+        return act(ops.charter_set, name, what == "resume")
 
     @app.get("/api/hooks")
     def hooks_view(ticket: str | None = None):

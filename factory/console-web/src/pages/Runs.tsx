@@ -15,7 +15,13 @@ type Detail = {
   scores: { scorer: string; score: number; threshold: number; passed: number; reason: string; evidence: string[] }[];
   notes: { id: number; note: string; by: string; at: number; read_at: number | null; read_by: string | null }[];
   artifacts: string[];
+  mission: Mission | null;
   hook_runs: { id: number; hook: string; scope: string; event: string; ok: boolean; blocking: boolean; output: string; at: number; detail: Record<string, string> }[];
+};
+
+type Mission = {
+  milestones: { id: string; title: string; goal: string; status: string; sealed: { status?: string; count?: number } }[];
+  children: { id: string; title: string; milestone: string; depends_on: string[]; ticket: string | null; state: string | null; status: string }[];
 };
 
 type HookBlock = { from: string; to: string; hooks: string[]; reason: string; at: number };
@@ -127,6 +133,7 @@ function TicketDetail({ ticketKey, version, toast, now }: { ticketKey: string; v
       </dl>
 
       {d.flags.hook_block && d.flags.hook_block.from === d.state && <HookHold d={d} block={d.flags.hook_block} toast={toast} reload={reload} />}
+      {d.mission && <MissionPanel m={d.mission} />}
       <Actions d={d} toast={toast} reload={reload} />
 
       <div className="tabs" role="tablist" style={{ marginTop: 18 }}>
@@ -143,6 +150,28 @@ function TicketDetail({ ticketKey, version, toast, now }: { ticketKey: string; v
       {tab === "Artifacts" && <Artifacts d={d} />}
       {tab === "Scores" && <ScoresTab d={d} />}
       {tab === "Predictions" && <Predictions d={d} />}
+    </div>
+  );
+}
+
+function MissionPanel({ m }: { m: Mission }) {
+  return (
+    <div className="card" style={{ margin: "0 0 14px" }} aria-label="Mission">
+      <div className="muted" style={{ fontSize: 13, marginBottom: 6 }}>Mission: milestones close in order, each only when its sealed checks pass on main.</div>
+      {m.milestones.map((ms) => (
+        <div key={ms.id} style={{ marginBottom: 8 }}>
+          <b>{ms.id} · {ms.title}</b> <span className="mono faint">{ms.status}{ms.sealed.status === "sealed" ? ` · ${ms.sealed.count} sealed` : ""}</span>
+          <div className="muted" style={{ fontSize: 13 }}>{ms.goal}</div>
+          <ul style={{ margin: "4px 0 0", paddingLeft: 18, fontSize: 13 }}>
+            {m.children.filter((c) => c.milestone === ms.id).map((c) => (
+              <li key={c.id}>
+                {c.id} · {c.ticket ? <a href={`#/runs/${c.ticket}`}>{c.ticket}</a> : "not filed yet"} · {c.title}
+                {c.depends_on.length ? ` (after ${c.depends_on.join(", ")})` : ""} · <span className="mono">{c.state ?? c.status}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
     </div>
   );
 }

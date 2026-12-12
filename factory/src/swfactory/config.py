@@ -166,6 +166,53 @@ class HookSpec(Strict):
     timeout_s: int = Field(60, ge=1, le=900)
 
 
+class ObjectiveSpec(Strict):
+    """A machine-checkable objective. sentry: unresolved issues matching `query` <= target. command: exits 0 in a
+    fresh checkout of the repo's main. metric: a dotted path in `factory metrics` compared with target by `op`."""
+
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,39}$")
+    desc: str
+    kind: Literal["sentry", "command", "metric"]
+    query: str = "is:unresolved"
+    run: str = ""
+    metric: str = ""
+    op: Literal["<=", ">="] = "<="
+    target: float = 0
+
+
+class CharterScope(Strict):
+    project: str = ""  # tracker project; defaults to the first of tracker.projects
+    issue_type: str = "Bug"
+    paths: list[str] = []  # what the manager may file tickets about (a hint in its prompt)
+    max_open_tickets: int = Field(2, ge=1, le=10)
+    budget_usd_per_heartbeat: float = Field(1.0, gt=0, le=20)
+
+
+class CharterSpec(Strict):
+    """R6.1: a standing goal on a heartbeat. The manager only files tickets; every change still runs the line."""
+
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,39}$")
+    title: str
+    owner: str  # the person who answers and approves this charter's tickets
+    repo: str
+    enabled: bool = False
+    heartbeat_min: int = Field(60, ge=15, le=1440)
+    max_rejected_in_a_row: int = Field(3, ge=1, le=10)
+    objectives: list[ObjectiveSpec] = Field(min_length=1, max_length=6)
+    scope: CharterScope = CharterScope()
+
+
+class SentrySpec(Strict):
+    """Where `sentry` objectives read issues. `local` = the stand-in table (no Sentry account yet); `api` = Sentry's
+    REST API with a token from the macOS Keychain."""
+
+    kind: Literal["local", "api"] = "local"
+    url: str = "https://sentry.io"
+    org: str = ""
+    project: str = "pilot-tasktracker"
+    token_keychain: str = "factory/sentry"
+
+
 class RepoSpec(Strict):
     url: str
     profile: str = ".factory/profile.yaml"
@@ -294,10 +341,12 @@ class FactorySpec(Strict):
     monitor: MonitorSpec = MonitorSpec()
     benchmarks: BenchmarksSpec = BenchmarksSpec()
     hooks: list[HookSpec] = []
+    charters_dir: str = "charters"
+    sentry: SentrySpec = SentrySpec()
 
 
 # Stages an agent can declare that are not ticket states: they run beside the line (Phase 3).
-OFFLINE_STAGES = {"score", "retro", "improve", "recon", "exploit", "triage"}
+OFFLINE_STAGES = {"score", "retro", "improve", "recon", "exploit", "triage", "charter"}
 # Stages that run inside a blueprint state and are charged to the ticket: QA seals scenarios at the top of implement.
 INLINE_STAGES = {"seal": "implement"}
 HOOK_TOOLS = {"edit"}
@@ -313,6 +362,7 @@ class Factory(BaseModel):
     tools: dict[str, ToolSpec]
     skills: set[str]
     scorers: dict[str, ScorerSpec] = {}
+    charters: dict[str, CharterSpec] = {}
 
     def path(self, rel: str) -> Path:
         return (self.root / rel).resolve()
@@ -456,6 +506,30 @@ def load_factory(root: str | Path = ".") -> Factory:
     if any(sc.kind != "code" for sc in scorers.values()) and "scorer" not in agents:
         problems.append("agents: judged scorers need agents/scorer.yaml")
     _check_hooks(spec, bp, problems)
+    charters: dict[str, CharterSpec] = {}
+    for f in sorted((root / spec.charters_dir).glob("*.yaml")):
+        ch = _load(f, CharterSpec, problems)
+        if ch is None:
+            continue
+        where = f"{spec.charters_dir}/{f.name}"
+        if ch.name != f.stem:
+            problems.append(f"{where}: name '{ch.name}' must match the file name")
+        if ch.repo not in spec.repos:
+            problems.append(f"{where}: repo '{ch.repo}' is not in factory.yaml repos")
+        if ch.scope.project and ch.scope.project not in spec.tracker.projects:
+            problems.append(f"{where}: project '{ch.scope.project}' is not in tracker.projects")
+        if ch.scope.issue_type not in spec.tracker.issue_types:
+            problems.append(f"{where}: issue type '{ch.scope.issue_type}' is not in tracker.issue_types")
+        if len({o.id for o in ch.objectives}) != len(ch.objectives):
+            problems.append(f"{where}: objective ids must be unique")
+        for o in ch.objectives:
+            if o.kind == "command" and not o.run.strip():
+                problems.append(f"{where}: objective '{o.id}' (command) needs `run`")
+            if o.kind == "metric" and not o.metric.strip():
+                problems.append(f"{where}: objective '{o.id}' (metric) needs `metric`")
+        charters[ch.name] = ch
+    if charters and "charter" not in agents:
+        problems.append("agents: charters need agents/charter.yaml")
     for key in ("soft", "hard"):
         if key not in spec.budget_usd:
             problems.append(f"factory.yaml: budget_usd.{key} is required")
@@ -464,7 +538,16 @@ def load_factory(root: str | Path = ".") -> Factory:
 
     if problems:
         raise FactoryConfigError(problems)
-    return Factory(root=root, spec=spec, blueprint=bp, agents=agents, tools=tools, skills=skills, scorers=scorers)
+    return Factory(
+        root=root,
+        spec=spec,
+        blueprint=bp,
+        agents=agents,
+        tools=tools,
+        skills=skills,
+        scorers=scorers,
+        charters=charters,
+    )
 
 
 def validate(root: str | Path = ".") -> list[str]:

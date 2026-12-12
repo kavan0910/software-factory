@@ -200,7 +200,9 @@ def parse_numbered(reply: str, count: int) -> dict[int, str]:
     return {k: v for k, v in found.items() if v}
 
 
-COMMANDS = re.compile(r"^\s*/(approve-plan|approve|trust\s+L[012]|ask-me|no-questions|tpm-note)\b", re.I | re.M)
+COMMANDS = re.compile(
+    r"^\s*/(approve-plan|approve-mission|approve|trust\s+L[012]|ask-me|no-questions|tpm-note)\b", re.I | re.M
+)
 
 
 def strip_commands(text: str) -> str:

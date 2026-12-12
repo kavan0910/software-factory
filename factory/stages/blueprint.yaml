@@ -29,14 +29,24 @@ states:
   escalated:         { human: true, global: true, desc: "3 Q&A rounds or 3 failed rework loops; a person takes over." }
   over-budget:       { human: true, global: true, desc: "The hard per-ticket budget was hit." }
   handed-off:        { human: true, global: true, desc: "Handed to a person in the worktree (factory handoff); resumed from the handoff files." }
-  rejected:          { terminal: true, desc: "TPM rejected the ticket as oversized (missions arrive in Phase 9)." }
+  rejected:          { terminal: true, desc: "Too large even as a mission: the Lead could not split it into reviewable tickets." }
+  # Missions (Phase 9, R6.2): an oversized ticket becomes child tickets and milestones, approved once.
+  mission-plan:      { handler: mission_plan, desc: "Lead splits an oversized ticket into child tickets (with dependencies) and ordered milestones." }
+  awaiting-mission-approval: { handler: awaiting_mission_approval, human: true, desc: "Creator replies /approve-mission; any other reply revises the mission. QA then seals each milestone's scenarios." }
+  mission:           { handler: mission, desc: "Children run the normal line as their dependencies land; a milestone closes, in order, only when its sealed scenarios pass on main." }
 
 transitions:
   - { from: intake, to: clarify }
   - { from: intake, to: rejected, when: oversized }
   - { from: clarify, to: awaiting-creator, when: questions_posted }
   - { from: clarify, to: spec, when: skip_allowed }            # R5: only at clarification level C2 with no hard trigger
-  - { from: clarify, to: rejected, when: oversized }
+  - { from: clarify, to: rejected, when: oversized }           # a mission child that is itself too large
+  - { from: clarify, to: mission-plan, when: oversized_mission }
+  - { from: mission-plan, to: awaiting-mission-approval, when: mission_posted }
+  - { from: mission-plan, to: rejected, when: oversized }
+  - { from: awaiting-mission-approval, to: mission-plan, when: mission_feedback }
+  - { from: awaiting-mission-approval, to: mission, when: mission_approved }
+  - { from: mission, to: done, when: mission_complete }
   - { from: awaiting-creator, to: clarify, when: answered_need_more }
   - { from: awaiting-creator, to: spec, when: answered }
   - { from: spec, to: awaiting-approval, when: spec_posted }
@@ -65,6 +75,7 @@ transitions:
   - { from: blocked, to: awaiting-creator, when: creator_replied }        # back to the state it was blocked in
   - { from: blocked, to: awaiting-approval, when: creator_replied }
   - { from: blocked, to: awaiting-plan-approval, when: creator_replied }
+  - { from: blocked, to: awaiting-mission-approval, when: creator_replied }
   - { from: escalated, to: clarify, when: operator_resumed }
   - { from: over-budget, to: plan, when: budget_raised }
   - { from: handed-off, to: verify, when: handed_back }               # the person's changes are the change

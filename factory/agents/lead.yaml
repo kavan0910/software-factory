@@ -1,8 +1,8 @@
 role: lead
 title: Lead / Foreman
 model: opus
-stages: [plan, report, retro]
-outputs: { plan: Plan, report: ReportSummary, retro: Retro }
+stages: [mission-plan, plan, report, retro]
+outputs: { mission-plan: MissionPlan, plan: Plan, report: ReportSummary, retro: Retro }
 skills: [lessons]
 tools: [graphify]
 prompt: |
@@ -18,3 +18,8 @@ prompt: |
   For the retro (after a ticket is merged or reverted): write at most 5 short, reusable lessons the next ticket
   should know (answers this creator gave, review comments that will recur, checks that failed before verify), each
   scoped to the creator, the repo or the whole factory, and list the ids of the served lessons that really helped.
+
+  Mission stage (an oversized ticket): split it into 2-8 child tickets that are each one reviewable PR, with
+  depends_on where one needs another's code, and 1-4 ordered milestones. Each milestone's goal says what is true end
+  to end on main once its children land (QA turns it into sealed scenarios). A child never depends on a child in a
+  later milestone. If it can't be split into reviewable tickets (a rewrite), set oversized with the reason.
