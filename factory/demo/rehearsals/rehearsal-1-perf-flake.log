@@ -1,0 +1,15 @@
+[   0.7s] ticket created {'key': 'FACT-1'}
+[   0.8s] questions posted {'questions': 2}
+[   0.8s] spec posted 
+[   0.8s] plan posted 
+[ 282.9s] stopped at escalated {'sealed_first': {'status': 'ran', 'passed': 0, 'total': 1, 'results': [{'name': 'test_sealed_export.py', 'criterion': 1, 'ok': False}]}, 'sealed_last': {'status': 'ran', 'passed': 1, 'total': 1, 'results': [{'name': 'test_sealed_export.py', 'criterion': 1, 'ok': True}]}, 'suites': [('test:backend', True), ('test:frontend', True), ('lint', True), ('e2e', True)]}
+[ 287.4s] canary drill: rolled back {'errors': 0.2}
+[
+  {
+    "instance": "/Users/kavanbrahmbhatt/code/software-factory/factory/.factory-rehearsal-1797092600-1.nosync",
+    "ticket": "FACT-1",
+    "clean": false,
+    "total_s": 287.4,
+    "sealed_caught": true
+  }
+]

@@ -1,0 +1,32 @@
+[   0.7s] ticket created {'key': 'FACT-1'}
+[   0.8s] questions posted {'questions': 3}
+[   0.8s] spec posted 
+[   0.8s] plan posted 
+[ 191.6s] PR opened {'sealed_first': {'status': 'ran', 'passed': 0, 'total': 1, 'results': [{'name': 'test_sealed_export.py', 'criterion': 1, 'ok': False}]}, 'sealed_last': {'status': 'ran', 'passed': 1, 'total': 1, 'results': [{'name': 'test_sealed_export.py', 'criterion': 1, 'ok': True}]}, 'suites': [('test:backend', True), ('test:frontend', True), ('lint', True), ('e2e', True)]}
+[ 191.8s] merged by a person (local origin) 
+[ 196.0s] release released {'state': 'monitor', 'requests': 30}
+[ 201.4s] canary drill: rolled back {'errors': 0.2}
+[   1.0s] ticket created {'key': 'FACT-1'}
+[   1.0s] questions posted {'questions': 3}
+[   1.1s] spec posted 
+[   1.1s] plan posted 
+[ 257.1s] PR opened {'sealed_first': {'status': 'ran', 'passed': 0, 'total': 1, 'results': [{'name': 'test_sealed_export.py', 'criterion': 1, 'ok': False}]}, 'sealed_last': {'status': 'ran', 'passed': 1, 'total': 1, 'results': [{'name': 'test_sealed_export.py', 'criterion': 1, 'ok': True}]}, 'suites': [('test:backend', True), ('test:frontend', True), ('lint', True), ('e2e', True)]}
+[ 257.3s] merged by a person (local origin) 
+[ 259.5s] release released {'state': 'monitor', 'requests': 30}
+[ 263.2s] canary drill: rolled back {'errors': 0.2}
+[
+  {
+    "instance": "/Users/kavanbrahmbhatt/code/software-factory/factory/.factory-rehearsal-1797093042-1.nosync",
+    "ticket": "FACT-1",
+    "clean": true,
+    "total_s": 201.4,
+    "sealed_caught": true
+  },
+  {
+    "instance": "/Users/kavanbrahmbhatt/code/software-factory/factory/.factory-rehearsal-1797093243-2.nosync",
+    "ticket": "FACT-1",
+    "clean": true,
+    "total_s": 263.2,
+    "sealed_caught": true
+  }
+]
