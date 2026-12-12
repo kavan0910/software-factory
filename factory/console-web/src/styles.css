@@ -221,6 +221,7 @@ pre.block {
 .feed { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .feed li { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--hair); font-size: 13px; }
 .feed li:last-child { border-bottom: 0; }
+.feed a, .comment a, td a { text-decoration: underline; text-decoration-color: rgba(79, 209, 189, 0.45); text-underline-offset: 3px; }
 .feed .t { font-family: var(--mono); color: var(--text-3); font-size: 12px; }
 .feed .why { color: var(--text-3); display: block; font-size: 12.5px; overflow-wrap: anywhere; }
 .feed li.fresh { animation: fresh 1.4s var(--ease); }
@@ -245,6 +246,7 @@ textarea, input[type="text"] {
   padding: 9px 11px; font-size: 16px; resize: vertical;
 }
 @media (min-width: 900px) { textarea, input[type="text"] { font-size: 14px; } }
+textarea::placeholder, input::placeholder { color: var(--text-3); opacity: 1; }
 textarea:focus, input[type="text"]:focus { outline: none; border-color: var(--line); box-shadow: 0 0 0 3px var(--line-soft); }
 .comment { border-left: 2px solid var(--hair-strong); padding: 4px 0 4px 12px; margin: 0 0 14px; }
 .comment.bot { border-color: var(--line-dim); }

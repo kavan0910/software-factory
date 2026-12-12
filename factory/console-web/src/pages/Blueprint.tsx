@@ -155,7 +155,7 @@ function LineMap({ bp, geo, go, fresh }: { bp: BP; geo: ReturnType<typeof place>
   }
 
   return (
-    <svg className="line-map" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="The blueprint as a line: stations and the tickets at them">
+    <svg className="line-map" viewBox={`0 0 ${W} ${H}`} role="group" aria-label="The blueprint as a line: stations and the tickets at them">
       <path d={track} className="track" />
       <path d={track} className="track drawn" style={{ ["--len" as string]: len }} />
       {branches.map((t, i) => (

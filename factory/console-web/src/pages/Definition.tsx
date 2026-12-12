@@ -48,7 +48,7 @@ export function Definition() {
         </div>
         <div className="card span-8">
           <h2 className="mono" style={{ fontWeight: 500 }}>{path}</h2>
-          {text === null ? <p className="muted">Loading…</p> : <pre className="block" style={{ maxHeight: 640 }}>{text}</pre>}
+          {text === null ? <p className="muted">Loading…</p> : <pre className="block" tabIndex={0} aria-label={`${path}, read-only`} style={{ maxHeight: 640 }}>{text}</pre>}
         </div>
         <div className="card span-12">
           <h2>The team</h2>

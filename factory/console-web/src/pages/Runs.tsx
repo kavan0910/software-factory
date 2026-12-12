@@ -284,7 +284,7 @@ function Block({ title, text }: { title?: string; text?: string }) {
   return (
     <div>
       {title && <div className="muted" style={{ fontSize: 13, marginBottom: 6 }}>{title}</div>}
-      <pre className="block">{shown}</pre>
+      <pre className="block" tabIndex={0}>{shown}</pre>
     </div>
   );
 }
@@ -321,7 +321,7 @@ function Artifacts({ d }: { d: Detail }) {
           <div className="tabs" role="tablist">
             {d.artifacts.map((a) => <button key={a} role="tab" aria-selected={a === path} onClick={() => setPath(a)}>{a}</button>)}
           </div>
-          {text === null ? <p className="muted">Loading…</p> : <pre className="block">{text}</pre>}
+          {text === null ? <p className="muted">Loading…</p> : <pre className="block" tabIndex={0}>{text}</pre>}
         </>
       )}
     </div>
