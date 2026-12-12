@@ -86,7 +86,7 @@ def pr_body(f: Factory, scorer: str, imp: Improvement, fails: list[dict], stat: 
     for x in fails:
         reason = (x["reason"] or "").replace("|", "/")[:160]
         lines.append(f"| {x['ticket']} | {x['score']:.2f} | {reason} | `runs/{x['ticket']}/condensed.json` |")
-    ev = [e for x in fails for e in x["evidence"]][:6]
+    ev = list(dict.fromkeys(e for x in fails for e in x["evidence"]))[:6]
     if ev:
         lines += ["", "Evidence quoted from the runs:", "", *[f"- {e}" for e in ev]]
     lines += [

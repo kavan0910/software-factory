@@ -415,7 +415,7 @@ def score_one(ctx: HarnessContext, run: Run, sc: ScorerSpec, condensed: dict) ->
     else:
         score = min(code.score, judge.score)
         reason = judge.reason if judge.score <= code.score else "; ".join(code.findings[:3]) or judge.reason
-    evidence = (code.findings if code else []) + (judge.evidence if judge else [])
+    evidence = list(dict.fromkeys((code.findings if code else []) + (judge.evidence if judge else [])))
     now = ctx.clock()
     passed = int(score >= sc.threshold)
     ctx.con.execute(
