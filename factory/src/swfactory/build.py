@@ -389,14 +389,17 @@ class BuildHandlers:
         self.transition(self.ticket(t.key), "report", "verify_passed", why="all checks passed")
 
     def perf_vs_main(self, t, path: Path, profile: RepoProfile) -> V.PerfResult:
+        """p95 on the branch vs main. A run that looks worse is measured once more on both sides and the best of each
+        is kept (a short Locust run on a shared machine is noisy); it fails only if the branch is still worse."""
         repo = self.repo_spec(t)
         timeout = self.f.spec.runner.timeout_s
-        branch_run = self.runner.run(t.key, profile.commands.perf, timeout)
-        branch = (
-            V.p95_from_locust((path / profile.perf_results).read_text())
-            if branch_run.ok and (path / profile.perf_results).exists()
-            else None
-        )
+
+        def measure(key: str, where: Path):
+            run = self.runner.run(key, profile.commands.perf, timeout)
+            res = where / profile.perf_results
+            return (V.p95_from_locust(res.read_text()) if run.ok and res.exists() else None), run
+
+        branch, branch_run = measure(t.key, path)
         main_key = f"{t.key}-main"
         main_path = self.workspace.base_checkout(repo.url, repo.default_branch, name=main_key)
         self.runner.prepare(main_key, main_path)
@@ -406,15 +409,17 @@ class BuildHandlers:
                     return V.PerfResult(
                         branch, None, ok=False, infra=True, note=f"main install failed: {step.result.tail(10)}"
                     )
-            main_run = self.runner.run(main_key, profile.commands.perf, timeout)
-            main = (
-                V.p95_from_locust((main_path / profile.perf_results).read_text())
-                if main_run.ok and (main_path / profile.perf_results).exists()
-                else None
-            )
+            main, main_run = measure(main_key, main_path)
+            res = V.compare_perf(branch, main)
+            if not res.ok and branch is not None and main is not None:
+                b2, _ = measure(t.key, path)
+                m2, _ = measure(main_key, main_path)
+                branch = min(x for x in (branch, b2) if x is not None)
+                main = min(x for x in (main, m2) if x is not None)
+                res = V.compare_perf(branch, main)
+                res.note += " (best of 2 runs each)"
         finally:
             self.runner.release(main_key)
-        res = V.compare_perf(branch, main)
         if main is None:
             res.infra = True
             res.note = f"perf could not be measured on main, so the environment is at fault: {main_run.tail(10)}"

@@ -14,6 +14,7 @@ is the real line: the Docker sandbox, the pilot's suites, E2E and perf, the rele
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import tempfile
 import time
@@ -229,7 +230,7 @@ def rehearse(root: Path, inst: Path, source_url: str, log=print) -> dict:
     mark("ticket created", key=key)
     d.to(key, ("awaiting-creator",), answer=False)
     q = [c.body for c in orch.tracker.comments(key) if c.author == f.spec.tracker.bot]
-    mark("questions posted", questions=q[-1].count("\n1.") + q[-1].count("\n2.") if q else 0)
+    mark("questions posted", questions=len(re.findall(r"(?m)^\\s*\\d+\\.", q[-1])) if q else 0)
     d.to(key, ("awaiting-approval",))
     mark("spec posted")
     d.to(key, ("awaiting-plan-approval",))

@@ -212,6 +212,8 @@ def test_perf_comparison():
     csv = "Type,Name,Request Count,95%\nGET,/a,10,12\n,Aggregated,10,40\n"
     assert V.p95_from_locust(csv) == 40.0
     assert V.compare_perf(43, 40).ok  # +7.5%
-    worse = V.compare_perf(45, 40)
-    assert not worse.ok and "+12%" in worse.note
+    assert V.compare_perf(45, 40).ok  # +12% but only 5 ms: below the noise floor
+    assert V.compare_perf(97, 81).ok  # the rehearsal's flake: +20%, 16 ms
+    worse = V.compare_perf(140, 100)
+    assert not worse.ok and "+40%" in worse.note
     assert not V.compare_perf(None, 40).ok

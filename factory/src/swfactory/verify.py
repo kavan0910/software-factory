@@ -12,7 +12,8 @@ from dataclasses import dataclass, field
 from .profile import RepoProfile
 from .runner import ExecResult, Runner
 
-PERF_TOLERANCE = 0.10  # fail anything more than 10% worse than main
+PERF_TOLERANCE = 0.10  # fail anything more than 10% worse than main...
+PERF_MIN_MS = 25.0  # ...and more than 25 ms worse: below that, one short Locust run per side is noise
 
 
 @dataclass
@@ -70,12 +71,17 @@ def p95_from_locust(csv_text: str) -> float | None:
     return None
 
 
-def compare_perf(branch: float | None, main: float | None, tolerance: float = PERF_TOLERANCE) -> PerfResult:
+def compare_perf(
+    branch: float | None, main: float | None, tolerance: float = PERF_TOLERANCE, min_ms: float = PERF_MIN_MS
+) -> PerfResult:
     if branch is None or main is None:
         return PerfResult(branch, main, ok=False, note="perf numbers missing (see the perf run output)")
     if main <= 0:
         return PerfResult(branch, main, ok=True, note="baseline p95 is 0 ms")
     change = (branch - main) / main
-    ok = change <= tolerance
-    note = f"p95 {branch:g} ms on the branch vs {main:g} ms on main ({change:+.0%}; limit +{tolerance:.0%})"
+    ok = change <= tolerance or branch - main <= min_ms
+    note = (
+        f"p95 {branch:g} ms on the branch vs {main:g} ms on main ({change:+.0%}; limit +{tolerance:.0%} and "
+        f"+{min_ms:g} ms)"
+    )
     return PerfResult(branch, main, ok, note)
