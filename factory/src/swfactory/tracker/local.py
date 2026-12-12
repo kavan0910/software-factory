@@ -45,6 +45,7 @@ class LocalTracker:
             path.parent.mkdir(parents=True, exist_ok=True)
         self.con = sqlite3.connect(str(path), isolation_level=None, check_same_thread=False)
         self.con.row_factory = sqlite3.Row
+        self.con.execute("PRAGMA busy_timeout = 10000")
         self.con.executescript(SCHEMA)
         cols = {r[1] for r in self.con.execute("PRAGMA table_info(issues)")}
         if "created" not in cols:  # trackers made before Phase 3

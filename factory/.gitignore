@@ -7,3 +7,5 @@ runs.nosync/
 __pycache__/
 .pytest_cache/
 .ruff_cache/
+console-web/node_modules/
+console-web/*.tsbuildinfo

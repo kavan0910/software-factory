@@ -16,6 +16,12 @@ factory retro KEY                                 run the Lead's retro on a tick
 factory improve [--dry-run] [--scorer S]          open improver PRs against the factory repo from low scores
 factory clarify-level [CREATOR REPO TYPE LEVEL] [--unpin]   show or pin clarification levels (C0/C1/C2)
 factory bench case KEY | list | run SUITE [--yes] | gate --pr N [--no-comment] | promote RUN [--dry-run]
+factory start KEY | --title T [--desc D] [--reporter R]    start a ticket (assign it to the bot)
+factory steer KEY "note"                          a note the ticket's next agent reads
+factory handoff KEY · factory resume KEY --handoff   hand a ticket to your own Claude Code session and back
+factory report KEY                                the ticket's final report
+factory console [--port 8787] [--run]             the local console (and, with --run, the runner)
+factory mcp                                       the MCP server over stdio (see ../.mcp.json)
 """
 
 from __future__ import annotations
@@ -114,19 +120,32 @@ def cmd_tick(args) -> int:
     return 0
 
 
+def run_loop(orch: Orchestrator, interval_s: float, stopping: dict, log=print) -> None:
+    """The one runner: tick, then sleep until the interval passes or someone sets `wake` (a new ticket, a reply
+    from the console or MCP, a steering note). Writes a heartbeat the console and MCP status show."""
+    db.set_control(orch.con, "stop", "0")
+    while not stopping["now"] and db.get_control(orch.con, "stop") != "1":
+        db.set_control(orch.con, "wake", "0")
+        db.set_control(orch.con, "runner_heartbeat", str(time.time()))
+        log(time.strftime("%H:%M:%S"), json.dumps(orch.tick()))
+        deadline = time.time() + interval_s
+        while time.time() < deadline and not stopping["now"] and db.get_control(orch.con, "stop") != "1":
+            db.set_control(orch.con, "runner_heartbeat", str(time.time()))
+            if db.get_control(orch.con, "wake") == "1":
+                break
+            time.sleep(1)
+
+
 def cmd_run(args) -> int:
     orch = _orch(args)
     interval = (args.interval or orch.f.spec.tracker.poll_minutes) * 60
-    db.set_control(orch.con, "stop", "0")
+    if args.step_delay is not None:
+        db.set_control(orch.con, "step_delay", str(args.step_delay))
     stopping = {"now": False}
     signal.signal(signal.SIGINT, lambda *_: stopping.update(now=True))
     signal.signal(signal.SIGTERM, lambda *_: stopping.update(now=True))
-    print(f"factory run: polling every {interval / 60:g} min (Ctrl-C to stop)")
-    while not stopping["now"] and db.get_control(orch.con, "stop") != "1":
-        print(time.strftime("%H:%M:%S"), json.dumps(orch.tick()), flush=True)
-        deadline = time.time() + interval
-        while time.time() < deadline and not stopping["now"] and db.get_control(orch.con, "stop") != "1":
-            time.sleep(1)
+    print(f"factory run: polling every {interval / 60:g} min, waking at once on new work (Ctrl-C to stop)")
+    run_loop(orch, interval, stopping, log=lambda *a: print(*a, flush=True))
     print("factory run: stopped")
     return 0
 
@@ -182,8 +201,12 @@ def cmd_control(args) -> int:
     elif args.key and args.cmd == "pause":
         con.execute("UPDATE tickets SET paused = 1 WHERE key = ?", (args.key,))
         print(f"{args.key} paused")
+    elif args.key and args.cmd == "resume" and getattr(args, "handoff", False):
+        print(f"{args.key} back from the handoff, now in {_orch(args).resume_handoff(args.key)}")
+        db.set_control(con, "wake", "1")
     elif args.key and args.cmd == "resume":
         print(f"{args.key} resumed in state {_orch(args).resume(args.key)}")
+        db.set_control(con, "wake", "1")
     else:
         db.set_control(con, "paused", "1" if args.cmd == "pause" else "0")
         print(f"line {'paused' if args.cmd == 'pause' else 'resumed'}")
@@ -407,6 +430,52 @@ def cmd_bench(args) -> int:
     return 1
 
 
+def _ops(args):
+    from .service import Operator
+
+    return Operator(load_factory(_root(args)))
+
+
+def cmd_start(args) -> int:
+    r = _ops(args).start_ticket(
+        key=args.key, title=args.title, description=args.desc or "", reporter=args.reporter, source="cli"
+    )
+    print(json.dumps(r, indent=2))
+    return 0 if r["ok"] else 1
+
+
+def cmd_steer(args) -> int:
+    print(json.dumps(_ops(args).steer(args.key, args.note, by=args.by), indent=2))
+    return 0
+
+
+def cmd_report(args) -> int:
+    r = _ops(args).report(args.key)
+    print(r["report"] or json.dumps(r, indent=2, default=str))
+    return 0
+
+
+def cmd_handoff(args) -> int:
+    path = _orch(args).handoff(args.key, by=args.by)
+    print(f"{args.key} handed off. Work in its worktree with your own Claude Code session:\n\n  cd {path} && claude\n")
+    print(f"Read .factory-handoff/HANDOFF.md there; when done: factory resume {args.key} --handoff")
+    return 0
+
+
+def cmd_mcp(args) -> int:  # pragma: no cover - stdio loop
+    from .mcp_server import main as serve
+
+    serve(_root(args))
+    return 0
+
+
+def cmd_console(args) -> int:  # pragma: no cover - server loop
+    from .console.app import serve
+
+    serve(_root(args), port=args.port, run=args.run, step_delay=args.step_delay)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="factory", description="Software Factory")
     p.add_argument("--root", default=".", help="factory repo root (where factory.yaml is)")
@@ -434,6 +503,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("tick").set_defaults(fn=cmd_tick)
     r = sub.add_parser("run")
     r.add_argument("--interval", type=float, help="minutes between polls")
+    r.add_argument("--step-delay", type=float, help="seconds between state changes (demo pacing; 0 = off)")
     r.set_defaults(fn=cmd_run)
     st = sub.add_parser("status")
     st.add_argument("key", nargs="?")
@@ -441,6 +511,10 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("pause", "resume"):
         x = sub.add_parser(name)
         x.add_argument("key", nargs="?")
+        if name == "resume":
+            x.add_argument(
+                "--handoff", action="store_true", help="resume from the handoff files (after factory handoff)"
+            )
         x.set_defaults(fn=cmd_control)
     sub.add_parser("stop").set_defaults(fn=cmd_control, key=None)
 
@@ -502,6 +576,31 @@ def main(argv: list[str] | None = None) -> int:
     bp.add_argument("--dry-run", action="store_true")
     bp.add_argument("--allow-fake", action="store_true", help="tests only: promote from scripted results")
     be.set_defaults(fn=cmd_bench)
+
+    so = sub.add_parser("start", help="start a ticket: assign it to the Factory Bot, or create one with --title")
+    so.add_argument("key", nargs="?")
+    so.add_argument("--title")
+    so.add_argument("--desc")
+    so.add_argument("--reporter", default="creator")
+    so.set_defaults(fn=cmd_start)
+    se = sub.add_parser("steer", help="a note the ticket's next agent reads")
+    se.add_argument("key")
+    se.add_argument("note")
+    se.add_argument("--by", default="operator")
+    se.set_defaults(fn=cmd_steer)
+    rp = sub.add_parser("report")
+    rp.add_argument("key")
+    rp.set_defaults(fn=cmd_report)
+    ho = sub.add_parser("handoff", help="hand a ticket to your own Claude Code session in its worktree")
+    ho.add_argument("key")
+    ho.add_argument("--by", default="operator")
+    ho.set_defaults(fn=cmd_handoff)
+    sub.add_parser("mcp", help="the factory MCP server over stdio").set_defaults(fn=cmd_mcp)
+    co = sub.add_parser("console", help="the local console at http://127.0.0.1:8787")
+    co.add_argument("--port", type=int, default=8787)
+    co.add_argument("--run", action="store_true", help="also run the line (the one runner) in this process")
+    co.add_argument("--step-delay", type=float, default=None, help="seconds between state changes (demo pacing)")
+    co.set_defaults(fn=cmd_console)
 
     args = p.parse_args(argv)
     try:

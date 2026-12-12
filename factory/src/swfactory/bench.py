@@ -490,11 +490,6 @@ def summarise(results: list[Result]) -> dict:
 
 
 def _store(con, data: dict) -> None:
-    con.execute(
-        "CREATE TABLE IF NOT EXISTS bench_results (id INTEGER PRIMARY KEY, run_id TEXT NOT NULL, suite TEXT NOT NULL,"
-        " stage TEXT NOT NULL, variant TEXT NOT NULL, case_key TEXT NOT NULL, quality REAL NOT NULL,"
-        " cost_usd REAL NOT NULL, tokens_in INTEGER, tokens_out INTEGER, harness TEXT, detail_json TEXT, at REAL)"
-    )
     for r in data["results"]:
         con.execute(
             "INSERT INTO bench_results (run_id, suite, stage, variant, case_key, quality, cost_usd, tokens_in,"

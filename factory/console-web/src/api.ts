@@ -1,0 +1,113 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+
+export type LineState = {
+  version: string;
+  runner: { alive: boolean; last_beat_s_ago: number | null };
+  line: "running" | "paused";
+  held: string[];
+  harness: string;
+  now: number;
+};
+
+export type TicketRow = {
+  key: string;
+  title: string;
+  state: string;
+  human: boolean;
+  terminal: boolean;
+  creator: string;
+  source: string;
+  work_type: string | null;
+  paused: boolean;
+  cost_usd: number;
+  pr: { number: number; url: string } | null;
+  draft: boolean;
+  updated_at: number;
+  created_at: number;
+  last: { from_state: string | null; to_state: string; why: string; at: number } | null;
+};
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, init);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail || body.error || `${res.status} ${res.statusText}`);
+  return body as T;
+}
+
+export const get = <T,>(path: string) => request<T>(path);
+
+/** Writes carry X-Factory: 1 so another site in the browser can't trigger them (the server checks it). */
+export const post = <T,>(path: string, body?: unknown) =>
+  request<T>(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Factory": "1" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+
+/** Polls /api/state and returns it; `version` changes whenever anything happens on the line. */
+export function useLine(intervalMs = 1200) {
+  const [state, setState] = useState<LineState | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const tick = async () => {
+      try {
+        const s = await get<LineState>("/api/state");
+        if (alive) {
+          setState(s);
+          setError(null);
+        }
+      } catch (e) {
+        if (alive) setError(String(e));
+      }
+    };
+    tick();
+    const id = window.setInterval(tick, intervalMs);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
+  }, [intervalMs]);
+  return { state, error };
+}
+
+/** Fetches `path` and refetches whenever the line's version changes. */
+export function useLive<T>(path: string | null, version: string | undefined) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const seq = useRef(0);
+  const load = useCallback(async () => {
+    if (!path) return;
+    const n = ++seq.current;
+    try {
+      const d = await get<T>(path);
+      if (n === seq.current) {
+        setData(d);
+        setError(null);
+      }
+    } catch (e) {
+      if (n === seq.current) setError(String(e));
+    }
+  }, [path]);
+  useEffect(() => {
+    load();
+  }, [load, version]);
+  return { data, error, reload: load };
+}
+
+export const usd = (n: number | null | undefined, digits = 4) =>
+  n === null || n === undefined ? "–" : `$${n.toFixed(digits)}`;
+
+export function ago(ts: number | null | undefined, now = Date.now() / 1000) {
+  if (!ts) return "–";
+  const s = Math.max(0, now - ts);
+  if (s < 60) return `${Math.round(s)}s ago`;
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
+}
+
+export const clock = (ts: number) =>
+  new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+
+export const label = (state: string) => state.replace(/-/g, " ");

@@ -19,3 +19,16 @@ jobs:
       - run: uv run factory validate
       - run: uv run ruff check src tests
       - run: uv run pytest -q
+
+  console:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: factory/console-web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npx tsc -b
+      - run: npx vite build --outDir /tmp/console-build   # the committed build lives in src/swfactory/console/static

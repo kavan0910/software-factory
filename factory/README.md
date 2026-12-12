@@ -1,7 +1,7 @@
 # The factory
 
 The Software Factory engine: a ticket-to-pull-request line defined as code (layer 00), built and tested through
-the plan's Phase 4. Plan: [`../docs/software-factory-plan.html`](../docs/software-factory-plan.html).
+the plan's Phase 5. Plan: [`../docs/software-factory-plan.html`](../docs/software-factory-plan.html).
 
 ## Status
 
@@ -12,7 +12,8 @@ the plan's Phase 4. Plan: [`../docs/software-factory-plan.html`](../docs/softwar
 | 2 · Build & verify | Per-ticket git worktree + Docker sandbox; Dev edits from the agent-ready index and patterns (path-checked, sensitive paths gated); verify = the repo's suites + Playwright + Perf vs main (+10% limit) + QA per criterion + Security review; rework with failing evidence only (≤3), then a draft PR + escalation; the Lead's report (Markdown + JSON from the run store); PR via gh; ticket comment with the link + 3-line summary; review changes loop back | Real Dev reasoning (scripted demo edits until real calls are approved); parallel verifiers (sequential for now, 16 GB) |
 | 3 · Improvement loop | 8 scorers (`scorers/*.yaml`: code checks + a Haiku judge, thresholds, backfill, own cost); metrics from the run store; Lead retro → lessons (pending → live → retired) served top-k into PM and Lead; learned clarification C0–C2 with hard triggers, step-downs and pins; 14-day monitor (reverts, linked bugs); improver PRs against this repo | A real Haiku judge and Opus improver (scripted until real calls are approved); the benchmark gate (Phase 4) |
 | 4 · Benchmarks & inference | Cases from merged tickets (pinned before the merge, accepted tests as the oracle); isolated replays of implement (the real loop, in the sandbox) and of clarify, spec, plan and review; variants and Default Model Selection suites per stage; cost vs quality scatter; promotion through a PR; the benchmark gate on improver PRs; `claude -p` harness checked against a stub | Real quality numbers (the scripted model is tier-blind, so runs measure cost only and promotion refuses them); more cases (one merged ticket so far) |
-| 5+ | States are declared in the blueprint and hold the ticket | Console, MCP, missions, release lane, … |
+| 5 · Access & console | Local console (FastAPI + React, 127.0.0.1 only): the line (live blueprint), Runs (thread, agents, artifacts, steering), Dashboard, Scorers, Benchmarks, read-only Definition; factory MCP server (`../.mcp.json`); steering notes injected at the next agent turn; pause/resume; handoff to your own Claude Code session and back; one runner (tick lease) that wakes on new work; PR-ready notifications | Saying it live from a Claude Code session (tested through the MCP client, not a live session); Jira start-by-key goes through Jira assignment |
+| 6+ | States are declared in the blueprint and hold the ticket | Demo seed, missions, release lane, … |
 
 ## Run it
 
@@ -30,7 +31,11 @@ uv run factory metrics                    # cost per merged PR, revert rate, cyc
 uv run factory improve --dry-run          # what the improver would change, from failing scores
 uv run factory bench case FACT-2          # a merged ticket becomes a benchmark case
 uv run factory bench run implement-models # replay; writes the cost vs quality scatter
-uv run pytest                             # 109 tests
+uv run factory console --run              # http://127.0.0.1:8787, and this process is the runner
+uv run factory start --title "Export tasks as CSV" --reporter alice
+uv run factory steer FACT-4 "Keep the columns in list order"
+uv run factory handoff FACT-4             # then: factory resume FACT-4 --handoff
+uv run pytest                             # 118 tests
 ```
 
 `factory pause | resume [KEY] | stop`, `factory hold STATE... [--release]` (stop the line at a state, for step-by-step demos), `factory trust show | set USER L0|L1|L2`,
@@ -110,6 +115,20 @@ are watched for 14 days: a revert demotes trust and clarification and feeds the 
 failing scores by scorer and has the `improver` agent edit only the definition (agents, skills, stages, tools,
 scorers, `factory.yaml`); the branch must pass `factory validate` before the PR opens with the evidence. A person
 merges it.
+
+## Phase 5 in one paragraph
+
+One process ticks the line: `factory run`, or `factory console --run`. A lease in the state DB stops a second
+runner from running an agent twice. The CLI, the MCP server and the console never tick. They write to the tracker
+and the state DB and set a `wake` flag, so the runner moves new work within a second; `--step-delay` paces moves
+for a stage demo. The MCP server (`factory mcp`, registered for this repo in `../.mcp.json`) has `start_ticket`,
+`status`, `steer`, `pause`, `resume`, `report`, `answer`, `metrics` and `run_benchmark`. A steering note is stored,
+handed to the ticket's next agent as `operator_notes` and marked read; it never reaches the tracker. `factory
+handoff` parks a ticket in the global `handed-off` state with `.factory-handoff/HANDOFF.md` in its worktree (excluded
+from every commit). `factory resume --handoff` sends the person's changes to verify and their notes to the next
+agent. The console binds to 127.0.0.1, refuses writes without `X-Factory: 1` from its own origin, and serves files
+only from runs/ and the definition. Its UI is built from `console-web/` into `src/swfactory/console/static`, so
+running it needs no Node.
 
 ## Why `.nosync`
 

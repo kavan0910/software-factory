@@ -206,6 +206,30 @@ CREATE TABLE IF NOT EXISTS improvements (
   detail TEXT NOT NULL DEFAULT '',
   at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS steer_notes (
+  id INTEGER PRIMARY KEY,
+  ticket TEXT NOT NULL,
+  note TEXT NOT NULL,
+  by TEXT NOT NULL,
+  at REAL NOT NULL,
+  read_at REAL,
+  read_by TEXT
+);
+CREATE TABLE IF NOT EXISTS bench_results (
+  id INTEGER PRIMARY KEY,
+  run_id TEXT NOT NULL,
+  suite TEXT NOT NULL,
+  stage TEXT NOT NULL,
+  variant TEXT NOT NULL,
+  case_key TEXT NOT NULL,
+  quality REAL NOT NULL,
+  cost_usd REAL NOT NULL,
+  tokens_in INTEGER,
+  tokens_out INTEGER,
+  harness TEXT,
+  detail_json TEXT,
+  at REAL
+);
 CREATE TABLE IF NOT EXISTS control (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -219,6 +243,7 @@ def connect(path: str | Path) -> sqlite3.Connection:
         path.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(str(path), isolation_level=None, check_same_thread=False)
     con.row_factory = sqlite3.Row
+    con.execute("PRAGMA busy_timeout = 10000")  # the runner, console and MCP server share this file
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA foreign_keys=ON")
     con.executescript(SCHEMA)
@@ -245,6 +270,33 @@ def set_control(con: sqlite3.Connection, key: str, value: str) -> None:
 
 
 OFFLINE_AGENTS = ("scorer", "improver")  # tracked on their own; never charged to a ticket's budget
+
+
+LEASE_TTL_S = 900.0  # a tick that builds in Docker can take minutes; a crashed holder's lease expires
+
+
+def acquire_lease(con: sqlite3.Connection, name: str, owner: str, now: float, ttl: float = LEASE_TTL_S) -> str | None:
+    """Take a named lease (atomic under BEGIN IMMEDIATE). Returns None when taken, else the current holder."""
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        row = con.execute("SELECT value FROM control WHERE key = ?", (f"lease:{name}",)).fetchone()
+        if row:
+            holder, _, until = row["value"].rpartition("|")
+            if holder != owner and float(until) > now:
+                con.execute("COMMIT")
+                return holder
+        set_control(con, f"lease:{name}", f"{owner}|{now + ttl}")
+        con.execute("COMMIT")
+        return None
+    except Exception:
+        con.execute("ROLLBACK")
+        raise
+
+
+def release_lease(con: sqlite3.Connection, name: str, owner: str) -> None:
+    row = con.execute("SELECT value FROM control WHERE key = ?", (f"lease:{name}",)).fetchone()
+    if row and row["value"].rpartition("|")[0] == owner:
+        con.execute("DELETE FROM control WHERE key = ?", (f"lease:{name}",))
 
 
 def spent_usd(con: sqlite3.Connection, ticket: str) -> float:

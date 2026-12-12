@@ -316,6 +316,8 @@ class BuildHandlers:
         self.runner.release(t.key)
         self.transition(self.ticket(t.key), "awaiting-review", why=f"PR #{pr.number}{' (draft)' if draft else ''}")
         self.score_safely(self.ticket(t.key))  # online evals on the finished build (Fig 7)
+        if self.notify and not draft:
+            self.notify(f"Factory: {t.key} PR ready", f"{t.title} · {pr.url}")
         if draft:
             self.transition(self.ticket(t.key), "escalated", why="verification failed after the rework limit")
 

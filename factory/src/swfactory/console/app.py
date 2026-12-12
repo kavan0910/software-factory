@@ -1,0 +1,567 @@
+"""The console API (layer 06): read-only views over the state DB, run records and the definition, plus the operator
+actions from `service.Operator`. Bound to 127.0.0.1 only: run records hold prompts and diffs, and this Mac also runs
+Tailscale and ngrok. Writes need the `X-Factory: 1` header and a same-origin (or absent) Origin, so another site in
+the browser can't POST to it. Files are served only from inside runs/ and the definition folders.
+
+    factory console [--port 8787] [--run]      # --run: this process is also the one runner
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+from collections import deque
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from .. import bench, benchviz, db
+from .. import metrics as M
+from ..config import Factory, load_factory
+from ..service import Operator
+
+STATIC = Path(__file__).parent / "static"
+DEFINITION_DIRS = ("agents", "skills", "stages", "tools", "scorers", "benchmarks/suites", "benchmarks/variants")
+HIDDEN_FLAGS = {"answers", "unanswered", "unanswered_assumed"}  # shown elsewhere, or large
+MAX_TEXT = 400_000
+
+
+def layout(f: Factory) -> dict:
+    """Rank every state by its longest forward path from the start (back edges found by DFS are ignored), so the
+    line reads left to right; global states sit on their own row. Generic: it follows stages/blueprint.yaml."""
+    bp = f.blueprint
+    out: dict[str, list[str]] = {}
+    for t in bp.transitions:
+        out.setdefault(t.from_, [])
+        if t.to not in out[t.from_]:
+            out[t.from_].append(t.to)
+    back: set[tuple[str, str]] = set()
+    seen, stack = set(), set()
+
+    def dfs(n):
+        seen.add(n)
+        stack.add(n)
+        for m in out.get(n, []):
+            if m in stack:
+                back.add((n, m))
+            elif m not in seen:
+                dfs(m)
+        stack.discard(n)
+
+    dfs(bp.start)
+    rank = {bp.start: 0}
+    changed = True
+    while changed:
+        changed = False
+        for n, ms in out.items():
+            if n not in rank:
+                continue
+            for m in ms:
+                if (n, m) in back or bp.states[m].global_:
+                    continue
+                if rank.get(m, -1) < rank[n] + 1:
+                    rank[m] = rank[n] + 1
+                    changed = True
+    lanes: dict[int, int] = {}
+    nodes = []
+    for name, s in bp.states.items():
+        if s.global_:
+            continue
+        r = rank.get(name, 0)
+        lane = lanes.get(r, 0)
+        lanes[r] = lane + 1
+        nodes.append({"id": name, "rank": r, "lane": lane})
+    globals_ = [n for n, s in bp.states.items() if s.global_]
+    return {"nodes": nodes, "globals": globals_, "back_edges": sorted(back), "ranks": max(rank.values()) + 1}
+
+
+def _guard(base: Path, rel: str) -> Path:
+    p = (base / rel).resolve()
+    if base.resolve() not in p.parents and p != base.resolve():
+        raise HTTPException(404, "not found")
+    if not p.is_file():
+        raise HTTPException(404, "not found")
+    return p
+
+
+def _text(p: Path) -> str:
+    data = p.read_bytes()[:MAX_TEXT]
+    return data.decode("utf-8", errors="replace")
+
+
+class StartBody(BaseModel):
+    key: str = ""
+    title: str = ""
+    description: str = ""
+    reporter: str = "creator"
+
+
+class NoteBody(BaseModel):
+    note: str
+
+
+class AnswerBody(BaseModel):
+    text: str
+
+
+def create_app(root: str | Path = ".", port: int = 8787) -> FastAPI:
+    f = load_factory(root)
+    con = db.connect(f.path(f.spec.paths.state_db))
+    ops = Operator(f, con=con)
+    runs_root = f.path(f.spec.paths.runs)
+    app = FastAPI(title="Software Factory console", docs_url=None, redoc_url=None)
+    allowed_origins = {
+        f"http://127.0.0.1:{port}",
+        f"http://localhost:{port}",
+        "http://127.0.0.1:5173",
+        "http://localhost:5173",
+    }
+    app.state.log = deque(maxlen=200)
+
+    @app.middleware("http")
+    async def guard_writes(request: Request, call_next):
+        if request.method not in ("GET", "HEAD", "OPTIONS") and request.url.path.startswith("/api/"):
+            origin = request.headers.get("origin")
+            if request.headers.get("x-factory") != "1" or (origin and origin not in allowed_origins):
+                return JSONResponse({"error": "writes need X-Factory: 1 from the console's own origin"}, 403)
+        return await call_next(request)
+
+    def cost(key: str) -> float:
+        return round(db.spent_usd(con, key), 4)
+
+    # ------------------------------------------------------------------ live state
+
+    @app.get("/api/state")
+    def state():
+        """A cheap poll target: `version` changes whenever anything happens."""
+        v = con.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
+        t = con.execute("SELECT COALESCE(MAX(id), 0) FROM transitions").fetchone()[0]
+        return {
+            "version": f"{v}.{t}",
+            "runner": ops.runner_status(),
+            "line": "paused" if db.get_control(con, "paused") == "1" else "running",
+            "held": [x for x in db.get_control(con, "hold").split(",") if x],
+            "harness": f.spec.harness.default,
+            "now": time.time(),
+        }
+
+    @app.get("/api/tickets")
+    def tickets():
+        rows = con.execute("SELECT * FROM tickets ORDER BY updated_at DESC").fetchall()
+        out = []
+        for r in rows:
+            flags = json.loads(r["flags_json"] or "{}")
+            last = con.execute(
+                "SELECT from_state, to_state, why, at FROM transitions WHERE ticket = ? ORDER BY id DESC LIMIT 1",
+                (r["key"],),
+            ).fetchone()
+            out.append(
+                {
+                    "key": r["key"],
+                    "title": r["title"],
+                    "state": r["state"],
+                    "human": f.blueprint.states[r["state"]].human,
+                    "terminal": f.blueprint.states[r["state"]].terminal,
+                    "creator": r["creator"],
+                    "source": flags.get("source", "tracker"),
+                    "work_type": r["work_type"],
+                    "paused": bool(r["paused"]),
+                    "cost_usd": cost(r["key"]),
+                    "pr": flags.get("pr"),
+                    "draft": bool(flags.get("draft")),
+                    "updated_at": r["updated_at"],
+                    "created_at": r["created_at"],
+                    "last": dict(last) if last else None,
+                }
+            )
+        return out
+
+    @app.get("/api/tickets/{key}")
+    def ticket(key: str):
+        r = con.execute("SELECT * FROM tickets WHERE key = ?", (key,)).fetchone()
+        if r is None:
+            raise HTTPException(404, f"no ticket {key}")
+        flags = json.loads(r["flags_json"] or "{}")
+        try:
+            comments = [
+                {"id": c.id, "author": c.author, "body": c.body, "at": c.created, "bot": c.author == ops.tracker.bot}
+                for c in ops.tracker.comments(key)
+            ]
+        except Exception:
+            comments = []
+        preds = [
+            {
+                "round": p["round"],
+                "qno": p["qno"],
+                "question": p["question"],
+                # sealed: the prediction is shown only after the creator has answered (R5.1)
+                "predicted": p["predicted"] if p["actual"] is not None else None,
+                "confidence": p["confidence"] if p["actual"] is not None else None,
+                "actual": p["actual"],
+                "matched": p["matched"],
+                "leading": bool(p["leading"]),
+                "sealed_hash": p["sealed_hash"][:12],
+            }
+            for p in con.execute("SELECT * FROM predictions WHERE ticket = ? ORDER BY round, qno", (key,))
+        ]
+        runs = [
+            {
+                **{k: x[k] for k in ("id", "agent", "stage", "attempt", "model", "tokens_in", "tokens_out")},
+                "tokens_cached": x["tokens_cached"],
+                "cost_usd": round(x["cost_usd"], 5),
+                "seconds": x["duration_s"],
+                "status": x["status"],
+                "at": x["started_at"],
+            }
+            for x in con.execute("SELECT * FROM runs WHERE ticket = ? ORDER BY id", (key,))
+        ]
+        d = runs_root / key
+        artifacts = (
+            sorted(str(p.relative_to(d)) for p in d.glob("*") if p.is_file() and p.suffix in (".md", ".json", ".patch"))
+            if d.exists()
+            else []
+        )
+        return {
+            "key": key,
+            "title": r["title"],
+            "description": r["description"],
+            "state": r["state"],
+            "human": f.blueprint.states[r["state"]].human,
+            "creator": r["creator"],
+            "type": r["issue_type"],
+            "work_type": r["work_type"],
+            "size": r["size"],
+            "round": r["round"],
+            "paused": bool(r["paused"]),
+            "cost_usd": cost(key),
+            "spec": json.loads(r["spec_json"]) if r["spec_json"] else None,
+            "plan": json.loads(r["plan_json"]) if r["plan_json"] else None,
+            "flags": {k: v for k, v in flags.items() if k not in HIDDEN_FLAGS},
+            "transitions": [
+                dict(x)
+                for x in con.execute(
+                    "SELECT from_state, to_state, why, at FROM transitions WHERE ticket = ? ORDER BY id", (key,)
+                )
+            ],
+            "runs": runs,
+            "predictions": preds,
+            "comments": comments,
+            "scores": [
+                {**dict(s), "evidence": json.loads(s["evidence_json"])}
+                for s in con.execute(
+                    "SELECT scorer, score, threshold, passed, reason, evidence_json, cost_usd FROM scores"
+                    " WHERE ticket = ? ORDER BY scorer",
+                    (key,),
+                )
+            ],
+            "notes": [
+                dict(n)
+                for n in con.execute(
+                    "SELECT id, note, by, at, read_at, read_by FROM steer_notes WHERE ticket = ? ORDER BY id", (key,)
+                )
+            ],
+            "events": [
+                {"kind": e["kind"], "at": e["at"], "detail": json.loads(e["detail"])}
+                for e in con.execute(
+                    "SELECT kind, detail, at FROM events WHERE ticket = ? ORDER BY id DESC LIMIT 60", (key,)
+                )
+            ],
+            "artifacts": artifacts,
+        }
+
+    @app.get("/api/tickets/{key}/runs/{agent}/{attempt}")
+    def run_record(key: str, agent: str, attempt: int):
+        d = runs_root / key / agent / str(attempt)
+        if not d.resolve().is_relative_to(runs_root.resolve()) or not d.is_dir():
+            raise HTTPException(404, "no such run")
+        out = {}
+        for name in ("input.json", "output.json", "output.invalid.json", "usage.json", "error.txt"):
+            p = d / name
+            if p.exists():
+                out[name] = _text(p)
+        tp = d / "transcript.jsonl"
+        out["transcript"] = [json.loads(line) for line in _text(tp).splitlines() if line.strip()] if tp.exists() else []
+        sp = d / "system_prompt.md"
+        out["system_prompt"] = _text(sp) if sp.exists() else ""
+        return out
+
+    @app.get("/api/tickets/{key}/artifact")
+    def artifact(key: str, path: str):
+        return {"path": path, "text": _text(_guard(runs_root / key, path))}
+
+    # ------------------------------------------------------------------ the line
+
+    @app.get("/api/blueprint")
+    def blueprint():
+        bp = f.blueprint
+        lay = layout(f)
+        counts: dict[str, list[dict]] = {}
+        for r in con.execute("SELECT key, title, state, paused FROM tickets"):
+            counts.setdefault(r["state"], []).append(
+                {"key": r["key"], "title": r["title"], "paused": bool(r["paused"])}
+            )
+        recent = [
+            dict(x)
+            for x in con.execute(
+                "SELECT id, ticket, from_state, to_state, why, at FROM transitions ORDER BY id DESC LIMIT 24"
+            )
+        ]
+        return {
+            "start": bp.start,
+            "states": {
+                n: {
+                    "desc": s.desc,
+                    "human": s.human,
+                    "terminal": s.terminal,
+                    "global": s.global_,
+                    "built": bool(s.handler or s.terminal or s.global_),
+                }
+                for n, s in bp.states.items()
+            },
+            "transitions": [{"from": t.from_, "to": t.to, "when": t.when} for t in bp.transitions],
+            "layout": lay,
+            "tickets": counts,
+            "recent": recent,
+        }
+
+    # ------------------------------------------------------------------ dashboard
+
+    @app.get("/api/metrics")
+    def metrics():
+        m = M.compute(con)
+        by_agent = [
+            dict(r)
+            for r in con.execute(
+                "SELECT agent, model, COUNT(*) AS calls, SUM(tokens_in) AS tokens_in, SUM(tokens_out) AS tokens_out,"
+                " SUM(tokens_cached) AS tokens_cached, ROUND(SUM(cost_usd), 5) AS cost_usd FROM runs"
+                " WHERE ticket NOT LIKE '%~%' GROUP BY agent, model ORDER BY cost_usd DESC"
+            )
+        ]
+        by_day = [
+            dict(r)
+            for r in con.execute(
+                "SELECT date(started_at, 'unixepoch', 'localtime') AS day, ROUND(SUM(cost_usd), 5) AS cost_usd,"
+                " COUNT(*) AS calls FROM runs GROUP BY day ORDER BY day"
+            )
+        ]
+        by_ticket = [
+            {
+                "key": p["key"],
+                "cost": round(p["cost"], 4),
+                "state": p["state"],
+                "questions": p["questions"],
+                "rework": p["rework"],
+                "merged": p["merged"],
+            }
+            for p in m["per_ticket"]
+        ]
+        return {
+            **{k: v for k, v in m.items() if k != "per_ticket"},
+            "by_agent": by_agent,
+            "by_day": by_day,
+            "by_ticket": by_ticket,
+            "budget": f.spec.budget_usd,
+        }
+
+    @app.get("/api/scorers")
+    def scorers():
+        defs = [
+            {
+                "name": s.name,
+                "title": s.title,
+                "kind": s.kind,
+                "threshold": s.threshold,
+                "owner": s.owner,
+                "desc": s.desc,
+                "improves": s.improves,
+            }
+            for s in f.scorers.values()
+        ]
+        scores = [
+            {**dict(r), "evidence": json.loads(r["evidence_json"])}
+            for r in con.execute(
+                "SELECT ticket, scorer, score, threshold, passed, reason, evidence_json, cost_usd, at FROM scores"
+                " ORDER BY at DESC"
+            )
+        ]
+        improvements = [dict(r) for r in con.execute("SELECT * FROM improvements ORDER BY id DESC")]
+        lessons = [
+            {k: r[k] for k in ("id", "text", "kind", "creator", "repo", "status", "helped", "used", "source_ticket")}
+            for r in con.execute("SELECT * FROM lessons ORDER BY id DESC")
+        ]
+        return {"scorers": defs, "scores": scores, "improvements": improvements, "lessons": lessons}
+
+    @app.get("/api/benchmarks")
+    def benchmarks():
+        out_dir = f.path(f.spec.benchmarks.out)
+        runs = []
+        if out_dir.exists():
+            for d in sorted(out_dir.iterdir(), reverse=True):
+                p = d / "results.json"
+                if p.exists():
+                    data = json.loads(p.read_text())
+                    if data.get("suite") == "gate":
+                        continue
+                    runs.append(
+                        {
+                            "run_id": data["run_id"],
+                            "suite": data["suite"],
+                            "stage": data["stage"],
+                            "scripted": data.get("scripted"),
+                            "summary": data["summary"],
+                            "variants": data.get("variants", []),
+                            "winner": bench.winner(data),
+                            "figure": benchviz.figure(data),
+                        }
+                    )
+        return {
+            "runs": runs,
+            "cases": [
+                {"key": c["key"], "title": c["title"], "oracle": c["oracle_tests"], "base": c["base_sha"][:10]}
+                for c in bench.list_cases(f)
+            ],
+        }
+
+    # ------------------------------------------------------------------ the definition (read-only)
+
+    @app.get("/api/definition")
+    def definition():
+        files = ["factory.yaml"]
+        for d in DEFINITION_DIRS:
+            base = f.root / d
+            if base.exists():
+                files += sorted(
+                    str(p.relative_to(f.root)) for p in base.rglob("*") if p.is_file() and p.suffix in (".yaml", ".md")
+                )
+        return {
+            "files": files,
+            "summary": {
+                "states": len(f.blueprint.states),
+                "transitions": len(f.blueprint.transitions),
+                "agents": len(f.agents),
+                "scorers": len(f.scorers),
+                "skills": len(f.skills),
+            },
+            "agents": [
+                {
+                    "role": a.role,
+                    "title": a.title,
+                    "model": a.model,
+                    "stages": a.stages,
+                    "skills": a.skills,
+                    "tools": a.tools,
+                }
+                for a in f.agents.values()
+            ],
+        }
+
+    @app.get("/api/definition/file")
+    def definition_file(path: str):
+        if path != "factory.yaml" and not any(path.startswith(d + "/") for d in DEFINITION_DIRS):
+            raise HTTPException(404, "not part of the definition")
+        return {"path": path, "text": _text(_guard(f.root, path))}
+
+    # ------------------------------------------------------------------ actions
+
+    def act(fn, *a, **kw):
+        try:
+            return fn(*a, **kw)
+        except KeyError as e:
+            raise HTTPException(404, str(e).strip("'\"")) from e
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from e
+
+    @app.post("/api/tickets")
+    def start(body: StartBody):
+        r = act(
+            ops.start_ticket,
+            key=body.key or None,
+            title=body.title or None,
+            description=body.description,
+            reporter=body.reporter,
+            source="console",
+        )
+        if not r["ok"]:
+            raise HTTPException(400, r["error"])
+        return r
+
+    @app.post("/api/tickets/{key}/steer")
+    def steer(key: str, body: NoteBody):
+        r = act(ops.steer, key, body.note, by="console")
+        if not r["ok"]:
+            raise HTTPException(400, r["error"])
+        return r
+
+    @app.post("/api/tickets/{key}/answer")
+    def answer(key: str, body: AnswerBody):
+        return act(ops.answer, key, body.text)
+
+    @app.post("/api/tickets/{key}/pause")
+    def pause(key: str):
+        return act(ops.pause, key)
+
+    @app.post("/api/tickets/{key}/resume")
+    def resume(key: str):
+        return act(ops.resume, key)
+
+    @app.post("/api/line/{what}")
+    def line(what: str):
+        if what not in ("pause", "resume"):
+            raise HTTPException(404, "pause or resume")
+        return ops.pause() if what == "pause" else ops.resume()
+
+    @app.get("/api/log")
+    def log():
+        return list(app.state.log)
+
+    # ------------------------------------------------------------------ the UI
+
+    if STATIC.exists() and (STATIC / "index.html").exists():
+        app.mount("/assets", StaticFiles(directory=STATIC / "assets"), name="assets")
+
+        @app.get("/{path:path}")
+        def spa(path: str):
+            p = (STATIC / path).resolve()
+            if path and p.is_file() and STATIC.resolve() in p.parents:
+                return FileResponse(p)
+            return FileResponse(STATIC / "index.html")
+
+    return app
+
+
+def serve(root: str | Path = ".", port: int = 8787, run: bool = False, step_delay: float | None = None) -> None:
+    import uvicorn
+
+    app = create_app(root, port)
+    if run:
+        from ..cli import run_loop
+        from ..harness import make_harness
+        from ..orchestrator import Orchestrator, notify_macos
+        from ..tracker import make_tracker
+
+        f = load_factory(root)
+        rcon = db.connect(f.path(f.spec.paths.state_db))  # the runner's own connection
+        if step_delay is not None:
+            db.set_control(rcon, "step_delay", str(step_delay))
+        orch = Orchestrator(f, rcon, make_tracker(f), make_harness(f), notify=notify_macos)
+        stopping = {"now": False}
+
+        def logline(*a):
+            line = " ".join(str(x) for x in a)
+            app.state.log.append(line)
+            print(line, flush=True)
+
+        threading.Thread(
+            target=run_loop, args=(orch, f.spec.tracker.poll_minutes * 60, stopping, logline), daemon=True
+        ).start()
+    print(f"Software Factory console: http://127.0.0.1:{port}  (runner {'in this process' if run else 'separate'})")
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning", access_log=False)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    serve(os.environ.get("FACTORY_ROOT", "."))

@@ -36,6 +36,7 @@ GENERATED = [
     "lighthouse-results/",
     ".lighthouseci/",
     "graphify-out/",
+    ".factory-handoff/",
     "*.db",
     "*.sqlite",
 ]
@@ -173,6 +174,17 @@ class Workspace:
                 target.write_text(text.replace(e.find, e.content or "", 1))
             changed.append(rel)
         return changed
+
+    @staticmethod
+    def exclude(path: Path, patterns: list[str]) -> None:
+        """Keep these paths out of every commit from this worktree (added to its info/exclude)."""
+        exclude = Path(_git(path, "rev-parse", "--git-path", "info/exclude").strip())
+        exclude = exclude if exclude.is_absolute() else path / exclude
+        have = exclude.read_text().splitlines() if exclude.exists() else []
+        new = [p for p in patterns if p not in have]
+        if new:
+            with exclude.open("a") as fh:
+                fh.write("\n" + "\n".join(new) + "\n")
 
     @staticmethod
     def diff(path: Path) -> str:

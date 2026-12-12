@@ -28,6 +28,7 @@ states:
   blocked:           { human: true, global: true, desc: "72h with no reply from the creator." }
   escalated:         { human: true, global: true, desc: "3 Q&A rounds or 3 failed rework loops; a person takes over." }
   over-budget:       { human: true, global: true, desc: "The hard per-ticket budget was hit." }
+  handed-off:        { human: true, global: true, desc: "Handed to a person in the worktree (factory handoff); resumed from the handoff files." }
   rejected:          { terminal: true, desc: "TPM rejected the ticket as oversized (missions arrive in Phase 9)." }
 
 transitions:
@@ -66,6 +67,8 @@ transitions:
   - { from: blocked, to: awaiting-plan-approval, when: creator_replied }
   - { from: escalated, to: clarify, when: operator_resumed }
   - { from: over-budget, to: plan, when: budget_raised }
+  - { from: handed-off, to: verify, when: handed_back }               # the person's changes are the change
+  - { from: handed-off, to: implement, when: handed_back_no_change }
 
 policies:
   clarify:

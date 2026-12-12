@@ -1,0 +1,199 @@
+"""Operator actions (layer 06) shared by the CLI, the MCP server and the console, so all three do exactly the same
+thing. None of them ticks the line: they write to the tracker and the state DB and set the `wake` flag, and the one
+runner (`factory run`, or `factory console --run`) picks the work up at once.
+
+    ops = Operator(load_factory("."))
+    ops.start_ticket(key="FACT-12")             # assign an existing ticket to the bot
+    ops.start_ticket(title="Export tasks as CSV", description="...", reporter="alice")
+    ops.status("FACT-12") · ops.steer("FACT-12", "use the existing CSV helper") · ops.pause("FACT-12")
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import time
+from pathlib import Path
+
+from . import db
+from . import metrics as M
+from .config import Factory
+from .tracker import LocalTracker, make_tracker
+
+
+class Operator:
+    def __init__(self, f: Factory, con=None, tracker=None, clock=time.time):
+        self.f = f
+        self.con = con or db.connect(f.path(f.spec.paths.state_db))
+        self.tracker = tracker or make_tracker(f)
+        self.clock = clock
+
+    # ---------------------------------------------------------------- helpers
+
+    def wake(self) -> None:
+        db.set_control(self.con, "wake", "1")
+
+    def _ticket(self, key: str):
+        row = self.con.execute("SELECT * FROM tickets WHERE key = ?", (key,)).fetchone()
+        if row is None:
+            raise KeyError(f"no ticket {key} in the factory yet")
+        return row
+
+    # ---------------------------------------------------------------- actions
+
+    def start_ticket(
+        self,
+        key: str | None = None,
+        title: str | None = None,
+        description: str = "",
+        reporter: str = "creator",
+        issue_type: str = "Story",
+        source: str = "mcp",
+    ) -> dict:
+        """Start an existing tracker ticket (assign it to the Factory Bot) or create one and start it."""
+        bot = self.f.spec.tracker.bot
+        if key:
+            try:
+                issue = self.tracker.get_issue(key)
+            except KeyError:
+                return {
+                    "ok": False,
+                    "error": f"{key} does not exist in the tracker. Give a title to create a new ticket instead.",
+                }
+            if isinstance(self.tracker, LocalTracker):
+                self.tracker.assign(key, bot)
+            else:  # pragma: no cover - Jira: assignment is done in Jira (the poller picks it up)
+                return {"ok": False, "error": "assign the ticket to the Factory Bot in Jira; the poller picks it up"}
+        elif title:
+            if not isinstance(self.tracker, LocalTracker):  # pragma: no cover
+                return {"ok": False, "error": "creating tickets is only supported on the local tracker"}
+            issue = self.tracker.create(
+                self.f.spec.tracker.projects[0], title, description, reporter, issue_type, assignee=bot
+            )
+            key = issue.key
+        else:
+            return {"ok": False, "error": "give a ticket key, or a title to create one"}
+        db.set_control(self.con, f"source:{key}", source)
+        self.wake()
+        return {
+            "ok": True,
+            "key": key,
+            "title": issue.title,
+            "note": "assigned to the Factory Bot; the runner picks it up",
+        }
+
+    def status(self, key: str | None = None) -> dict:
+        if not key:
+            rows = self.con.execute("SELECT key, state, title, flags_json FROM tickets ORDER BY created_at").fetchall()
+            return {
+                "line": "paused" if db.get_control(self.con, "paused") == "1" else "running",
+                "held_states": [x for x in db.get_control(self.con, "hold").split(",") if x],
+                "runner": self.runner_status(),
+                "tickets": [
+                    {
+                        "key": r["key"],
+                        "state": r["state"],
+                        "title": r["title"],
+                        "cost_usd": round(db.spent_usd(self.con, r["key"]), 4),
+                        "pr": (json.loads(r["flags_json"] or "{}").get("pr") or {}).get("url"),
+                    }
+                    for r in rows
+                ],
+            }
+        t = self._ticket(key)
+        flags = json.loads(t["flags_json"] or "{}")
+        trans = self.con.execute(
+            "SELECT from_state, to_state, why, at FROM transitions WHERE ticket = ? ORDER BY id DESC LIMIT 8", (key,)
+        ).fetchall()
+        bot_comments = []
+        with contextlib.suppress(Exception):
+            bot_comments = [c.body for c in self.tracker.comments(key) if c.author == self.tracker.bot][-1:]
+        return {
+            "key": key,
+            "title": t["title"],
+            "state": t["state"],
+            "paused": bool(t["paused"]),
+            "waiting_on": "a person" if self.f.blueprint.states[t["state"]].human else "the factory",
+            "cost_usd": round(db.spent_usd(self.con, key), 4),
+            "pr": (flags.get("pr") or {}).get("url"),
+            "recent": [f"{r['from_state'] or '·'} -> {r['to_state']} ({r['why']})" for r in trans][::-1],
+            "last_factory_comment": bot_comments[0] if bot_comments else None,
+            "unread_notes": self.con.execute(
+                "SELECT COUNT(*) FROM steer_notes WHERE ticket = ? AND read_at IS NULL", (key,)
+            ).fetchone()[0],
+        }
+
+    def runner_status(self) -> dict:
+        beat = float(db.get_control(self.con, "runner_heartbeat", "0") or 0)
+        age = self.clock() - beat if beat else None
+        return {"alive": age is not None and age < 30, "last_beat_s_ago": None if age is None else round(age, 1)}
+
+    def steer(self, key: str, note: str, by: str = "operator") -> dict:
+        self._ticket(key)
+        if not note.strip():
+            return {"ok": False, "error": "empty note"}
+        cur = self.con.execute(
+            "INSERT INTO steer_notes (ticket, note, by, at) VALUES (?, ?, ?, ?)", (key, note.strip(), by, self.clock())
+        )
+        db.event(self.con, key, "steer", self.clock(), by=by, chars=len(note))
+        self.wake()
+        return {"ok": True, "note_id": cur.lastrowid, "delivered": "at the ticket's next agent turn"}
+
+    def pause(self, key: str | None = None) -> dict:
+        if key:
+            self._ticket(key)
+            self.con.execute("UPDATE tickets SET paused = 1 WHERE key = ?", (key,))
+            db.event(self.con, key, "paused", self.clock())
+            return {"ok": True, "paused": key}
+        db.set_control(self.con, "paused", "1")
+        return {"ok": True, "paused": "the whole line"}
+
+    def resume(self, key: str | None = None) -> dict:
+        if key:
+            self._ticket(key)
+            self.con.execute("UPDATE tickets SET paused = 0 WHERE key = ?", (key,))
+            db.event(self.con, key, "resumed", self.clock())
+        else:
+            db.set_control(self.con, "paused", "0")
+        self.wake()
+        return {"ok": True, "resumed": key or "the whole line"}
+
+    def report(self, key: str) -> dict:
+        t = self._ticket(key)
+        p = self.f.path(self.f.spec.paths.runs) / key / "report.md"
+        if p.exists():
+            return {"key": key, "state": t["state"], "report": p.read_text()}
+        scores = [
+            dict(r)
+            for r in self.con.execute(
+                "SELECT scorer, score, passed, reason FROM scores WHERE ticket = ? ORDER BY scorer", (key,)
+            )
+        ]
+        return {"key": key, "state": t["state"], "report": None, "status": self.status(key), "scores": scores}
+
+    def metrics(self) -> dict:
+        m = M.compute(self.con)
+        m.pop("per_ticket", None)
+        return m
+
+    def answer(self, key: str, text: str, author: str | None = None) -> dict:
+        """Reply on the ticket as its creator (local tracker only): answers, /approve, /approve-plan."""
+        if not isinstance(self.tracker, LocalTracker):  # pragma: no cover
+            return {"ok": False, "error": "reply in Jira; the poller reads it"}
+        issue = self.tracker.get_issue(key)
+        c = self.tracker.add_comment(key, text, author=author or issue.reporter)
+        self.wake()
+        return {"ok": True, "comment": c.id, "as": author or issue.reporter}
+
+    def run_benchmark(self, suite: str) -> dict:
+        from . import bench
+
+        data = bench.run_suite(self.f, self.con, suite)
+        return {
+            "run_id": data["run_id"],
+            "stage": data["stage"],
+            "summary": data["summary"],
+            "winner": bench.winner(data),
+            "scripted": data["scripted"],
+            "report": str(Path(data["report"])),
+        }

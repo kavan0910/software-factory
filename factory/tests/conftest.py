@@ -80,6 +80,8 @@ def factory_root(tmp_path: Path) -> Path:
             ".venv*",
             "*.nosync",
             "__pycache__",
+            "console-web",
+            "node_modules",
             "cases",
             ".pytest_cache",
             "tests",

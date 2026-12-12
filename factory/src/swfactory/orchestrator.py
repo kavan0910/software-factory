@@ -12,10 +12,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import socket
 import sqlite3
 import subprocess
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 from . import brevity, clarify, db, scoring, trust
 from .build import BuildHandlers
@@ -27,7 +30,9 @@ from .lessons import Lessons
 from .runner import DockerRunner, LocalRunner, Runner
 from .schemas import Plan, Questions, Retro, Spec, TechReview
 from .tracker.base import STATUS_FOR_STATE, Comment, Tracker
-from .workspace import Workspace
+from .workspace import Workspace, branch_for
+
+HANDOFF_DIR = ".factory-handoff"
 
 HUMAN_WAIT_STATES = ("awaiting-creator", "awaiting-approval", "awaiting-plan-approval")
 MAX_STEPS_PER_TICK = 8
@@ -82,8 +87,21 @@ class Orchestrator(BuildHandlers):
     # ------------------------------------------------------------------ loop
 
     def tick(self) -> dict:
+        """One poll + advance. Only one process ticks at a time (a lease in the state DB), so the runner, the console
+        and the MCP server can share the line without running an agent twice."""
         if db.get_control(self.con, "paused") == "1":
             return {"paused": True}
+        owner = f"{socket.gethostname()}:{os.getpid()}"
+        holder = db.acquire_lease(self.con, "tick", owner, self.clock())
+        if holder:
+            return {"busy": holder}
+        try:
+            return self._tick()
+        finally:
+            db.release_lease(self.con, "tick", owner)
+
+    def _tick(self) -> dict:
+        delay = float(db.get_control(self.con, "step_delay", "0") or 0)  # demo pacing; 0 in normal runs
         new = self.intake()
         advanced = 0
         rows = self.con.execute("SELECT * FROM tickets WHERE paused = 0 ORDER BY created_at").fetchall()
@@ -109,6 +127,8 @@ class Orchestrator(BuildHandlers):
                 if self.ticket(row["key"]).state == before:
                     break
                 advanced += 1
+                if delay:
+                    time.sleep(delay)
         return {"new": new, "advanced": advanced}
 
     def intake(self) -> list[str]:
@@ -142,6 +162,10 @@ class Orchestrator(BuildHandlers):
             self.con.execute(
                 "INSERT INTO transitions (ticket, from_state, to_state, why, at) VALUES (?, ?, ?, ?, ?)",
                 (issue.key, None, self.bp.start, "assigned to the bot", now),
+            )
+            source = db.get_control(self.con, f"source:{issue.key}", "tracker")  # tracker, mcp, console, ci
+            self.con.execute(
+                "UPDATE tickets SET flags_json = ? WHERE key = ?", (json.dumps({"source": source}), issue.key)
             )
             db.event(self.con, issue.key, "intake", now, title=issue.title)
             new.append(issue.key)
@@ -285,8 +309,93 @@ class Orchestrator(BuildHandlers):
         self.transition(t, "over-budget", why=str(e))
 
     def agent(self, t: Ticket, role: str, stage: str, inputs: dict):
+        notes = self.con.execute(
+            "SELECT id, note, by FROM steer_notes WHERE ticket = ? AND read_at IS NULL ORDER BY id", (t.key,)
+        ).fetchall()
+        if notes:  # live steering: an operator's note reaches the agent's next turn (never the tracker)
+            inputs = {**inputs, "operator_notes": [f"{n['by']}: {n['note']}" for n in notes]}
         out, _ = run_agent(self.ctx, ticket=t.key, role=role, stage=stage, inputs=inputs)
+        for n in notes:
+            self.con.execute(
+                "UPDATE steer_notes SET read_at = ?, read_by = ? WHERE id = ?",
+                (self.clock(), f"{role}/{stage}", n["id"]),
+            )
+        if notes:
+            db.event(self.con, t.key, "steer_read", self.clock(), agent=role, stage=stage, notes=len(notes))
         return out
+
+    # ------------------------------------------------------------------ operator steering (Phase 5)
+
+    def steer(self, key: str, note: str, by: str = "operator") -> int:
+        self.ticket(key).row  # noqa: B018  (raises on an unknown ticket)
+        cur = self.con.execute(
+            "INSERT INTO steer_notes (ticket, note, by, at) VALUES (?, ?, ?, ?)", (key, note.strip(), by, self.clock())
+        )
+        db.event(self.con, key, "steer", self.clock(), by=by, chars=len(note))
+        return cur.lastrowid
+
+    def handoff(self, key: str, by: str = "operator") -> Path:
+        """Hand the ticket to a person in its worktree: write the handoff files, park it in `handed-off`."""
+        t = self.ticket(key)
+        path, _ = self.ensure_workspace(t)
+        self.runner.release(t.key)
+        d = path / HANDOFF_DIR
+        d.mkdir(exist_ok=True)
+        Workspace.exclude(path, [HANDOFF_DIR + "/"])
+        spec = json.loads(t.spec_json) if t.spec_json else {}
+        plan = json.loads(t.plan_json) if t.plan_json else {}
+        ev = t.flags.get("evidence") or []
+        lines = [
+            f"# Handoff: {t.key} {t.title}",
+            "",
+            f"Handed off by {by} from state `{t.state}`. The factory is waiting; nothing runs on this ticket until you"
+            " resume it.",
+            "",
+            "## Spec",
+            "",
+            *([f"- {x}" for x in brevity.render_spec(Spec.model_validate(spec))] if spec else ["(no spec yet)"]),
+            "",
+            "## Plan",
+            "",
+            *[f"- [{s['owner']}] {s['title']} {', '.join(s.get('files', []))}" for s in plan.get("subtasks", [])],
+            "",
+            "## Last failing evidence",
+            "",
+            *([f"- {e['check']}: {e['output_tail'][-400:]}" for e in ev] or ["- none"]),
+            "",
+            "## To resume",
+            "",
+            f"1. Make your changes here (branch `{branch_for(t.key)}`); write anything the agents should know in"
+            f" `{HANDOFF_DIR}/NOTES.md`.",
+            f"2. Run `factory resume {t.key} --handoff`. Your changes go to verify as the Dev's change; your notes"
+            " reach the next agent as operator notes.",
+        ]
+        (d / "HANDOFF.md").write_text("\n".join(lines) + "\n")
+        if not (d / "NOTES.md").exists():
+            (d / "NOTES.md").write_text("")
+        (d / "handoff.json").write_text(json.dumps({"ticket": t.key, "from": t.state, "by": by, "at": self.clock()}))
+        self.set_flags(t, handoff={"from": t.state, "by": by, "at": self.clock(), "path": str(path)})
+        self.transition(self.ticket(key), "handed-off", why=f"handed off to {by}")
+        return path
+
+    def resume_handoff(self, key: str) -> str:
+        """Back from a person: their notes become operator notes; their changes go to verify as the change."""
+        t = self.ticket(key)
+        if t.state != "handed-off":
+            raise ValueError(f"{key} is {t.state}, not handed-off")
+        path = self.workspace.worktree(key)
+        notes_file = path / HANDOFF_DIR / "NOTES.md"
+        notes = notes_file.read_text().strip() if notes_file.exists() else ""
+        if notes:
+            self.steer(key, notes, by="handoff")
+        changed = Workspace.changed_files(path) if path.exists() else []
+        self.set_flags(t, human_edited=bool(changed) or t.flags.get("human_edited", False), evidence=None)
+        if changed:
+            self.set_flags(self.ticket(key), changed=sorted(set(t.flags.get("changed", [])) | set(changed)))
+            self.transition(self.ticket(key), "verify", "handed_back", why=f"{len(changed)} files changed by a person")
+        else:
+            self.transition(self.ticket(key), "implement", "handed_back_no_change", why="no changes: back to the Dev")
+        return self.ticket(key).state
 
     def lessons_for(self, t: Ticket, agent: str, extra: str = "", kinds: tuple[str, ...] | None = None) -> list[dict]:
         """Top-k lessons for this creator and repo (at most lessons.max_tokens), recorded as served to the ticket."""
@@ -516,7 +625,12 @@ class Orchestrator(BuildHandlers):
         )
         self.con.execute("UPDATE tickets SET round = ? WHERE key = ?", (round_no, t.key))
         self.set_flags(self.ticket(t.key), unanswered=None)
-        self.transition(self.ticket(t.key), "awaiting-creator", "questions_posted", why=f"{len(kept)} questions")
+        self.transition(
+            self.ticket(t.key),
+            "awaiting-creator",
+            "questions_posted",
+            why=f"{len(kept)} question{'s' if len(kept) != 1 else ''}",
+        )
 
     def _skip_to_spec(self, t: Ticket) -> None:
         # /no-questions for this ticket: the declared clarify -> spec skip, with every open point as an assumption.
