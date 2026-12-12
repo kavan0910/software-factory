@@ -29,18 +29,27 @@ def _marker(shape: str, x: float, y: float, color: str) -> str:
     )
 
 
+def _nice(x: float) -> float:
+    """Round the axis end up to 1, 2, 2.5 or 5 x 10^k, so the 4 ticks land on round numbers."""
+    import math
+
+    k = 10 ** math.floor(math.log10(x / 4))
+    step = next(m * k for m in (1, 2, 2.5, 5, 10) if m * k * 4 >= x)
+    return step * 4
+
+
 def scatter_svg(data: dict) -> str:
     s = data["summary"]
     names = list(s)[:3]
     costs = [s[n]["cost_per_case_usd"] for n in names]
-    xmax = max(costs) * 1.15 if costs and max(costs) > 0 else 1.0
+    xmax = _nice(max(costs) * 1.1) if costs and max(costs) > 0 else 1.0
     iw, ih = W - PAD["l"] - PAD["r"], H - PAD["t"] - PAD["b"]
 
     def X(c):
         return PAD["l"] + c / xmax * iw
 
-    def Y(q):
-        return PAD["t"] + (1 - q) * ih
+    def Y(q):  # a little headroom above 1.0 so points never sit on the frame
+        return PAD["t"] + 12 + (1 - q) * (ih - 12)
 
     parts = [
         f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="Quality against cost per case for each variant" '
@@ -48,19 +57,18 @@ def scatter_svg(data: dict) -> str:
     ]
     for q in (0, 0.25, 0.5, 0.75, 1.0):
         parts.append(
-            f'<line x1="{PAD["l"]}" x2="{PAD["l"] + iw}" y1="{Y(q):.1f}" y2="{Y(q):.1f}" class="grid"/>'
-            f'<text x="{PAD["l"] - 10}" y="{Y(q) + 4:.1f}" text-anchor="end" class="tick">{q:.2f}</text>'
+            f'<line x1="{PAD["l"]}" x2="{PAD["l"] + iw}" y1="{Y(q):.1f}" y2="{Y(q):.1f}" class="v-grid"/>'
+            f'<text x="{PAD["l"] - 10}" y="{Y(q) + 4:.1f}" text-anchor="end" class="v-tick">{q:.2f}</text>'
         )
     for i in range(5):
         c = xmax * i / 4
-        parts.append(f'<text x="{X(c):.1f}" y="{PAD["t"] + ih + 20}" text-anchor="middle" class="tick">${c:.3f}</text>')
+        parts.append(f'<text x="{X(c):.1f}" y="{PAD["t"] + ih + 20}" text-anchor="middle" class="v-tick">${c:g}</text>')
     parts.append(
-        f'<text x="{PAD["l"] + iw / 2}" y="{H - 10}" text-anchor="middle" class="axis">cost per case (USD)</text>'
-        f'<text transform="translate(16 {PAD["t"] + ih / 2}) rotate(-90)" text-anchor="middle" class="axis">'
+        f'<text x="{PAD["l"] + iw / 2}" y="{H - 10}" text-anchor="middle" class="v-axis">cost per case (USD)</text>'
+        f'<text transform="translate(16 {PAD["t"] + ih / 2}) rotate(-90)" text-anchor="middle" class="v-axis">'
         "quality (0–1)</text>"
-        f'<text x="{PAD["l"] + 6}" y="{PAD["t"] + 14}" class="hint">↖ target: cheaper and better</text>'
     )
-    placed: list[float] = []
+    placed: list[tuple[float, float]] = []
     for i, n in enumerate(names):
         x, y = X(s[n]["cost_per_case_usd"]), Y(s[n]["quality"])
         tip = f"{n}: quality {s[n]['quality']:.2f}, ${s[n]['cost_per_case_usd']:.4f} per case, {s[n]['cases']} case(s)"
@@ -68,16 +76,21 @@ def scatter_svg(data: dict) -> str:
             f'<g class="pt" data-tip="{html.escape(tip)}" tabindex="0"><circle cx="{x:.1f}" cy="{y:.1f}" r="16" '
             f'fill="transparent"/>{_marker(SHAPES[i], x, y, SERIES[i])}</g>'
         )
-        ly = y - 14
-        while any(abs(ly - p) < 15 for p in placed):  # equal quality: stack labels instead of colliding
-            ly -= 15
-        placed.append(ly)
-        parts.append(f'<text x="{x + 10:.1f}" y="{ly:.1f}" class="label">{html.escape(n)}</text>')
+        lx_, ly = x, y + 24  # below the point, centred; shift down only when another label is close by
+        while any(abs(ly - py) < 15 and abs(lx_ - px) < 90 for px, py in placed):
+            ly += 15
+        placed.append((lx_, ly))
+        parts.append(f'<text x="{lx_:.1f}" y="{ly:.1f}" text-anchor="middle" class="v-label">{html.escape(n)}</text>')
     lx = PAD["l"] + iw + 24
     for i, n in enumerate(names):
         ly = PAD["t"] + 10 + i * 24
         parts.append(_marker(SHAPES[i], lx, ly, SERIES[i]))
-        parts.append(f'<text x="{lx + 14}" y="{ly + 4}" class="legend">{html.escape(n)}</text>')
+        parts.append(f'<text x="{lx + 14}" y="{ly + 4}" class="v-legend">{html.escape(n)}</text>')
+    hy = PAD["t"] + 10 + len(names) * 24 + 16
+    parts.append(
+        f'<text x="{lx - 8}" y="{hy}" class="v-hint">↖ target:</text>'
+        f'<text x="{lx - 8}" y="{hy + 15}" class="v-hint">cheaper, better</text>'
+    )
     parts.append("</svg>")
     return "".join(parts)
 
@@ -91,11 +104,11 @@ CSS = """
 .viz-root{color-scheme:dark;--surface-1:#191919;--text-primary:#efefef;--text-secondary:#9c9c9c;--grid:#2e2e2e}
 .viz-root{background:var(--surface-1);color:var(--text-primary);border-radius:10px;padding:16px;position:relative}
 .viz{width:100%;height:auto;font-family:ui-monospace,Menlo,monospace}
-.viz .grid{stroke:var(--grid);stroke-width:1}
-.viz .tick,.viz .legend{fill:var(--text-secondary);font-size:11px}
-.viz .axis{fill:var(--text-secondary);font-size:12px}
-.viz .hint{fill:var(--text-secondary);font-size:11px;font-style:italic}
-.viz .label{fill:var(--text-primary);font-size:12px}
+.viz .v-grid{stroke:var(--grid);stroke-width:1}
+.viz .v-tick,.viz .v-legend{fill:var(--text-secondary);font-size:11px}
+.viz .v-axis{fill:var(--text-secondary);font-size:12px}
+.viz .v-hint{fill:var(--text-secondary);font-size:11px;font-style:italic}
+.viz .v-label{fill:var(--text-primary);font-size:12px}
 .viz .pt{cursor:default;outline:none}
 .tip{position:absolute;pointer-events:none;background:#2a2a2a;color:var(--text-primary);border:1px solid #444;
   border-radius:6px;padding:6px 8px;font:12px ui-monospace,Menlo,monospace;display:none;white-space:nowrap}
