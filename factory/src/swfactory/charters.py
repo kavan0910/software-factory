@@ -116,7 +116,13 @@ class CharterHandlers:
     def measure(self, ch: CharterSpec, o: ObjectiveSpec) -> dict:
         res = {"id": o.id, "desc": o.desc, "kind": o.kind, "op": o.op, "target": o.target, "evidence": []}
         if o.kind == "sentry":
-            issues = make_sentry(self.f, self.con, self.clock).issues(o.query)
+            owned = {  # alerts an incident already handles: its hot-fix is filed, so the charter files nothing
+                r[0]
+                for r in self.con.execute(
+                    "SELECT sentry_id FROM incidents WHERE status != 'resolved' AND sentry_id IS NOT NULL"
+                )
+            }
+            issues = [i for i in make_sentry(self.f, self.con, self.clock).issues(o.query) if i["id"] not in owned]
             res["value"] = len(issues)
             res["evidence"] = [
                 {
@@ -165,9 +171,9 @@ class CharterHandlers:
         ).fetchall():
             flags = json.loads(r["flags_json"] or "{}")
             outcome = None
-            if r["state"] in LANDED:
+            if r["state"] in LANDED and not flags.get("rolled_back"):
                 outcome = "landed"
-            elif r["state"] == "rejected" or flags.get("pr_closed"):
+            elif r["state"] == "rejected" or flags.get("pr_closed") or flags.get("rolled_back"):
                 outcome = "rejected"
             if not outcome:
                 continue

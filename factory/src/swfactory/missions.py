@@ -293,7 +293,9 @@ class MissionHandlers:
                 row = self.con.execute("SELECT state, flags_json FROM tickets WHERE key = ?", (c["ticket"],)).fetchone()
                 state = row["state"] if row else None
                 closed = row is not None and bool(json.loads(row["flags_json"] or "{}").get("pr_closed"))
-                if state in LANDED and st != "landed":
+                rolled_back = row is not None and bool(json.loads(row["flags_json"] or "{}").get("rolled_back"))
+                closed = closed or rolled_back  # merged, then rolled back on the canary: not landed
+                if state in LANDED and st != "landed" and not rolled_back:
                     st = "landed"
                     self.con.execute(
                         "UPDATE mission_children SET status = 'landed', landed_at = ?"
@@ -307,7 +309,13 @@ class MissionHandlers:
                         mention=False,
                     )
                 elif state in STUCK or closed:
-                    why = "its PR was closed without merging" if closed else f"it is {state}"
+                    why = (
+                        "its release was rolled back"
+                        if rolled_back
+                        else "its PR was closed without merging"
+                        if closed
+                        else f"it is {state}"
+                    )
                     self.post(
                         t,
                         f"stuck:{c['child_id']}:{state}:{closed}",

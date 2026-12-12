@@ -202,3 +202,71 @@ def test_outcome_metrics_autonomy_shelf_life_and_breakdowns(release_root, lines)
     assert out["signal_to_release_h"] is not None
     assert {"dev", "pm", "lead"} <= set(out["by_agent"]) and "implement" in out["by_stage"]
     assert all(v["cost_usd"] >= 0 for v in out["by_model"].values())
+
+
+def test_a_second_merge_before_the_fix_lands_is_the_same_incident_not_a_new_one(release_root, lines):
+    def dev(call):
+        title = call.inputs["ticket"]["title"]
+        if "Hot-fix" in title:
+            return div_change(GOOD_DIV, fix=True)
+        if "neg" in title:
+            return {
+                "edits": [{"path": "calc/neg.py", "action": "write", "content": "def neg(a):\n    return -a\n"}],
+                "tests_added": [],
+                "summary": "neg",
+                "self_review": "ok",
+            }
+        return div_change(BAD_DIV)
+
+    line = release_line(release_root, lines, dev)
+    bad = to_review(line, "Add a div helper")
+    merge(line, bad)
+    line.tick()
+    rel = line.con.execute("SELECT canary_json FROM releases").fetchone()
+    assert json.loads(rel[0])["stopped_early"]  # the canary stopped once the budget could no longer hold
+    fix = line.con.execute("SELECT hotfix_ticket FROM incidents").fetchone()[0]
+    other = to_review(line, "Add a neg helper")  # merged while the bad commit is still on main
+    merge(line, other)
+    line.tick()
+    assert line.state(other) == "done"  # its release fails the same way and is rolled back too
+    assert line.con.execute("SELECT COUNT(*) FROM incidents").fetchone()[0] == 1
+    hotfixes = [i for i in line.tracker.all_issues() if i.title.startswith("Hot-fix")]
+    assert [i.key for i in hotfixes] == [fix]
+    assert f"known incident #1; its fix is {fix}" in line.bot_comments(other)[-1]
+    ticks(line, 3)
+    merge(line, fix)
+    line.tick()
+    assert line.state(fix) == "monitor"
+    assert metrics.outcomes(line.con)["incidents"]["open"] == 0
+
+
+def test_a_canary_decided_before_a_crash_is_finished_not_escalated(release_root, lines):
+    line = release_line(release_root, lines, lambda call: div_change(BAD_DIV))
+    bad = to_review(line, "Add a div helper")
+    merge(line, bad)
+    line.tick()  # merged -> deploy -> canary -> rolled back -> done
+    # replay the crash: the decision is written, the ticket is still in canary and no incident exists yet
+    line.con.execute("DELETE FROM incidents")
+    line.con.execute("UPDATE tickets SET state = 'canary' WHERE key = ?", (bad,))
+    line.tick()
+    assert line.state(bad) == "done"
+    assert line.con.execute("SELECT COUNT(*) FROM incidents").fetchone()[0] == 1
+
+
+def test_a_rolled_back_charter_fix_is_not_landed(release_root, lines):
+    line = release_line(release_root, lines, lambda call: div_change(BAD_DIV))
+    bad = to_review(line, "Add a div helper")
+    now = line.clock()
+    line.con.execute("INSERT INTO charters (name) VALUES ('sentry-clean')")
+    line.con.execute(
+        "INSERT INTO charter_tickets (charter, ticket, objective, signal, filed_at) VALUES"
+        " ('sentry-clean', ?, 'no-unresolved-sentry', 'sentry:999', ?)",
+        (bad, now),
+    )
+    merge(line, bad)
+    line.tick()
+    assert line.state(bad) == "done"
+    line.orch.settle_outcomes(line.f.charters["sentry-clean"])
+    assert line.con.execute("SELECT outcome FROM charter_tickets").fetchone()[0] == "rejected"
+    ch = line.f.charters["sentry-clean"]
+    assert line.orch.measure(ch, ch.objectives[0])["value"] == 0  # the canary's alert belongs to the incident

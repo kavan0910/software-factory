@@ -212,12 +212,18 @@ def _step(raw) -> dict:
     return {"method": "GET", **raw}
 
 
-def run_canary(base_url: str, prof: ReleaseProfile, journeys: int, tag: str = "") -> dict:
-    """Send the declared journeys; count 5xx and unanswered requests as errors. Returns the evidence."""
+def run_canary(base_url: str, prof: ReleaseProfile, journeys: int, tag: str = "", budget: float | None = None) -> dict:
+    """Send the declared journeys; count 5xx and unanswered requests as errors. With `budget`, stop as soon as the
+    errors exceed what the budget allows for the whole canary (it can no longer hold), to limit the exposure."""
     lat, errors, failures, total = [], 0, [], 0
     steps = [_step(s) for s in prof.traffic] or [{"method": "GET", "path": prof.health}]
+    allowed = None if budget is None else budget * journeys * len(steps)
+    stopped_early = False
     with httpx.Client(base_url=base_url, timeout=10) as c:
         for n in range(journeys):
+            if allowed is not None and errors > allowed:
+                stopped_early = True
+                break
             vars = {"n": f"{tag}{n}{int(time.time() * 1000) % 100000}"}
             for st in steps:
                 method, path = st["method"], _fill(st["path"], vars)
@@ -247,6 +253,8 @@ def run_canary(base_url: str, prof: ReleaseProfile, journeys: int, tag: str = ""
         "error_rate": round(errors / total, 4) if total else 1.0,
         "p95_ms": round(p95, 1),
         "failures": failures,
+        "stopped_early": stopped_early,
+        "planned": journeys * len(steps),
     }
 
 
@@ -319,13 +327,19 @@ class ReleaseHandlers:
 
     def h_canary(self, t) -> None:
         rel = self.con.execute("SELECT * FROM releases WHERE id = ?", (t.flags.get("release"),)).fetchone()
+        if rel is not None and rel["status"] == "released":  # decided before a crash: finish the move
+            return self.transition(self.ticket(t.key), "released", "healthy", why="canary healthy (resumed)")
+        if rel is not None and rel["status"] == "rolled_back":
+            ev = json.loads(rel["canary_json"])
+            self.incident_for_rollback(t, rel, ev, self.staging.logs(self._instance(rel)) if rel["ref"] else "")
+            return self.transition(self.ticket(t.key), "done", "rolled_back", why="; ".join(ev.get("breach", [])))
         if rel is None or rel["status"] != "canary":
             return self.transition(self.ticket(t.key), "escalated", why="no canary release to judge")
         spec = self.f.spec.release
         repo = self.repo_spec(t)
         prof = load_profile(self.workspace.root / "work" / f"release-{rel['id']}", repo.profile).release
         inst = self._instance(rel)
-        res = run_canary(inst.url, prof, spec.journeys, tag=f"r{rel['id']}-")
+        res = run_canary(inst.url, prof, spec.journeys, tag=f"r{rel['id']}-", budget=spec.error_budget)
         breach = []
         if res["error_rate"] > spec.error_budget:
             breach.append(
@@ -376,25 +390,13 @@ class ReleaseHandlers:
         back = f"stable release {stable['id']} ({stable['sha'][:8]})" if stable else "no stable release yet"
         db.event(self.con, t.key, "rolled_back", now, release=rel["id"], breach=breach, **res)
         self.set_flags(t, rolled_back=now)
-        iid = self.open_incident(
-            source="canary",
-            title=self._title(res),
-            cause=t,
-            release=rel,
-            evidence={
-                "breach": breach,
-                "failures": res["failures"],
-                "logs": logs[-4000:],
-                "repro": [curl("$STAGING", f) for f in res["failures"]],
-                **{k: res[k] for k in ("requests", "errors", "error_rate", "p95_ms")},
-            },
-            mitigated=True,
-        )
+        iid, note = self.incident_for_rollback(self.ticket(t.key), rel, {**res, "breach": breach}, logs)
+        early = f" (stopped after {res['requests']} of {res['planned']} requests)" if res.get("stopped_early") else ""
         self.post(
             t,
             f"rolled-back:{rel['id']}",
-            f"Rolled back release {rel['id']} ({rel['sha'][:8]}): {'; '.join(breach)}. Staging is on {back}. "
-            f"Incident #{iid} is open and a hot-fix ticket was filed.",
+            f"Rolled back release {rel['id']} ({rel['sha'][:8]}): {'; '.join(breach)}{early}. Staging is on {back}. "
+            f"{note}",
             mention=False,
         )
         if self.notify:
@@ -427,6 +429,47 @@ class ReleaseHandlers:
 
     # ---------------------------------------------------------------- incidents
 
+    def incident_for_rollback(self, t, rel, res: dict, logs: str) -> tuple[int, str]:
+        """One incident per failure: a rollback whose failure matches an unresolved incident (the bad commit is still
+        on main, so the next release fails the same way) is recorded on it, not filed again. A new hot-fix is filed
+        only when there is none, or the current one ended without landing (e.g. its own canary failed)."""
+        title = self._title(res)
+        known = self.con.execute(
+            "SELECT i.* FROM incidents i LEFT JOIN releases r ON r.id = i.release_id WHERE i.status != 'resolved'"
+            " AND i.title = ? AND (r.repo = ? OR r.repo IS NULL) ORDER BY i.id LIMIT 1",
+            (title, t.repo),
+        ).fetchone()
+        if known is None:
+            known = self.con.execute("SELECT * FROM incidents WHERE release_id = ?", (rel["id"],)).fetchone()
+        evidence = {
+            "breach": res.get("breach", []),
+            "failures": res.get("failures", []),
+            "logs": logs[-4000:],
+            "repro": [curl("$STAGING", f) for f in res.get("failures", [])],
+            **{k: res.get(k) for k in ("requests", "errors", "error_rate", "p95_ms", "stopped_early", "planned")},
+        }
+        if known is None:
+            iid = self.open_incident(
+                source="canary", title=title, cause=t, release=rel, evidence=evidence, mitigated=True
+            )
+            return iid, f"Incident #{iid} is open and a hot-fix ticket was filed."
+        iid = known["id"]
+        db.event(self.con, t.key, "incident_recurred", self.clock(), incident=iid, release=rel["id"])
+        fix = known["hotfix_ticket"]
+        row = (
+            self.con.execute("SELECT state, flags_json FROM tickets WHERE key = ?", (fix,)).fetchone() if fix else None
+        )
+        if fix and row is None:  # filed, not picked up yet: it is still the fix
+            return iid, f"This is known incident #{iid}; its fix is {fix}."
+        ended = row is not None and (
+            row["state"] in ("rejected", "escalated")
+            or (row["state"] == "done" and json.loads(row["flags_json"] or "{}").get("rolled_back"))
+        )
+        if fix and not ended:
+            return iid, f"This is known incident #{iid}; its fix is {fix}."
+        self.file_hotfix(iid, title, t, rel, evidence, mitigated=True)
+        return iid, f"Known incident #{iid}: its last fix did not land, so a new hot-fix ticket was filed."
+
     def open_incident(self, *, source: str, title: str, cause, release, evidence: dict, mitigated: bool) -> int:
         from .sentry import LocalSentry
 
@@ -455,8 +498,15 @@ class ReleaseHandlers:
             ),
         )
         iid = cur.lastrowid
+        db.event(
+            self.con, cause.key if cause else None, "incident_opened", now, incident=iid, source=source, title=title
+        )
+        self.file_hotfix(iid, title, cause, release, evidence, mitigated)
+        return iid
+
+    def file_hotfix(self, iid: int, title: str, cause, release, evidence: dict, mitigated: bool) -> str:
         lines = [
-            f"Incident #{iid} ({source}): {title}.",
+            f"Incident #{iid}: {title}.",
             f"Caused by {cause.key} ({cause.title}), release {release['id']} at {release['sha'][:8]}."
             if cause and release
             else "",
@@ -472,11 +522,11 @@ class ReleaseHandlers:
             "",
             "Fixed means these requests stop failing and a test covers the case.",
         ]
-        project = (cause.key if cause else self.f.spec.tracker.projects[0] + "-0").split("-")[0]
+        project = cause.key.split("-")[0] if cause else self.f.spec.tracker.projects[0]
         issue = self.tracker.create(
             project,
             f"Hot-fix: {title}"[:120],
-            "\n".join(x for x in lines if x is not None),
+            "\n".join(lines),
             cause.creator if cause else "on-call",
             "Bug",
             assignee=self.f.spec.tracker.bot,
@@ -484,17 +534,8 @@ class ReleaseHandlers:
         )
         self.con.execute("UPDATE incidents SET hotfix_ticket = ? WHERE id = ?", (issue.key, iid))
         db.set_control(self.con, f"source:{issue.key}", "incident")
-        db.event(
-            self.con,
-            issue.key,
-            "incident_opened",
-            now,
-            incident=iid,
-            source=source,
-            title=title,
-            cause=cause.key if cause else None,
-        )
-        return iid
+        db.event(self.con, issue.key, "hotfix_filed", self.clock(), incident=iid)
+        return issue.key
 
     def resolve_incident(self, t, iid: int) -> None:
         from .sentry import LocalSentry
@@ -599,7 +640,7 @@ def exercise(f, workspace, plant: str | None = None, journeys: int | None = None
             Workspace.apply(can_path, [Edit.model_validate(e) for e in d["edits"]], [], True)
         canary = staging.start(910000 + stamp % 10000, can_path, prof, f.root)
         started.append(canary)
-        res = run_canary(canary.url, prof, journeys or spec.journeys, tag="c")
+        res = run_canary(canary.url, prof, journeys or spec.journeys, tag="c", budget=spec.error_budget)
         breach = []
         if res["error_rate"] > spec.error_budget:
             breach.append(
