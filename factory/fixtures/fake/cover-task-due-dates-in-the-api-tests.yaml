@@ -1,0 +1,39 @@
+# Demo seed (Phase 6): a small, real change on pilot-tasktracker, verified against main.
+lead:
+  plan:
+  - subtasks:
+    - id: S1
+      title: 'Tests for due dates: round trip, clear, invalid'
+      owner: dev
+      files:
+      - backend/tests/test_tasks.py
+      criteria:
+      - 1
+    - id: S2
+      title: Verify the criterion
+      owner: qa
+      files: []
+      criteria:
+      - 1
+    size: S
+    touches_sensitive: false
+    touches_schema: false
+    pattern_breaks: []
+    risks: []
+dev:
+  implement:
+  - summary: 'API tests for task due dates: round trip, clearing and an invalid date.'
+    self_review: Test-only; uses the shared fixtures.
+    tests_added:
+    - backend/tests/test_task_due_dates.py
+    edits:
+    - path: backend/tests/test_task_due_dates.py
+      action: write
+      content: "from fastapi.testclient import TestClient\n\n\ndef test_due_dates_round_trip_and_can_be_cleared(\n\
+        \    client: TestClient, project, alice, create_task\n) -> None:\n    task = create_task(project[\"id\"\
+        ], alice, due_date=\"2026-12-31\")\n    assert task[\"due_date\"] == \"2026-12-31\"\n    response = client.patch(f\"\
+        /api/tasks/{task['id']}\", json={\"due_date\": None}, headers=alice)\n    assert response.status_code ==\
+        \ 200\n    assert response.json()[\"due_date\"] is None\n\n\ndef test_an_invalid_due_date_is_rejected(client:\
+        \ TestClient, project, alice) -> None:\n    body = {\"title\": \"t\", \"due_date\": \"not-a-date\"}\n  \
+        \  response = client.post(f\"/api/projects/{project['id']}/tasks\", json=body, headers=alice)\n    assert\
+        \ response.status_code == 422\n"

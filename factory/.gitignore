@@ -9,3 +9,7 @@ __pycache__/
 .ruff_cache/
 console-web/node_modules/
 console-web/*.tsbuildinfo
+
+# demo and rehearsal instances (Phase 6)
+.factory-demo*.nosync/
+.factory-rehearsal-*.nosync/

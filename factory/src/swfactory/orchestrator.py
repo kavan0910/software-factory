@@ -29,7 +29,7 @@ from . import hooks as H
 from .build import BuildHandlers
 from .charters import CharterHandlers
 from .config import Factory
-from .githost import GhCli, GitHost
+from .githost import GitHost, make_githost
 from .harness import HarnessContext, OverBudget, run_agent
 from .harness.base import Harness
 from .lessons import Lessons
@@ -91,7 +91,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         self.runner = runner or (
             DockerRunner(factory.path(rs.sandbox), rs.cpus, rs.memory) if rs.kind == "docker" else LocalRunner()
         )
-        self.githost = githost or GhCli()
+        self.githost = githost or make_githost(factory)
         self.ctx = HarnessContext(factory=factory, con=con, harness=harness, clock=clock)
         self.bp = factory.blueprint
         self.pol = factory.blueprint.policies

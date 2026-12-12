@@ -184,3 +184,56 @@ class FakeGitHost:
 
     def can_write(self, repo_url: str, login: str) -> bool:
         return login in self.writers
+
+
+class FileGitHost(FakeGitHost):
+    """FakeGitHost persisted to a JSON file, so the runner, console and CLI of one instance share its PRs (the demo
+    instance). Merging is done by `factory demo merge`, which really merges the branch into the local origin."""
+
+    def __init__(self, path):
+        super().__init__()
+        from pathlib import Path
+
+        self.path = Path(path)
+        self.writers = {"alice", "reviewer", "demo"}
+
+    def _load(self) -> None:
+        if self.path.exists():
+            d = json.loads(self.path.read_text())
+            self.prs = {int(k): v for k, v in d.get("prs", {}).items()}
+
+    def _save(self) -> None:
+        self.path.write_text(json.dumps({"prs": self.prs}, indent=2))
+
+    def open_pr(self, *a, **kw):
+        self._load()
+        pr = super().open_pr(*a, **kw)
+        self._save()
+        return pr
+
+    def status(self, repo_url: str, number: int):
+        self._load()
+        return super().status(repo_url, number)
+
+    def thread(self, repo_url: str, number: int) -> list[dict]:
+        self._load()
+        return super().thread(repo_url, number)
+
+    def comment(self, repo_url: str, number: int, body: str) -> None:
+        self._load()
+        super().comment(repo_url, number, body)
+        self._save()
+
+    def pr_shas(self, repo_url: str, number: int) -> dict:
+        self._load()
+        return super().pr_shas(repo_url, number)
+
+    def find_revert(self, repo_url: str, number: int, marker: str):
+        self._load()
+        return super().find_revert(repo_url, number, marker)
+
+
+def make_githost(f):
+    if f.spec.githost.kind == "local":
+        return FileGitHost(f.path(f.spec.paths.state_db).parent / "githost.json")
+    return GhCli()

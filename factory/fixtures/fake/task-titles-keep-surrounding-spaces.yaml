@@ -1,0 +1,52 @@
+# Demo seed (Phase 6): a small, real change on pilot-tasktracker, verified against main.
+lead:
+  plan:
+  - subtasks:
+    - id: S1
+      title: Make the change with a test
+      owner: dev
+      files:
+      - backend/app/schemas/task.py
+      - backend/tests/test_tasks.py
+      criteria:
+      - 1
+    - id: S2
+      title: Verify the criterion
+      owner: qa
+      files: []
+      criteria:
+      - 1
+    size: S
+    touches_sensitive: false
+    touches_schema: false
+    pattern_breaks: []
+    risks: []
+dev:
+  implement:
+  - summary: Task titles are trimmed on create and update; a blank title is rejected.
+    self_review: Strip in the schemas (pydantic str_strip_whitespace), so every path gets it; two tests.
+    tests_added:
+    - backend/tests/test_task_titles.py
+    edits:
+    - path: backend/tests/test_task_titles.py
+      action: write
+      content: "from fastapi.testclient import TestClient\n\n\ndef test_task_titles_are_trimmed(client: TestClient,\
+        \ project, alice, create_task) -> None:\n    task = create_task(project[\"id\"], alice, title=\"  Plan the\
+        \ sprint  \")\n    assert task[\"title\"] == \"Plan the sprint\"\n    response = client.patch(f\"/api/tasks/{task['id']}\"\
+        , json={\"title\": \" Ship \"}, headers=alice)\n    assert response.json()[\"title\"] == \"Ship\"\n\n\n\
+        def test_a_blank_title_is_rejected(client: TestClient, project, alice) -> None:\n    url = f\"/api/projects/{project['id']}/tasks\"\
+        \n    response = client.post(url, json={\"title\": \"   \"}, headers=alice)\n    assert response.status_code\
+        \ == 422\n"
+    - path: backend/app/schemas/task.py
+      action: replace
+      find: "class TaskCreate(BaseModel):\n    title: str"
+      content: "class TaskCreate(BaseModel):\n    model_config = ConfigDict(str_strip_whitespace=True)\n\n    title:\
+        \ str"
+    - path: backend/app/schemas/task.py
+      action: replace
+      find: '    """Partial update; only fields present in the request body are applied."""
+
+
+        '
+      content: "    \"\"\"Partial update; only fields present in the request body are applied.\"\"\"\n\n    model_config\
+        \ = ConfigDict(str_strip_whitespace=True)\n\n"

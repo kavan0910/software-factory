@@ -1,0 +1,40 @@
+# Demo seed (Phase 6): a small, real change on pilot-tasktracker, verified against main.
+lead:
+  plan:
+  - subtasks:
+    - id: S1
+      title: Add the summary endpoint to the API overview table
+      owner: dev
+      files:
+      - README.md
+      criteria:
+      - 1
+    - id: S2
+      title: Verify the criterion
+      owner: qa
+      files: []
+      criteria:
+      - 1
+    size: S
+    touches_sensitive: false
+    touches_schema: false
+    pattern_breaks: []
+    risks: []
+dev:
+  implement:
+  - summary: The README's API overview lists GET /api/projects/{id}/tasks/summary.
+    self_review: One table row, aligned with the others; no code change.
+    tests_added: []
+    edits:
+    - path: README.md
+      action: replace
+      find: '| `GET/PATCH/DELETE /api/tasks/{id}`                                  | Delete: creator or project
+        owner                                            |
+
+        '
+      content: '| `GET /api/projects/{id}/tasks/summary`                              | Counts per status and a
+        total; members only                                 |
+
+        | `GET/PATCH/DELETE /api/tasks/{id}`                                  | Delete: creator or project owner                                            |
+
+        '

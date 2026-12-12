@@ -26,6 +26,7 @@ factory redteam run [--plant P] [--no-file] | verify FINDING | status   red team
 factory mission KEY [--recheck | --refile CHILD]  a mission's milestones and children; re-run checks or refile a child
 factory charter [list] | beat NAME | pause NAME | resume NAME   charter managers (standing goals on a heartbeat)
 factory sentry add "TITLE" [--culprit C] | list    the local Sentry stand-in (no Sentry project yet)
+factory demo init | seed | merge KEY | rehearse [--runs 2]   the isolated demo instance (FACTORY_INSTANCE)
 factory recipe [list] | run NAME | retire NAME | enable NAME   automation recipes (the chore lane)
 factory comment KEY KIND VERSION "text" [--line N] [--type change|question|blocker]   comment on an artifact
 factory exec STATION --ticket KEY [--state DB] [--runs DIR]   run one station headless (CI-native mode)
@@ -537,6 +538,45 @@ def cmd_sentry(args) -> int:
     return 0
 
 
+def cmd_demo(args) -> int:
+    from . import demo
+    from .config import instance_dir, load_factory
+    from .tracker import make_tracker
+
+    root = Path(_root(args)).resolve()
+    source = "https://github.com/kavan0910/pilot-tasktracker"
+    if args.dcmd == "rehearse":
+        results = []
+        for i in range(args.runs):
+            inst = root / f".factory-rehearsal-{int(time.time())}-{i + 1}.nosync"
+            results.append(demo.rehearse(root, inst, source))
+        print(
+            json.dumps(
+                [{k: r[k] for k in ("instance", "ticket", "clean", "total_s", "sealed_caught")} for r in results],
+                indent=2,
+            )
+        )
+        return 0 if all(r["clean"] for r in results) else 1
+    inst = instance_dir()
+    if inst is None:
+        print("set FACTORY_INSTANCE to the demo directory (e.g. FACTORY_INSTANCE=.factory-demo.nosync)")
+        return 2
+    if args.dcmd == "init":
+        print(json.dumps(demo.init(inst, source), indent=2))
+        return 0
+    f = load_factory(root)
+    con = db.connect(f.path(f.spec.paths.state_db))
+    if args.dcmd == "merge":
+        print(json.dumps(demo.merge(f, con, args.key), indent=2))
+        return 0
+    offset = {"s": 0.0}
+    start = time.time() - 10 * 86400
+    clock = lambda: start + offset["s"]  # noqa: E731  (seeded days: the dashboards show history)
+    orch = Orchestrator(f, con, make_tracker(f, clock=clock), make_harness(f), clock=clock)
+    print(json.dumps(demo.seed(orch, offset), indent=2))
+    return 0
+
+
 def cmd_recipe(args) -> int:
     if args.rc in ("retire", "enable"):
         print(json.dumps(_ops(args).recipe_set(args.name, args.rc == "enable"), indent=2))
@@ -816,6 +856,11 @@ def main(argv: list[str] | None = None) -> int:
     rtsub.add_parser("verify").add_argument("finding", type=int)
     rtsub.add_parser("status")
     rt.set_defaults(fn=cmd_redteam)
+    dm = sub.add_parser("demo", help="the isolated demo instance: init, seed, merge, rehearse")
+    dm.add_argument("dcmd", choices=["init", "seed", "merge", "rehearse"])
+    dm.add_argument("key", nargs="?")
+    dm.add_argument("--runs", type=int, default=2)
+    dm.set_defaults(fn=cmd_demo)
     rc = sub.add_parser("recipe", help="automation recipes (the chore lane)")
     rc.add_argument("rc", nargs="?", default="list", choices=["list", "run", "retire", "enable"])
     rc.add_argument("name", nargs="?")

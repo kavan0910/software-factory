@@ -1,0 +1,132 @@
+# Golden demo ticket (Phase 6): "Export a project's tasks as CSV" on pilot-tasktracker. The Dev's first
+# attempt hand-joins the rows: the visible tests pass, the sealed scenario (a title with a comma and quotes)
+# fails at verify, and the rework uses the csv module. Verified against pilot main before it was committed.
+lead:
+  plan:
+  - subtasks:
+    - id: S1
+      title: 'Tests first: CSV rows for the project''s tasks, non-member 404'
+      owner: dev
+      files:
+      - backend/tests/conftest.py
+      - backend/tests/test_tasks.py
+      criteria:
+      - 1
+    - id: S2
+      title: all_for_project query, TaskService.export_csv, GET /projects/{id}/tasks/export.csv
+      owner: dev
+      files:
+      - backend/app/repositories/tasks.py
+      - backend/app/services/tasks.py
+      - backend/app/routers/tasks.py
+      criteria:
+      - 1
+    - id: S3
+      title: Verify each criterion and the membership check
+      owner: qa
+      files: []
+      criteria:
+      - 1
+    size: S
+    touches_sensitive: true
+    touches_schema: false
+    pattern_breaks: []
+    risks:
+    - 'New read endpoint: keep the 404-for-non-members rule (hide-nonmembers pattern)'
+qa:
+  seal:
+  - scenarios:
+    - criterion: 1
+      name: test_sealed_export.py
+      content: "\"\"\"Sealed scenarios for the CSV export (criterion 1): what the creator asked for, beyond the\
+        \ happy path.\"\"\"\n\nimport csv\nimport io\n\nfrom fastapi.testclient import TestClient\n\n\ndef _rows(client:\
+        \ TestClient, project_id: int, headers) -> list[list[str]]:\n    response = client.get(f\"/api/projects/{project_id}/tasks/export.csv\"\
+        , headers=headers)\n    assert response.status_code == 200\n    return list(csv.reader(io.StringIO(response.text)))\n\
+        \n\ndef test_sealed_titles_with_commas_and_quotes_survive(\n    client: TestClient, project, alice, create_task\n\
+        ) -> None:\n    create_task(project[\"id\"], alice, title='Fix \"login\", then logout')\n    rows = _rows(client,\
+        \ project[\"id\"], alice)\n    assert rows[1][1] == 'Fix \"login\", then logout'\n    assert len(rows[1])\
+        \ == 5\n\n\ndef test_sealed_an_empty_project_exports_only_the_header(\n    client: TestClient, project,\
+        \ alice\n) -> None:\n    header = [\"id\", \"title\", \"status\", \"priority\", \"due_date\"]\n    assert\
+        \ _rows(client, project[\"id\"], alice) == [header]\n\n\ndef test_sealed_a_missing_project_is_404(client:\
+        \ TestClient, alice) -> None:\n    assert client.get(\"/api/projects/999999/tasks/export.csv\", headers=alice).status_code\
+        \ == 404\n"
+dev:
+  implement:
+  - summary: GET /api/projects/{id}/tasks/export.csv returns the project's tasks as CSV, members only.
+    self_review: Router -> service -> repository kept; require_member first so non-members get 404; two API tests.
+    tests_added:
+    - backend/tests/test_task_export.py
+    edits:
+    - path: backend/tests/test_task_export.py
+      action: write
+      content: "from fastapi.testclient import TestClient\n\n\ndef test_export_lists_the_projects_tasks_as_csv(\n\
+        \    client: TestClient, project, alice, create_task\n) -> None:\n    create_task(project[\"id\"], alice,\
+        \ title=\"Write the spec\")\n    create_task(project[\"id\"], alice, title=\"Ship it\", status=\"done\"\
+        )\n    response = client.get(f\"/api/projects/{project['id']}/tasks/export.csv\", headers=alice)\n    assert\
+        \ response.status_code == 200\n    assert response.headers[\"content-type\"].startswith(\"text/csv\")\n\
+        \    lines = response.text.strip().splitlines()\n    assert lines[0] == \"id,title,status,priority,due_date\"\
+        \n    assert [line.split(\",\")[1:3] for line in lines[1:]] == [\n        [\"Write the spec\", \"todo\"\
+        ],\n        [\"Ship it\", \"done\"],\n    ]\n\n\ndef test_export_is_hidden_from_non_members(client: TestClient,\
+        \ project, bob) -> None:\n    response = client.get(f\"/api/projects/{project['id']}/tasks/export.csv\"\
+        , headers=bob)\n    assert response.status_code == 404\n"
+    - path: backend/app/repositories/tasks.py
+      action: replace
+      find: '    def add(self, task: Task) -> Task:
+
+        '
+      content: "    def all_for_project(self, project_id: int) -> Sequence[Task]:\n        query = select(Task).where(Task.project_id\
+        \ == project_id).order_by(Task.id)\n        return self.session.scalars(query).all()\n\n    def add(self,\
+        \ task: Task) -> Task:\n"
+    - path: backend/app/services/tasks.py
+      action: replace
+      find: '    def get(self, task_id: int, user: User) -> Task:
+
+        '
+      content: "    def export_csv(self, project_id: int, user: User) -> str:\n        \"\"\"All of the project's\
+        \ tasks as CSV, oldest first (members only).\"\"\"\n        self.project_service.require_member(project_id,\
+        \ user)\n        lines = [\"id,title,status,priority,due_date\"]\n        for task in self.tasks.all_for_project(project_id):\n\
+        \            due = task.due_date.isoformat() if task.due_date else \"\"\n            lines.append(f\"{task.id},{task.title},{task.status},{task.priority},{due}\"\
+        )\n        return \"\\n\".join(lines) + \"\\n\"\n\n    def get(self, task_id: int, user: User) -> Task:\n"
+    - path: backend/app/routers/tasks.py
+      action: replace
+      find: 'from fastapi import APIRouter, Query, status
+
+        '
+      content: 'from fastapi import APIRouter, Query, Response, status
+
+        '
+    - path: backend/app/routers/tasks.py
+      action: replace
+      find: "@router.post(\n    \"/projects/{project_id}/tasks\", response_model=TaskOut, status_code=status.HTTP_201_CREATED\n\
+        )\n"
+      content: "@router.get(\"/projects/{project_id}/tasks/export.csv\")\ndef export_tasks(project_id: int, user:\
+        \ CurrentUser, service: TaskServiceDep) -> Response:\n    body = service.export_csv(project_id, user)\n\
+        \    headers = {\"Content-Disposition\": f'attachment; filename=\"project-{project_id}-tasks.csv\"'}\n \
+        \   return Response(content=body, media_type=\"text/csv\", headers=headers)\n\n\n@router.post(\n    \"/projects/{project_id}/tasks\"\
+        , response_model=TaskOut, status_code=status.HTTP_201_CREATED\n)\n"
+  - summary: The CSV export quotes titles with commas and quotes (csv module), so every row has five fields.
+    self_review: Swapped the hand-joined lines for csv.writer; same columns and order; tests still green.
+    tests_added: []
+    edits:
+    - path: backend/app/services/tasks.py
+      action: replace
+      find: 'import logging
+
+        '
+      content: 'import csv
+
+        import io
+
+        import logging
+
+        '
+    - path: backend/app/services/tasks.py
+      action: replace
+      find: "        lines = [\"id,title,status,priority,due_date\"]\n        for task in self.tasks.all_for_project(project_id):\n\
+        \            due = task.due_date.isoformat() if task.due_date else \"\"\n            lines.append(f\"{task.id},{task.title},{task.status},{task.priority},{due}\"\
+        )\n        return \"\\n\".join(lines) + \"\\n\"\n"
+      content: "        buffer = io.StringIO()\n        writer = csv.writer(buffer, lineterminator=\"\\n\")\n  \
+        \      writer.writerow([\"id\", \"title\", \"status\", \"priority\", \"due_date\"])\n        for task in\
+        \ self.tasks.all_for_project(project_id):\n            due = task.due_date.isoformat() if task.due_date\
+        \ else \"\"\n            writer.writerow([task.id, task.title, task.status, task.priority, due])\n     \
+        \   return buffer.getvalue()\n"

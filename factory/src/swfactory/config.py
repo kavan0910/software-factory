@@ -223,6 +223,20 @@ class RecipeSpec(Strict):
     retire_after_closed: int = Field(3, ge=1, le=10)  # PRs closed without merging in a row, then retired
 
 
+class GitHostSpec(Strict):
+    """Where PRs go. `gh`: GitHub through the gh CLI. `local`: a file-backed stand-in in the state directory (the
+    demo instance: PRs are recorded, merged with `factory demo merge`, and never reach GitHub)."""
+
+    kind: Literal["gh", "local"] = "gh"
+
+
+class EnableSpec(Strict):
+    """Turn on charters or recipes for this instance without editing their files (the demo overlay uses it)."""
+
+    charters: list[str] = []
+    recipes: list[str] = []
+
+
 class SentrySpec(Strict):
     """Where `sentry` objectives read issues. `local` = the stand-in table (no Sentry account yet); `api` = Sentry's
     REST API with a token from the macOS Keychain."""
@@ -377,6 +391,8 @@ class FactorySpec(Strict):
     sentry: SentrySpec = SentrySpec()
     release: ReleaseSpec = ReleaseSpec()
     automations_dir: str = "automations"
+    githost: GitHostSpec = GitHostSpec()
+    enable: EnableSpec = EnableSpec()
 
 
 # Stages an agent can declare that are not ticket states: they run beside the line (Phase 3).
@@ -479,10 +495,50 @@ def _check_hooks(spec: FactorySpec, bp: Blueprint | None, problems: list[str]) -
                 problems.append(f"{label}: no blueprint transition has when '{h.trigger.when}'")
 
 
+def _deep_merge(base: dict, over: dict) -> dict:
+    out = dict(base)
+    for k, v in over.items():
+        out[k] = _deep_merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+def instance_dir() -> Path | None:
+    """FACTORY_INSTANCE: a separate factory instance (e.g. the demo) with its own state, runs and work dirs, and an
+    optional overlay.yaml merged over factory.yaml. The definition (agents, blueprint, scorers) stays shared."""
+    import os
+
+    v = os.environ.get("FACTORY_INSTANCE")
+    return Path(v).expanduser().resolve() if v else None
+
+
+def _load_spec(root: Path, problems: list[str]) -> FactorySpec | None:
+    inst = instance_dir()
+    if inst is None:
+        return _load(root / "factory.yaml", FactorySpec, problems)
+    try:
+        data = _yaml(root / "factory.yaml")
+        if (inst / "overlay.yaml").exists():
+            data = _deep_merge(data, _yaml(inst / "overlay.yaml") or {})
+        data["paths"] = {
+            **data.get("paths", {}),
+            "state_db": str(inst / "factory.db"),
+            "tracker_db": str(inst / "tracker.db"),
+            "runs": str(inst / "runs"),
+            "work": str(inst / "work"),
+        }
+        return FactorySpec.model_validate(data)
+    except (FileNotFoundError, yaml.YAMLError) as e:
+        problems.append(f"instance {inst}: {e}")
+    except ValidationError as e:
+        for err in e.errors():
+            problems.append(f"instance overlay: {'.'.join(str(x) for x in err['loc'])}: {err['msg']}")
+    return None
+
+
 def load_factory(root: str | Path = ".") -> Factory:
     root = Path(root).resolve()
     problems: list[str] = []
-    spec = _load(root / "factory.yaml", FactorySpec, problems)
+    spec = _load_spec(root, problems)
     if spec is None:
         raise FactoryConfigError(problems)
 
@@ -582,6 +638,16 @@ def load_factory(root: str | Path = ".") -> Factory:
         if rc.kind == "check" and rc.agent:
             problems.append(f"{where}: a check recipe runs commands, not an agent")
         recipes[rc.name] = rc
+    for name in spec.enable.charters:
+        if name in charters:
+            charters[name] = charters[name].model_copy(update={"enabled": True})
+        else:
+            problems.append(f"enable.charters: no charter {name!r}")
+    for name in spec.enable.recipes:
+        if name in recipes:
+            recipes[name] = recipes[name].model_copy(update={"enabled": True})
+        else:
+            problems.append(f"enable.recipes: no recipe {name!r}")
     if charters and "charter" not in agents:
         problems.append("agents: charters need agents/charter.yaml")
     for key in ("soft", "hard"):
