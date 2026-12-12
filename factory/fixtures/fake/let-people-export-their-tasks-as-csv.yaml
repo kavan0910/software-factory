@@ -1,0 +1,9 @@
+# Demo seed for Phase 3 (learning Loop 3): a deliberately wordy, leading PM question, so the Verbosity scorer fails
+# on a real run and `factory improve` opens a real PR against the factory definition. The scripted model can't be
+# verbose on its own; a real PM would be, sometimes, and this is what catching it looks like.
+pm:
+  clarify:
+    - questions:
+        - text: "Just to confirm, I'd love to understand in order to better understand your needs which columns of the task list people would want in the exported file, and in what order?"
+          predicted: "title, status, priority, due date"
+          confidence: 0.6
