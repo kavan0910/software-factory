@@ -171,6 +171,36 @@ class Improvement(Out):
     edits: list[Edit] = Field(min_length=1, max_length=10)
 
 
+class Hypothesis(Out):
+    op: str = Field(description="METHOD /path")
+    kind: Literal["idor", "authn", "injection", "other"]
+    rationale: str = Field(max_length=300)
+
+
+class ReconReport(Out):
+    """Red team recon: the attack surface as testable hypotheses, most likely first."""
+
+    hypotheses: list[Hypothesis] = Field(default=[], max_length=40)
+    summary: str = Field(default="", max_length=600)
+
+
+class ExploitPlan(Out):
+    """Red team exploit: which operations to probe (METHOD /path), inside the rules of engagement."""
+
+    probe_ops: list[str] = Field(default=[], max_length=40)
+    notes: str = Field(default="", max_length=600)
+
+
+class TriageReport(Out):
+    """Red team triage: a confirmed kill chain as an actionable bug."""
+
+    severity: Literal["critical", "high", "medium", "low"]
+    title: str = Field(min_length=10, max_length=160)
+    impact: str = Field(max_length=600)
+    cwe: str = Field(default="", max_length=20)
+    fix: str = Field(max_length=600)
+
+
 SCHEMAS: dict[str, type[Out]] = {
     c.__name__: c
     for c in (
@@ -185,5 +215,8 @@ SCHEMAS: dict[str, type[Out]] = {
         Judgement,
         Retro,
         Improvement,
+        ReconReport,
+        ExploitPlan,
+        TriageReport,
     )
 }

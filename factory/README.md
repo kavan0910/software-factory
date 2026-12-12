@@ -1,7 +1,7 @@
 # The factory
 
 The Software Factory engine: a ticket-to-pull-request line defined as code (layer 00), built and tested through
-the plan's Phase 5. Plan: [`../docs/software-factory-plan.html`](../docs/software-factory-plan.html).
+the plan's Phase 7 (Phase 6, demo readiness, runs last by the plan's own note). Plan: [`../docs/software-factory-plan.html`](../docs/software-factory-plan.html).
 
 ## Status
 
@@ -13,7 +13,9 @@ the plan's Phase 5. Plan: [`../docs/software-factory-plan.html`](../docs/softwar
 | 3 · Improvement loop | 8 scorers (`scorers/*.yaml`: code checks + a Haiku judge, thresholds, backfill, own cost); metrics from the run store; Lead retro → lessons (pending → live → retired) served top-k into PM and Lead; learned clarification C0–C2 with hard triggers, step-downs and pins; 14-day monitor (reverts, linked bugs); improver PRs against this repo | A real Haiku judge and Opus improver (scripted until real calls are approved); the benchmark gate (Phase 4) |
 | 4 · Benchmarks & inference | Cases from merged tickets (pinned before the merge, accepted tests as the oracle); isolated replays of implement (the real loop, in the sandbox) and of clarify, spec, plan and review; variants and Default Model Selection suites per stage; cost vs quality scatter; promotion through a PR; the benchmark gate on improver PRs; `claude -p` harness checked against a stub | Real quality numbers (the scripted model is tier-blind, so runs measure cost only and promotion refuses them); more cases (one merged ticket so far) |
 | 5 · Access & console | Local console (FastAPI + React, 127.0.0.1 only): the line (live blueprint), Runs (thread, agents, artifacts, steering), Dashboard, Scorers, Benchmarks, read-only Definition; factory MCP server (`../.mcp.json`); steering notes injected at the next agent turn; pause/resume; handoff to your own Claude Code session and back; one runner (tick lease) that wakes on new work; PR-ready notifications | Saying it live from a Claude Code session (tested through the MCP client, not a live session); Jira start-by-key goes through Jira assignment |
-| 6+ | States are declared in the blueprint and hold the ticket | Demo seed, missions, release lane, … |
+| 6 · Demo readiness | (the plan runs it last, after Phase 11) | Seed tickets, golden demo, rehearsals, fallback recording |
+| 7 · Red team | Staging replica (Docker, internal network, no internet); rules of engagement in `security/scope.yaml`; recon, exploit and triage agents; HTTP access-control probes; kill chains recorded as re-runnable scripts; re-verify on a fresh target and an unplanted control; auto-filed bugs (Critical) with a notification; `redteam verify` for fixes and regressions; metrics ([security/](security/README.md)) | semgrep, trivy, gitleaks, nuclei, ZAP in the toolbox; console view of findings |
+| 8+ | States are declared in the blueprint and hold the ticket | Sealed scenarios, hooks, missions, release lane, … |
 
 ## Run it
 
@@ -35,7 +37,8 @@ uv run factory console --run              # http://127.0.0.1:8787, and this proc
 uv run factory start --title "Export tasks as CSV" --reporter alice
 uv run factory steer FACT-4 "Keep the columns in list order"
 uv run factory handoff FACT-4             # then: factory resume FACT-4 --handoff
-uv run pytest                             # 118 tests
+uv run factory redteam run --plant idor-tasks   # a red-team exercise on an isolated staging replica
+uv run pytest                             # 134 tests
 ```
 
 `factory pause | resume [KEY] | stop`, `factory hold STATE... [--release]` (stop the line at a state, for step-by-step demos), `factory trust show | set USER L0|L1|L2`,

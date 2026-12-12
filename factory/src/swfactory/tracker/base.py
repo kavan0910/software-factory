@@ -19,6 +19,7 @@ class Issue:
     assignee: str | None
     status: str
     updated: float
+    priority: str = ""
 
 
 @dataclass(frozen=True)

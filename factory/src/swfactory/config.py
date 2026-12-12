@@ -272,7 +272,7 @@ class FactorySpec(Strict):
 
 
 # Stages an agent can declare that are not ticket states: they run beside the line (Phase 3).
-OFFLINE_STAGES = {"score", "retro", "improve"}
+OFFLINE_STAGES = {"score", "retro", "improve", "recon", "exploit", "triage"}
 
 
 class Factory(BaseModel):

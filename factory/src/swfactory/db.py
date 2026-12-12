@@ -230,6 +230,35 @@ CREATE TABLE IF NOT EXISTS bench_results (
   detail_json TEXT,
   at REAL
 );
+CREATE TABLE IF NOT EXISTS redteam_campaigns (
+  id TEXT PRIMARY KEY,
+  target TEXT NOT NULL,
+  plants TEXT NOT NULL DEFAULT '',
+  started_at REAL NOT NULL,
+  ended_at REAL,
+  operations INTEGER,
+  requests INTEGER,
+  first_compromise_s REAL,
+  status TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS redteam_findings (
+  id INTEGER PRIMARY KEY,
+  campaign TEXT NOT NULL,
+  title TEXT NOT NULL,
+  severity TEXT NOT NULL,
+  cwe TEXT NOT NULL DEFAULT '',
+  impact TEXT NOT NULL,
+  ops_json TEXT NOT NULL,
+  chain_dir TEXT NOT NULL,
+  verified INTEGER NOT NULL DEFAULT 0,
+  control_clean INTEGER,
+  ticket TEXT,
+  found_at REAL NOT NULL,
+  filed_at REAL,
+  fixed_at REAL,
+  status TEXT NOT NULL DEFAULT 'open'
+);
 CREATE TABLE IF NOT EXISTS control (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -270,6 +299,7 @@ def set_control(con: sqlite3.Connection, key: str, value: str) -> None:
 
 
 OFFLINE_AGENTS = ("scorer", "improver")  # tracked on their own; never charged to a ticket's budget
+# The red team runs under campaign ids (rt-…), not ticket keys, so its spend never touches a ticket either.
 
 
 LEASE_TTL_S = 900.0  # a tick that builds in Docker can take minutes; a crashed holder's lease expires

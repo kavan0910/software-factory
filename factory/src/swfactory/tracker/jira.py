@@ -139,6 +139,33 @@ class JiraTracker:
         )
         return [self._issue(i) for i in page.get("issues", [])]
 
+    PRIORITY = {"critical": "Highest", "high": "High", "medium": "Medium", "low": "Low"}
+
+    def create(
+        self,
+        project: str,
+        title: str,
+        description: str,
+        reporter: str,
+        issue_type: str = "Bug",
+        assignee: str | None = None,
+        priority: str = "",
+    ) -> Issue:
+        """File an issue as the Factory Bot (the red team's auto-filed bugs). Reporter is the bot's own account."""
+        fields = {
+            "project": {"key": project},
+            "issuetype": {"name": issue_type},
+            "summary": title[:250],
+            "description": _adf(description, None),
+            "labels": ["software-factory", reporter.replace(" ", "-")],
+        }
+        if priority:
+            fields["priority"] = {"name": self.PRIORITY.get(priority.lower(), priority)}
+        if assignee:
+            fields["assignee"] = {"accountId": self.bot_account_id() if assignee == self.bot else assignee}
+        created = self._req("POST", "/issue", json={"fields": fields})
+        return self.get_issue(created["key"])
+
     def get_issue(self, key: str) -> Issue:
         return self._issue(self._req("GET", f"/issue/{key}"))
 

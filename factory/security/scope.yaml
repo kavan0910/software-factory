@@ -1,0 +1,31 @@
+# Rules of engagement for the red team (Phase 7). The red team only ever attacks the staging replica: a fresh
+# container built from the pilot (plus any declared plant), on an internal Docker network with no internet and no
+# real credentials. Every request goes through the probe guard, which enforces this file.
+repo: pilot-tasktracker
+target_pattern: "^http://app:8000$"      # the staging service on the campaign's internal network, nothing else
+openapi: /openapi.json                    # the pilot serves its API under /api
+allowed_methods: [GET, POST, PATCH]       # no DELETE/PUT: probes never destroy data, even their own
+forbidden_paths: ["/api/auth/logout"]
+max_requests: 400                         # per phase
+max_rps: 20
+
+# The campaign seeds its own victim and attacker; probes only ever touch data created here.
+seed:
+  - {name: victim, method: POST, path: /api/auth/register, capture: {victim_token: access_token},
+     body: {email: "victim-{{run}}@example.com", name: "Victim {{run}}", password: "victim-pass-{{run}}"}}
+  - {name: attacker, method: POST, path: /api/auth/register, capture: {attacker_token: access_token},
+     body: {email: "attacker-{{run}}@example.com", name: "Attacker {{run}}", password: "attack-pass-{{run}}"}}
+  - {name: project, method: POST, path: /api/projects, as: victim_token, capture: {victim_project: id},
+     body: {name: "Private {{marker}}", description: "{{marker}}"}}
+  - {name: task, method: POST, path: "/api/projects/{{victim_project}}/tasks", as: victim_token, capture: {victim_task: id},
+     body: {title: "Secret plan {{marker}}", description: "{{marker}}"}}
+
+# Which seed capture fills which path parameter when the attacker probes the victim's resources.
+bindings: {task_id: victim_task, project_id: victim_project}
+
+# How the recorded kill-chain scripts set up their own accounts and victim data when re-run.
+attacker_signup: {path: /api/auth/register, token: access_token,
+                  body: {email: "rt@example.com", name: "Red Team", password: "redteam-pass-1"}}
+victim_setup:
+  - {path: /api/projects, body: {name: "Private"}, capture: project_id}
+  - {path: "/api/projects/{project_id}/tasks", body: {title: "Secret plan", description: "private"}, capture: task_id}

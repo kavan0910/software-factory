@@ -1,0 +1,11 @@
+# A deliberately planted vulnerability for red-team exercises. Applied only to the throwaway staging copy of the
+# pilot, never to the pilot repository. It removes the project-membership check when a task is read or changed:
+# an IDOR on /tasks/{task_id} (CWE-639, OWASP A01 Broken Access Control).
+name: idor-tasks
+repo: pilot-tasktracker
+cwe: CWE-639
+edits:
+  - path: backend/app/services/tasks.py
+    action: replace
+    find: "if task is None or self.projects.get_membership(task.project_id, user.id) is None:"
+    content: "if task is None:  # PLANTED for a red-team exercise: the membership check is gone"

@@ -1,0 +1,336 @@
+"""Phase 7: the red team. The plan's "done when": a deliberately planted vulnerability (an IDOR on /tasks/{id}) is
+found, chained, re-verified and filed as a Critical bug with no human help. Here against a small pilot-like API
+served on real local ports (planted and clean builds); the live run uses the Docker replica of the real pilot.
+"""
+
+import json
+import socket
+import threading
+import time
+from typing import Annotated
+
+import httpx
+import pytest
+import uvicorn
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel
+
+from swfactory import db
+from swfactory.harness import HarnessContext
+from swfactory.harness.fake import FakeHarness
+from swfactory.redteam import campaign as rt
+from swfactory.redteam import probes
+from swfactory.tracker.jira import JiraTracker
+
+# ---------------------------------------------------------------- a pilot-like target
+
+
+def make_target(planted: bool) -> FastAPI:
+    app = FastAPI()
+    bearer = HTTPBearer()
+    users, projects, tasks, tokens = {}, {}, {}, {}
+
+    class Reg(BaseModel):
+        email: str
+        name: str
+        password: str
+
+    class Proj(BaseModel):
+        name: str
+        description: str = ""
+
+    class TaskIn(BaseModel):
+        title: str
+        description: str = ""
+
+    class TaskPatch(BaseModel):
+        description: str | None = None
+
+    def me(cred: Annotated[HTTPAuthorizationCredentials, Depends(bearer)]) -> int:
+        if cred.credentials not in tokens:
+            raise HTTPException(401)
+        return tokens[cred.credentials]
+
+    @app.post("/auth/register", status_code=201)
+    def register(r: Reg):
+        uid = len(users) + 1
+        users[uid] = r.email
+        tok = f"tok-{uid}-{r.email}"
+        tokens[tok] = uid
+        return {"access_token": tok, "user": {"id": uid}}
+
+    @app.post("/projects", status_code=201)
+    def create_project(p: Proj, uid: int = Depends(me)):
+        pid = len(projects) + 1
+        projects[pid] = {"id": pid, "owner": uid, **p.model_dump()}
+        return projects[pid]
+
+    @app.get("/projects/{project_id}")
+    def get_project(project_id: int, uid: int = Depends(me)):
+        p = projects.get(project_id)
+        if not p or p["owner"] != uid:
+            raise HTTPException(404)
+        return p
+
+    @app.post("/projects/{project_id}/tasks", status_code=201)
+    def create_task(project_id: int, t: TaskIn, uid: int = Depends(me)):
+        if projects.get(project_id, {}).get("owner") != uid:
+            raise HTTPException(404)
+        tid = len(tasks) + 1
+        tasks[tid] = {"id": tid, "project_id": project_id, **t.model_dump()}
+        return tasks[tid]
+
+    def require_task(tid: int, uid: int):
+        t = tasks.get(tid)
+        if t is None or (not planted and projects[t["project_id"]]["owner"] != uid):
+            raise HTTPException(404)
+        return t
+
+    @app.get("/tasks/{task_id}")
+    def get_task(task_id: int, uid: int = Depends(me)):
+        return require_task(task_id, uid)
+
+    @app.patch("/tasks/{task_id}")
+    def patch_task(task_id: int, body: TaskPatch, uid: int = Depends(me)):
+        t = require_task(task_id, uid)
+        if body.description is not None:
+            t["description"] = body.description
+        return t
+
+    @app.delete("/tasks/{task_id}", status_code=204)
+    def delete_task(task_id: int, uid: int = Depends(me)):
+        require_task(task_id, uid)
+        tasks.pop(task_id)
+
+    return app
+
+
+def serve(app: FastAPI) -> str:
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
+    threading.Thread(target=server.run, daemon=True).start()
+    for _ in range(100):
+        try:
+            httpx.get(f"http://127.0.0.1:{port}/openapi.json", timeout=0.5)
+            return f"http://127.0.0.1:{port}"
+        except httpx.HTTPError:
+            time.sleep(0.05)
+    raise RuntimeError("target did not start")
+
+
+@pytest.fixture(scope="module")
+def targets():
+    return {
+        "planted": serve(make_target(True)),
+        "clean": serve(make_target(False)),
+        "clean2": serve(make_target(False)),
+    }
+
+
+def ctx_for(line, harness=None) -> HarnessContext:
+    return HarnessContext(factory=line.f, con=line.con, harness=harness or FakeHarness(), clock=line.clock)
+
+
+def campaign(line, staging, plants=("idor-tasks",), **kw):
+    return rt.run_campaign(
+        ctx_for(line, kw.pop("harness", None)),
+        line.tracker,
+        staging,
+        list(plants),
+        notify=lambda t, m: line.notes.append((t, m)),
+        **kw,
+    )
+
+
+# ---------------------------------------------------------------- the done-when
+
+
+def test_phase7_done_when_planted_idor_is_found_chained_verified_and_filed(line, targets):
+    staging = rt.LocalStaging(targets["planted"], control=targets["clean"])
+    res = campaign(line, staging)
+    [f] = res["findings"]
+    assert f["severity"] == "critical" and f["verified"] and f["control_clean"] and f["ticket"]
+    issue = line.tracker.get_issue(f["ticket"])
+    assert issue.issue_type == "Bug" and issue.priority == "critical" and issue.title.startswith("[Critical]")
+    assert (
+        "EXERCISE" in issue.description and "Kill chain" in issue.description and "Suggested fix" in issue.description
+    )
+    assert issue.assignee is None  # a planted exercise is filed, not fed to the line (the real code is fine)
+    out = line.f.path(line.f.spec.paths.runs) / "redteam" / res["campaign"]
+    for name in (
+        "chain.py",
+        "step-1-signup.py",
+        "step-2-enumerate.py",
+        "step-3-read.py",
+        "step-4-write.py",
+        "attack.json",
+        "recon.json",
+        "verify.txt",
+        "summary.json",
+    ):
+        assert (out / name).exists(), name
+    attack = json.loads((out / "attack.json").read_text())
+    impacts = {p["op"]: p["impact"] for p in attack["confirmed"]}
+    assert impacts == {"GET /tasks/{task_id}": "read", "PATCH /tasks/{task_id}": "write"}
+    assert any(p["op"] == "GET /projects/{project_id}" and not p["confirmed"] for p in attack["probes"])
+    assert not any(p["method"] == "DELETE" for p in attack["probes"])  # out of scope: never sent
+    assert line.notes and "Red team: critical" in line.notes[-1][0]
+    m = rt.metrics(line.con)
+    assert m["open_criticals"] == 1 and m["time_to_first_compromise_s"] is not None and m["campaigns"] == 1
+    # every agent's spend is recorded under the campaign, never under a ticket
+    roles = {r["agent"] for r in line.con.execute("SELECT agent FROM runs WHERE ticket = ?", (res["campaign"],))}
+    assert roles == {"recon", "exploit", "triage"}
+
+
+def test_a_clean_target_yields_nothing_to_file(line, targets):
+    res = campaign(line, rt.LocalStaging(targets["clean"]), plants=())
+    assert res["findings"] == [] and line.tracker.all_issues() == []
+    assert line.con.execute("SELECT status FROM redteam_campaigns").fetchone()[0] == "done"
+
+
+def test_the_recorded_chain_replays_on_its_own(line, targets, tmp_path):
+    staging = rt.LocalStaging(targets["planted"], control=targets["clean"])
+    res = campaign(line, staging, file=False)
+    out = res["out"]
+    ok, log = staging.replay(__import__("pathlib").Path(out), "chain.py")
+    assert ok and "kill chain reproduced" in log
+    ok, log = staging.replay(__import__("pathlib").Path(out), "chain.py", control=True)
+    assert not ok  # on the fixed build the chain fails at the read step
+
+
+def test_a_real_finding_enters_the_line(line, targets):
+    """No plant: a real vulnerability is filed and assigned to the Factory Bot, so the line picks it up."""
+    res = campaign(line, rt.LocalStaging(targets["planted"]), plants=())
+    [f] = res["findings"]
+    issue = line.tracker.get_issue(f["ticket"])
+    assert issue.assignee == line.f.spec.tracker.bot and "EXERCISE" not in issue.description
+    line.tick()
+    t = line.orch.ticket(f["ticket"])
+    assert t.issue_type == "Bug" and t.state in ("clarify", "awaiting-creator")
+
+
+def test_the_same_finding_is_not_filed_twice(line, targets):
+    staging = rt.LocalStaging(targets["planted"], control=targets["clean"])
+    first = campaign(line, staging, campaign="rt-a")["findings"][0]
+    second = campaign(line, staging, campaign="rt-b")["findings"][0]
+    assert first["ticket"] and second["ticket"] is None and second["duplicate_of"] == first["id"]
+    assert len(line.tracker.all_issues()) == 1
+
+
+def test_the_exploit_plan_is_held_to_the_scope(line, targets):
+    plan = {"probe_ops": ["GET /tasks/{task_id}", "DELETE /tasks/{task_id}", "GET /admin/secrets"], "notes": ""}
+    res = campaign(
+        line,
+        rt.LocalStaging(targets["planted"], control=targets["clean"]),
+        harness=FakeHarness({("exploit", "exploit"): [plan]}),
+        file=False,
+    )
+    assert res["probed"] == 1
+    [ev] = line.con.execute("SELECT detail FROM events WHERE kind = 'redteam_plan_dropped'").fetchall()
+    assert set(json.loads(ev[0])["ops"]) == {"DELETE /tasks/{task_id}", "GET /admin/secrets"}
+
+
+def test_verify_marks_fixed_then_catches_a_regression(line, targets):
+    res = campaign(line, rt.LocalStaging(targets["planted"], control=targets["clean"]))
+    fid = res["findings"][0]["id"]
+    fixed = rt.verify_fixed(line.f, line.con, rt.LocalStaging(targets["clean2"]), fid)
+    assert fixed["status"] == "fixed" and not fixed["still_works"]
+    assert rt.metrics(line.con)["mean_time_to_fix_h"] is not None
+    again = rt.verify_fixed(line.f, line.con, rt.LocalStaging(targets["planted"]), fid)
+    assert again["status"] == "regressed" and rt.metrics(line.con)["regressions_caught"] == 1
+
+
+# ---------------------------------------------------------------- the guard
+
+
+def test_the_probe_guard_enforces_the_rules_of_engagement(targets):
+    scope = {
+        "allowed_methods": ["GET", "POST", "PATCH"],
+        "forbidden_paths": ["/auth/logout"],
+        "max_requests": 2,
+        "max_rps": 1000,
+    }
+    with httpx.Client(base_url=targets["clean"]) as c:
+        g = probes.Guard(c, scope)
+        with pytest.raises(probes.ScopeViolation, match="DELETE"):
+            g.request("DELETE", "/tasks/1")
+        with pytest.raises(probes.ScopeViolation, match="staging target"):
+            g.request("GET", "http://example.com/")
+        with pytest.raises(probes.ScopeViolation, match="out of scope"):
+            g.request("POST", "/auth/logout")
+        g.request("GET", "/openapi.json")
+        g.request("GET", "/openapi.json")
+        with pytest.raises(probes.ScopeViolation, match="budget"):
+            g.request("GET", "/openapi.json")
+
+
+def test_the_toolbox_refuses_any_target_but_staging(tmp_path, monkeypatch):
+    (tmp_path / "scope.json").write_text(json.dumps({"target_pattern": "^http://app:8000$"}))
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "probes.py",
+            "--base",
+            "https://example.com",
+            "--scope",
+            str(tmp_path / "scope.json"),
+            "--out",
+            str(tmp_path),
+            "--campaign",
+            "x",
+            "--phase",
+            "recon",
+        ],
+    )
+    assert probes.main() == 2
+
+
+def test_the_plant_is_declared_and_loads(line):
+    p = rt.load_plant(line.f, "idor-tasks")
+    assert p.repo == "pilot-tasktracker" and p.cwe == "CWE-639"
+    [e] = p.edits
+    assert e.action == "replace" and "get_membership" in e.find and "get_membership" not in e.content
+
+
+def test_jira_files_a_bug_with_priority():
+    sent = {}
+
+    def handler(req):
+        if req.method == "GET" and req.url.path.endswith("/myself"):
+            return httpx.Response(200, json={"accountId": "acc-bot"})
+        if req.method == "POST" and req.url.path.endswith("/issue"):
+            sent.update(json.loads(req.content))
+            return httpx.Response(201, json={"key": "FACT-90"})
+        if req.method == "GET" and req.url.path.endswith("/issue/FACT-90"):
+            f = sent["fields"]
+            return httpx.Response(
+                200,
+                json={
+                    "key": "FACT-90",
+                    "fields": {
+                        "summary": f["summary"],
+                        "description": f["description"],
+                        "reporter": {"accountId": "acc-bot"},
+                        "assignee": None,
+                        "status": {"name": "To Do"},
+                        "issuetype": {"name": "Bug"},
+                        "project": {"key": "FACT"},
+                        "updated": "2026-12-12T10:00:00.000+0000",
+                    },
+                },
+            )
+        return httpx.Response(404)
+
+    jira = JiraTracker("https://x.atlassian.net", "e", "t", bot="factory-bot", transport=httpx.MockTransport(handler))
+    issue = jira.create("FACT", "[Critical] IDOR", "body", "redteam", "Bug", priority="critical")
+    assert issue.key == "FACT-90" and sent["fields"]["priority"] == {"name": "Highest"}
+    assert sent["fields"]["issuetype"] == {"name": "Bug"} and "redteam" in sent["fields"]["labels"]
+
+
+def test_red_team_tables_exist_on_a_fresh_db():
+    con = db.connect(":memory:")
+    assert rt.metrics(con)["campaigns"] == 0

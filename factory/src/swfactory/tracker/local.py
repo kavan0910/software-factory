@@ -50,6 +50,8 @@ class LocalTracker:
         cols = {r[1] for r in self.con.execute("PRAGMA table_info(issues)")}
         if "created" not in cols:  # trackers made before Phase 3
             self.con.execute("ALTER TABLE issues ADD COLUMN created REAL")
+        if "priority" not in cols:  # before Phase 7 (the red team files Critical bugs)
+            self.con.execute("ALTER TABLE issues ADD COLUMN priority TEXT NOT NULL DEFAULT ''")
         self.bot = bot
         self.clock = clock
 
@@ -63,6 +65,7 @@ class LocalTracker:
         reporter: str,
         issue_type: str = "Story",
         assignee: str | None = None,
+        priority: str = "",
     ) -> Issue:
         num = self.con.execute("SELECT COALESCE(MAX(num), 0) + 1 FROM issues WHERE project = ?", (project,)).fetchone()[
             0
@@ -70,8 +73,20 @@ class LocalTracker:
         key = f"{project}-{num}"
         self.con.execute(
             "INSERT INTO issues (key, project, num, issue_type, title, description, reporter, assignee, updated,"
-            " created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (key, project, num, issue_type, title, description, reporter, assignee, self.clock(), self.clock()),
+            " created, priority) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                key,
+                project,
+                num,
+                issue_type,
+                title,
+                description,
+                reporter,
+                assignee,
+                self.clock(),
+                self.clock(),
+                priority,
+            ),
         )
         return self.get_issue(key)
 
@@ -150,4 +165,5 @@ class LocalTracker:
             r["assignee"],
             r["status"],
             r["updated"],
+            r["priority"],
         )

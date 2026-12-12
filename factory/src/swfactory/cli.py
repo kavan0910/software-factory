@@ -22,6 +22,7 @@ factory handoff KEY · factory resume KEY --handoff   hand a ticket to your own 
 factory report KEY                                the ticket's final report
 factory console [--port 8787] [--run]             the local console (and, with --run, the runner)
 factory mcp                                       the MCP server over stdio (see ../.mcp.json)
+factory redteam run [--plant P] [--no-file] | verify FINDING | status   red team on an isolated staging replica
 """
 
 from __future__ import annotations
@@ -475,6 +476,36 @@ def cmd_console(args) -> int:  # pragma: no cover - server loop
     return 0
 
 
+def cmd_redteam(args) -> int:
+    from .redteam import campaign as rt
+
+    orch = _orch(args)
+    f, con = orch.f, orch.con
+    if args.rcmd == "status":
+        print(json.dumps(rt.metrics(con), indent=2))
+        for r in con.execute("SELECT * FROM redteam_campaigns ORDER BY started_at DESC LIMIT 5"):
+            print(
+                f"campaign {r['id']}  {r['status']}  plants={r['plants'] or '-'}  ops={r['operations']}"
+                f"  requests={r['requests']}  first compromise={r['first_compromise_s']}s"
+            )
+        for r in con.execute("SELECT * FROM redteam_findings ORDER BY id DESC LIMIT 10"):
+            print(
+                f"finding #{r['id']}  {r['severity']:<8} {r['status']:<10} verified={bool(r['verified'])}"
+                f"  ticket={r['ticket'] or '-'}  {r['title']}"
+            )
+        return 0
+    cid = time.strftime("rt-%Y%m%d-%H%M%S")
+    staging = rt.DockerStaging(f, orch.workspace, cid, rt.load_scope(f))
+    if args.rcmd == "verify":
+        print(json.dumps(rt.verify_fixed(f, con, staging, args.finding), indent=2))
+        return 0
+    res = rt.run_campaign(
+        orch.ctx, orch.tracker, staging, args.plant or [], file=not args.no_file, notify=notify_macos, campaign=cid
+    )
+    print(json.dumps(res, indent=2, default=str))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="factory", description="Software Factory")
     p.add_argument("--root", default=".", help="factory repo root (where factory.yaml is)")
@@ -595,6 +626,14 @@ def main(argv: list[str] | None = None) -> int:
     ho.add_argument("--by", default="operator")
     ho.set_defaults(fn=cmd_handoff)
     sub.add_parser("mcp", help="the factory MCP server over stdio").set_defaults(fn=cmd_mcp)
+    rt = sub.add_parser("redteam", help="red-team campaigns against an isolated staging replica")
+    rtsub = rt.add_subparsers(dest="rcmd", required=True)
+    rr = rtsub.add_parser("run")
+    rr.add_argument("--plant", action="append", help="a planted vulnerability from security/plants/ (exercise)")
+    rr.add_argument("--no-file", action="store_true", help="don't file bugs in the tracker")
+    rtsub.add_parser("verify").add_argument("finding", type=int)
+    rtsub.add_parser("status")
+    rt.set_defaults(fn=cmd_redteam)
     co = sub.add_parser("console", help="the local console at http://127.0.0.1:8787")
     co.add_argument("--port", type=int, default=8787)
     co.add_argument("--run", action="store_true", help="also run the line (the one runner) in this process")

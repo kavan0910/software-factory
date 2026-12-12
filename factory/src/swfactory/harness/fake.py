@@ -421,3 +421,42 @@ class FakeHarness:
             f"{sc['threshold']:g}).",
             "edits": [{"path": target, "action": "append", "content": content}],
         }
+
+    # ---------------- red team (Phase 7) ----------------
+
+    def _recon_recon(self, inputs: dict) -> dict:
+        """Scripted recon: every authenticated operation that takes an id is an access-control (IDOR) hypothesis."""
+        hyps = [
+            {
+                "op": f"{o['method']} {o['path']}",
+                "kind": "idor",
+                "rationale": f"takes {', '.join(o['params'])} from the caller; check it is scoped to the caller",
+            }
+            for o in inputs.get("operations", [])
+            if o["params"]
+        ]
+        return {"hypotheses": hyps[:40], "summary": f"{len(hyps)} id-taking operations to test for broken access."}
+
+    def _exploit_exploit(self, inputs: dict) -> dict:
+        allowed = set(inputs.get("allowed_methods", []))
+        ops = [h["op"] for h in inputs.get("hypotheses", []) if h["kind"] == "idor" and h["op"].split()[0] in allowed]
+        return {"probe_ops": ops[:40], "notes": "probe every id-taking operation the scope allows"}
+
+    def _triage_triage(self, inputs: dict) -> dict:
+        impacts = {f["impact"] for f in inputs.get("confirmed", [])}
+        ops = sorted({f["op"] for f in inputs.get("confirmed", [])})
+        both = {"read", "write"} <= impacts
+        res = ops[0].split(" ", 1)[1] if ops else "the resource"
+        return {
+            "severity": "critical" if both else "high",
+            "title": f"Broken access control: any signed-in user can {'read and change' if both else 'read'} "
+            f"other people's records ({', '.join(ops)})"[:160],
+            "impact": (
+                f"A user with no access to a project can {'read and modify' if both else 'read'} its records through "
+                f"{res} by changing the id, and ids are sequential, so every record is reachable."
+            ),
+            "cwe": "CWE-639",
+            "fix": f"Check that the caller is a member of the record's project before returning or changing it "
+            f"(respond 404 otherwise), in the service that loads the record for {res}; add a test where a "
+            f"non-member reads and patches another project's record.",
+        }

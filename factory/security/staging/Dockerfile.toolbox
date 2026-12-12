@@ -1,0 +1,7 @@
+# The red team's toolbox: runs the probes (swfactory/redteam/probes.py, mounted read-only) and replays recorded
+# kill chains. It joins only the campaign's internal network. Static scanners (semgrep, trivy, gitleaks, nuclei,
+# ZAP) are not in this image yet; the probes are HTTP authorization tests.
+FROM python:3.12-slim
+RUN pip install --no-cache-dir httpx==0.28.* && useradd -m -u 10002 redteam
+USER redteam
+WORKDIR /rt
