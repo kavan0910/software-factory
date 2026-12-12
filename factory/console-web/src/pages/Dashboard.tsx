@@ -14,7 +14,7 @@ type Metrics = {
   budget: { soft: number; hard: number };
 };
 
-const TABS = ["Productivity", "Spending", "Scorers", "Charters"] as const;
+const TABS = ["Productivity", "Spending", "Scorers", "Outcomes", "Charters"] as const;
 const n = (x: number | null | undefined, d = 2) => (x === null || x === undefined ? "–" : Number(x).toFixed(d).replace(/\.?0+$/, "") || "0");
 const pct = (x: number | null | undefined) => (x === null || x === undefined ? "–" : `${Math.round(x * 100)}%`);
 const hours = (x: number | null | undefined) =>
@@ -35,7 +35,7 @@ export function Dashboard({ version }: { version?: string }) {
         {TABS.map((t) => <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>{t}</button>)}
       </div>
       {error && <p className="error">{error}</p>}
-      {!m ? <div className="empty">Loading metrics…</div> : tab === "Productivity" ? <Productivity m={m} /> : tab === "Spending" ? <Spending m={m} /> : tab === "Charters" ? <Charters version={version} /> : <ScorerRates m={m} />}
+      {!m ? <div className="empty">Loading metrics…</div> : tab === "Productivity" ? <Productivity m={m} /> : tab === "Spending" ? <Spending m={m} /> : tab === "Charters" ? <Charters version={version} /> : tab === "Outcomes" ? <Outcomes m={m} /> : <ScorerRates m={m} />}
     </>
   );
 }
@@ -196,6 +196,32 @@ function Charters({ version }: { version?: string }) {
           )}
         </div>
       ))}
+    </div>
+  );
+}
+
+type Breakdown = Record<string, { calls: number; cost_usd: number; seconds: number; ok_rate: number }>;
+type Outcome = {
+  autonomy_ratio: number | null; shelf_life: { merged: number; still_unchanged: number; median_days_until_changed: number | null };
+  incidents: { opened: number; resolved: number; open: number; mttr_h: number | null; time_to_mitigate_h: number | null };
+  releases: Record<string, number>; signal_to_release_h: number | null;
+  by_stage: Breakdown; by_model: Breakdown; by_agent: Breakdown;
+};
+
+function Outcomes({ m }: { m: Metrics }) {
+  const o = (m as unknown as { outcomes?: Outcome }).outcomes;
+  if (!o) return <div className="empty">No outcome data yet.</div>;
+  const rows = (b: Breakdown) => Object.entries(b).map(([name, v]) => ({ name: `${name} · ${v.calls} calls`, value: v.cost_usd }));
+  return (
+    <div className="grid">
+      <Stat v={o.autonomy_ratio === null ? "–" : `${Math.round(o.autonomy_ratio * 100)}%`} k="Autonomy ratio" s="merged with no human edits beyond the gates" />
+      <Stat v={hours(o.incidents.mttr_h)} k="Incident MTTR" s={`${o.incidents.resolved}/${o.incidents.opened} incidents resolved · mitigate ${hours(o.incidents.time_to_mitigate_h)}`} />
+      <Stat v={hours(o.signal_to_release_h)} k="Signal to release" s="ticket opened → released on staging (median)" />
+      <Stat v={`${o.shelf_life.still_unchanged}/${o.shelf_life.merged}`} k="Code shelf life" s={o.shelf_life.median_days_until_changed === null ? "merged changes still unchanged" : `changed after ${o.shelf_life.median_days_until_changed} days (median)`} />
+      <div className="card span-4"><h2>Spend by stage</h2><Bars rows={rows(o.by_stage)} fmt={(v) => usd(v, 3)} /></div>
+      <div className="card span-4"><h2>Spend by model</h2><Bars rows={rows(o.by_model)} fmt={(v) => usd(v, 3)} /></div>
+      <div className="card span-4"><h2>Spend by agent</h2><Bars rows={rows(o.by_agent)} fmt={(v) => usd(v, 3)} /></div>
+      <div className="card span-12 muted" style={{ fontSize: 13 }}>Releases: {Object.entries(o.releases).map(([k, v]) => `${v} ${k.replace("_", " ")}`).join(" · ") || "none yet"}</div>
     </div>
   );
 }

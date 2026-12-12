@@ -38,11 +38,39 @@ FIXTURE_FILES = {
         "import unittest\n\nfrom calc import add\n\n\nclass AddTest(unittest.TestCase):\n"
         "    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n"
     ),
+    "server.py": (
+        "import json, sys\nfrom http.server import BaseHTTPRequestHandler, HTTPServer\n"
+        "from urllib.parse import parse_qs, urlparse\n\nimport calc\n\n\n"
+        "class H(BaseHTTPRequestHandler):\n"
+        "    def do_GET(self):\n"
+        "        u, q = urlparse(self.path), parse_qs(urlparse(self.path).query)\n"
+        "        try:\n"
+        "            if u.path == '/health':\n"
+        "                code, body = 200, {'ok': True}\n"
+        "            elif u.path.startswith('/api/') and hasattr(calc, u.path[5:]):\n"
+        "                fn = getattr(calc, u.path[5:])\n"
+        "                code, body = 200, {'result': fn(int(q['a'][0]), int(q['b'][0]))}\n"
+        "            else:\n"
+        "                code, body = 404, {'error': 'not found'}\n"
+        "        except Exception as e:\n"
+        "            print(f'ERROR {self.path}: {type(e).__name__}: {e}', file=sys.stderr, flush=True)\n"
+        "            code, body = 500, {'error': type(e).__name__}\n"
+        "        data = json.dumps(body).encode()\n"
+        "        self.send_response(code)\n"
+        "        self.send_header('Content-Type', 'application/json')\n"
+        "        self.end_headers()\n"
+        "        self.wfile.write(data)\n\n"
+        "    def log_message(self, fmt, *args):\n"
+        "        print(fmt % args, file=sys.stderr, flush=True)\n\n\n"
+        "HTTPServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()\n"
+    ),
     ".factory/profile.yaml": (
         "name: calc\ncommands:\n  install: {}\n  test:\n    unit: python3 -m unittest discover -s tests -q\n"
         "  perf: 'true'\n"
         "sensitive_paths: [calc/secret.py]\n"
         "sealed:\n  dir: tests/sealed\n  command: python3 -m unittest -q {path}\n"
+        "release:\n  start: python3 server.py {port}\n  health: /health\n"
+        "  traffic: ['/api/add?a=2&b=3', '/api/sub?a=5&b=3', '/api/div?a=1&b=0', '/api/div?a=8&b=2']\n"
     ),
     ".factory/index/INDEX.toon": (
         "# INDEX · calc\ntopics[1]{id,summary,entry,symbols,files}:\n"
@@ -96,6 +124,7 @@ def factory_root(tmp_path: Path) -> Path:
     cfg = yaml.safe_load((dst / "factory.yaml").read_text())
     cfg["runner"]["kind"] = "local"
     cfg["verify"] = {"e2e": False, "perf": False}
+    cfg["release"] = {"enabled": False}  # tests that release turn it on with local staging
     cfg["repos"] = {"pilot-tasktracker": {"url": str(origin), "default_branch": "main"}}
     cfg["self_improvement"]["repo_url"] = ""  # tests never open PRs on the real factory repo
     (dst / "factory.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))

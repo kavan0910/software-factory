@@ -30,6 +30,83 @@ def _mean(xs: list[float]) -> float | None:
     return round(sum(xs) / len(xs), 3) if xs else None
 
 
+def outcomes(con: sqlite3.Connection, now: float | None = None) -> dict:
+    """R6.8: autonomy ratio, code shelf life, incident MTTR, signal-to-release, and spend by stage, model, agent."""
+    import time as _time
+
+    now = now or _time.time()
+    rows = con.execute("SELECT * FROM tickets ORDER BY created_at").fetchall()
+    merged = []
+    for t in rows:
+        f = json.loads(t["flags_json"] or "{}")
+        if f.get("merged_at"):
+            merged.append((t, f))
+    # Autonomy: merged with no human edits besides the gates (no review changes, no handoff edits).
+    auto = [t["key"] for t, f in merged if not f.get("review_rounds") and not f.get("human_edited")]
+    # Shelf life: how long merged code lives before a later merge touches the same files, or it is reverted/rolled
+    # back. Still-unchanged code is counted as alive at its current age.
+    changed_until, alive = [], 0
+    for _t, f in merged:
+        files = set(f.get("changed", []))
+        end = f.get("rolled_back") or (f.get("merged_at") if f.get("reverted") else None)
+        for _t2, f2 in merged:
+            if f2["merged_at"] > f["merged_at"] and files & set(f2.get("changed", [])):
+                end = min(end or f2["merged_at"], f2["merged_at"])
+        if end:
+            changed_until.append((end - f["merged_at"]) / 86400)
+        else:
+            alive += 1
+    inc = con.execute("SELECT * FROM incidents").fetchall()
+    resolved = [i for i in inc if i["resolved_at"]]
+    released = {
+        r["ticket"]: r["at"]
+        for r in con.execute(
+            "SELECT ticket, MIN(at) AS at FROM transitions WHERE to_state = 'released' GROUP BY ticket"
+        )
+    }
+    signal = [(released[t["key"]] - t["created_at"]) / 3600 for t in rows if t["key"] in released]
+
+    def breakdown(col: str) -> dict:
+        return {
+            r[col]: {
+                "calls": r["n"],
+                "cost_usd": round(r["cost"], 4),
+                "seconds": round(r["secs"] or 0, 1),
+                "ok_rate": round(r["ok"], 3),
+            }
+            for r in con.execute(
+                f"SELECT {col}, COUNT(*) AS n, SUM(cost_usd) AS cost, AVG(duration_s) AS secs,"
+                f" AVG(status = 'ok') AS ok FROM runs GROUP BY {col} ORDER BY cost DESC"
+            )
+        }
+
+    return {
+        "autonomy_ratio": round(len(auto) / len(merged), 3) if merged else None,
+        "autonomous": auto,
+        "shelf_life": {
+            "merged": len(merged),
+            "still_unchanged": alive,
+            "median_days_until_changed": _med(changed_until),
+        },
+        "incidents": {
+            "opened": len(inc),
+            "resolved": len(resolved),
+            "open": len(inc) - len(resolved),
+            "mttr_h": _mean([(i["resolved_at"] - i["opened_at"]) / 3600 for i in resolved]),
+            "time_to_mitigate_h": _mean(
+                [(i["mitigated_at"] - i["opened_at"]) / 3600 for i in inc if i["mitigated_at"]]
+            ),
+        },
+        "releases": {
+            r["status"]: r["n"] for r in con.execute("SELECT status, COUNT(*) AS n FROM releases GROUP BY status")
+        },
+        "signal_to_release_h": _med(signal),
+        "by_stage": breakdown("stage"),
+        "by_model": breakdown("model"),
+        "by_agent": breakdown("agent"),
+    }
+
+
 def compute(con: sqlite3.Connection, since: float | None = None) -> dict:
     q = "SELECT * FROM tickets" + (" WHERE created_at >= ?" if since else "") + " ORDER BY created_at"
     tickets = con.execute(q, (since,) if since else ()).fetchall()
@@ -142,6 +219,7 @@ def compute(con: sqlite3.Connection, since: float | None = None) -> dict:
             "SELECT parent, COUNT(*) AS n, SUM(status = 'closed') AS closed FROM mission_milestones GROUP BY parent"
         )
     }
+    out["outcomes"] = outcomes(con)
     out["scorer_cost_usd"] = round(sum(s["cost_usd"] for s in out["scorers"].values()), 4)
     out["per_ticket"] = per
     return out

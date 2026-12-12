@@ -264,6 +264,17 @@ class CharterActions(Out):
     wiki: str = Field(default="", max_length=1200, description="What changed since the last heartbeat and why.")
 
 
+class Postmortem(Out):
+    """Lead, postmortem stage: written when an incident's hot-fix is released (blameless)."""
+
+    summary: str = Field(max_length=400)
+    impact: str = Field(max_length=400)
+    root_cause: str = Field(max_length=600)
+    what_went_well: list[str] = Field(default=[], max_length=5)
+    what_went_wrong: list[str] = Field(default=[], max_length=5)
+    actions: list[str] = Field(default=[], max_length=5)
+
+
 SCHEMAS: dict[str, type[Out]] = {
     c.__name__: c
     for c in (
@@ -284,5 +295,6 @@ SCHEMAS: dict[str, type[Out]] = {
         SealedScenarios,
         MissionPlan,
         CharterActions,
+        Postmortem,
     )
 }

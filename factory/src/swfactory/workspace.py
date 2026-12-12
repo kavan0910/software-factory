@@ -144,6 +144,19 @@ class Workspace:
         _git(clone, "worktree", "add", "--quiet", "--detach", str(path), f"origin/{base}")
         return path
 
+    def detached(self, repo_url: str, sha: str, name: str) -> Path:
+        """A worktree detached at one commit (a release on staging is exactly what was merged)."""
+        clone = self.ensure_commit(repo_url, sha)
+        path = self.root / "work" / name
+        if path.exists():
+            _git(path, "checkout", "--quiet", "--detach", sha)
+            return path
+        _git(clone, "worktree", "add", "--quiet", "--detach", str(path), sha)
+        return path
+
+    def head_of(self, repo_url: str, base: str) -> str:
+        return _git(self.fetched_clone(repo_url, base), "rev-parse", f"origin/{base}").strip()
+
     @staticmethod
     def apply(path: Path, edits: list[Edit], sensitive: list[str], allow_sensitive: bool) -> list[str]:
         """Apply Dev's edits. Refuses paths outside the worktree, inside .git, or on a sensitive path the plan did not

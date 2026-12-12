@@ -189,6 +189,30 @@ class Operator:
             self.wake()
         return r
 
+    def releases(self, limit: int = 30) -> list[dict]:
+        rows = self.con.execute("SELECT * FROM releases ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [
+            {
+                **{k: r[k] for k in r.keys() if k != "canary_json"},  # noqa: SIM118 (sqlite3.Row iterates values)
+                "breach": json.loads(r["canary_json"]).get("breach", []),
+            }
+            for r in rows
+        ]
+
+    def incidents(self) -> list[dict]:
+        out = []
+        for r in self.con.execute("SELECT * FROM incidents ORDER BY id DESC").fetchall():
+            ev = json.loads(r["evidence_json"])
+            out.append(
+                {
+                    **{k: r[k] for k in r.keys() if k != "evidence_json"},  # noqa: SIM118
+                    "mttr_h": round((r["resolved_at"] - r["opened_at"]) / 3600, 3) if r["resolved_at"] else None,
+                    "breach": ev.get("breach", []),
+                    "repro": ev.get("repro", []),
+                }
+            )
+        return out
+
     def charters(self) -> list[dict]:
         from . import charters
 

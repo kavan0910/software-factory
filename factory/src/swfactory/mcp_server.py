@@ -114,6 +114,12 @@ def build_server(root: str | Path = ".") -> MCPServer:
             return out({"ok": False, "error": str(e)})
 
     @server.tool()
+    def releases() -> str:
+        """Releases on staging (canary results, rolled back or released) and incidents (open, mitigated, resolved,
+        with MTTR, the failing requests and the hot-fix ticket)."""
+        return out({"releases": ops.releases(), "incidents": ops.incidents()})
+
+    @server.tool()
     def charters() -> str:
         """Charter managers (R6.1): each standing goal, its objectives (met or not), heartbeat, paused or active,
         progress history and the tickets it filed."""

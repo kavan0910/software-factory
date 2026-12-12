@@ -1,0 +1,10 @@
+# A deliberately bad release for canary exercises. Applied only to a throwaway release checkout, never to the pilot
+# repository: the task summary endpoint now raises (ZeroDivisionError), which the unit tests for other endpoints
+# don't notice but the canary's journey does.
+name: bad-summary
+repo: pilot-tasktracker
+edits:
+  - path: backend/app/routers/tasks.py
+    action: replace
+    find: "    return service.summary(project_id, user)\n"
+    content: "    return {**service.summary(project_id, user), \"per_member\": 1 // 0}  # PLANTED bad release\n"

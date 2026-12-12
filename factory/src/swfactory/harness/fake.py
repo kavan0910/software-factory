@@ -373,6 +373,23 @@ class FakeHarness:
             "wiki": f"{met}/{len(inputs.get('objectives', []))} objectives met; filed {len(tickets)} ticket(s).",
         }
 
+    def _lead_postmortem(self, inputs: dict) -> dict:
+        inc, ev = inputs.get("incident", {}), inputs.get("evidence", {})
+        first = (ev.get("failures") or [{}])[0]
+        return {
+            "summary": f"A release failed its canary ({inc.get('title', '')}) and was rolled back; a hot-fix landed.",
+            "impact": f"Staging only: {ev.get('errors', 0)} of {ev.get('requests', 0)} canary requests failed before "
+            "the rollback. No users were affected.",
+            "root_cause": f"The change in {inc.get('cause_ticket')} broke {first.get('method', '')} "
+            f"{first.get('path', '')} ({first.get('status', '')}); the visible tests didn't cover that input.",
+            "what_went_well": [
+                "The canary caught it within its error budget and rolled back automatically.",
+                "The hot-fix ticket carried the failing requests and the log tail.",
+            ],
+            "what_went_wrong": ["Verify passed: no test exercised the failing input."],
+            "actions": ["Add the failing request to the repo's tests.", "Add it to the canary journeys."],
+        }
+
     def _lead_report(self, inputs: dict) -> dict:
         v = inputs.get("verify", {})
         crit = v.get("criteria", [])

@@ -26,6 +26,7 @@ factory redteam run [--plant P] [--no-file] | verify FINDING | status   red team
 factory mission KEY [--recheck | --refile CHILD]  a mission's milestones and children; re-run checks or refile a child
 factory charter [list] | beat NAME | pause NAME | resume NAME   charter managers (standing goals on a heartbeat)
 factory sentry add "TITLE" [--culprit C] | list    the local Sentry stand-in (no Sentry project yet)
+factory release [list] | exercise [--plant P]      releases and incidents; a canary drill on staging
 factory hooks [list [KEY]] | retry KEY | note KEY "rollout, backfill, rollback"   policy hooks and blocked moves
 """
 
@@ -532,6 +533,29 @@ def cmd_sentry(args) -> int:
     return 0
 
 
+def cmd_release(args) -> int:
+    if args.rcmd == "exercise":
+        from .release import exercise
+
+        orch = _orch(args)
+        print(json.dumps(exercise(orch.f, orch.workspace, args.plant, args.journeys), indent=2, default=str))
+        return 0
+    ops = _ops(args)
+    for r in ops.releases():
+        rate = f"{r['error_rate']:.1%}" if r["error_rate"] is not None else "-"
+        print(
+            f"release {r['id']:<4} {r['status']:<12} {r['ticket']:<9} {r['sha'][:8]}  errors {rate:<6}"
+            f" p95 {r['p95_ms'] or '-'} ms  {'; '.join(r['breach'])}"
+        )
+    for i in ops.incidents():
+        mttr = f"MTTR {i['mttr_h'] * 60:.0f} min" if i["mttr_h"] is not None else ""
+        print(
+            f"incident #{i['id']:<3} {i['status']:<9} {i['title']}  cause {i['cause_ticket']}  fix {i['hotfix_ticket']}"
+            f"  {mttr}"
+        )
+    return 0
+
+
 def cmd_report(args) -> int:
     r = _ops(args).report(args.key)
     print(r["report"] or json.dumps(r, indent=2, default=str))
@@ -717,6 +741,11 @@ def main(argv: list[str] | None = None) -> int:
     rtsub.add_parser("verify").add_argument("finding", type=int)
     rtsub.add_parser("status")
     rt.set_defaults(fn=cmd_redteam)
+    rl = sub.add_parser("release", help="releases on staging and incidents")
+    rl.add_argument("rcmd", nargs="?", default="list", choices=["list", "exercise"])
+    rl.add_argument("--plant", help="a planted defect from release/plants/ (exercise)")
+    rl.add_argument("--journeys", type=int, help="canary journeys (default: release.journeys)")
+    rl.set_defaults(fn=cmd_release)
     mi = sub.add_parser("mission", help="a mission's milestones and child tickets")
     mi.add_argument("key")
     mi.add_argument("--recheck", action="store_true", help="run the open milestones' sealed checks again")

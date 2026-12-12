@@ -336,6 +336,35 @@ CREATE TABLE IF NOT EXISTS sentry_issues (   -- the local stand-in for a Sentry 
   resolved_at REAL,
   resolved_by TEXT
 );
+CREATE TABLE IF NOT EXISTS releases (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ticket TEXT NOT NULL,
+  repo TEXT NOT NULL,
+  sha TEXT NOT NULL,
+  status TEXT NOT NULL,           -- deploying | canary | released | rolled_back | superseded | failed | skipped
+  staging TEXT NOT NULL DEFAULT '',
+  ref TEXT NOT NULL DEFAULT '',   -- pid or container name
+  port INTEGER,
+  requests INTEGER, errors INTEGER, error_rate REAL, p95_ms REAL,
+  canary_json TEXT NOT NULL DEFAULT '{}',
+  started_at REAL NOT NULL,
+  decided_at REAL
+);
+CREATE TABLE IF NOT EXISTS incidents (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  source TEXT NOT NULL,           -- canary | sentry | manual
+  release_id INTEGER,
+  cause_ticket TEXT,
+  sentry_id TEXT,
+  hotfix_ticket TEXT,
+  status TEXT NOT NULL DEFAULT 'open',   -- open | mitigated | resolved
+  opened_at REAL NOT NULL,
+  mitigated_at REAL,
+  resolved_at REAL,
+  evidence_json TEXT NOT NULL DEFAULT '{}',
+  postmortem TEXT
+);
 """
 
 

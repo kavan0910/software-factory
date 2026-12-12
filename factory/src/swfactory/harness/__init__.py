@@ -71,6 +71,9 @@ def run_agent(
         raise ValueError(f"agent {role!r} declares no output schema for stage {stage!r}")
     schema = SCHEMAS[schema_name]
     hard = f.spec.budget_usd["hard"]
+    row = ctx.con.execute("SELECT flags_json FROM tickets WHERE key = ?", (ticket,)).fetchone()
+    if row and row["flags_json"]:  # a lane's own budget (an incident's hot-fix gets less than a feature)
+        hard = float(json.loads(row["flags_json"]).get("budget_hard") or hard)
     spent = db.spent_usd(ctx.con, ticket)
     if budgeted and spent >= hard:
         raise OverBudget(ticket, spent, hard)

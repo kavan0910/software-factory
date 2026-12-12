@@ -69,6 +69,17 @@ hooks:
     trigger: { tool: edit }
     run: python3 {factory}/hooks/no_secrets.py
 
+# Release lane (R6.3): merged -> deploy -> canary -> released on staging (Docker on 127.0.0.1), rolled back when the
+# canary breaks the error budget; a rollback opens an incident and a hot-fix ticket. The repo profile's `release:`
+# says how a release runs and what journey the canary sends. Drill it: `factory release exercise --plant bad-summary`.
+release:
+  enabled: true
+  staging: docker
+  error_budget: 0.02       # share of canary requests answered 5xx (or not at all)
+  p95_ms: 1500
+  journeys: 10
+  incident_budget_usd: 10  # a hot-fix's hard budget (a feature's is budget_usd.hard)
+
 # Where `sentry` charter objectives read issues. `local` is a stand-in table until a Sentry project exists
 # (`factory sentry add` raises an issue); `api` reads Sentry's REST API with a token from the Keychain.
 sentry:

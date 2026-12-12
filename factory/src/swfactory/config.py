@@ -213,6 +213,17 @@ class SentrySpec(Strict):
     token_keychain: str = "factory/sentry"
 
 
+class ReleaseSpec(Strict):
+    """R6.3: merged -> deploy -> canary -> released on the staging host, rolled back when the error budget breaks."""
+
+    enabled: bool = False
+    staging: Literal["docker", "local"] = "docker"  # docker: an image per release on 127.0.0.1; local: a process
+    error_budget: float = Field(0.02, ge=0, le=1)  # max share of canary requests answered 5xx (or not at all)
+    p95_ms: float = Field(1500, gt=0)  # and the canary's p95 latency
+    journeys: int = Field(10, ge=1, le=500)  # canary journeys (the repo profile's `release.traffic`, n times)
+    incident_budget_usd: float = Field(10, gt=0)  # a hot-fix ticket's hard budget (smaller than a feature's)
+
+
 class RepoSpec(Strict):
     url: str
     profile: str = ".factory/profile.yaml"
@@ -343,12 +354,13 @@ class FactorySpec(Strict):
     hooks: list[HookSpec] = []
     charters_dir: str = "charters"
     sentry: SentrySpec = SentrySpec()
+    release: ReleaseSpec = ReleaseSpec()
 
 
 # Stages an agent can declare that are not ticket states: they run beside the line (Phase 3).
 OFFLINE_STAGES = {"score", "retro", "improve", "recon", "exploit", "triage", "charter"}
 # Stages that run inside a blueprint state and are charged to the ticket: QA seals scenarios at the top of implement.
-INLINE_STAGES = {"seal": "implement"}
+INLINE_STAGES = {"seal": "implement", "postmortem": "released"}
 HOOK_TOOLS = {"edit"}
 
 

@@ -1,7 +1,7 @@
 # The factory
 
 The Software Factory engine: a ticket-to-pull-request line defined as code (layer 00), built and tested through
-the plan's Phase 9 (Phase 6, demo readiness, runs last by the plan's own note). Plan: [`../docs/software-factory-plan.html`](../docs/software-factory-plan.html).
+the plan's Phase 10 (Phase 6, demo readiness, runs last by the plan's own note). Plan: [`../docs/software-factory-plan.html`](../docs/software-factory-plan.html).
 
 ## Status
 
@@ -17,7 +17,8 @@ the plan's Phase 9 (Phase 6, demo readiness, runs last by the plan's own note). 
 | 7 · Red team | Staging replica (Docker, internal network, no internet); rules of engagement in `security/scope.yaml`; recon, exploit and triage agents; HTTP access-control probes; kill chains recorded as re-runnable scripts; re-verify on a fresh target and an unplanted control; auto-filed bugs (Critical) with a notification; `redteam verify` for fixes and regressions; metrics ([security/](security/README.md)) | semgrep, trivy, gitleaks, nuclei, ZAP in the toolbox; console view of findings |
 | 8 · Verification & policy | Sealed acceptance scenarios: QA writes them from the approved spec at the top of implement, before the Dev's first call; stored in `runs/<ticket>/sealed/` with a sha256 manifest; re-hashed at verify (fail closed; the seal is then set aside so a resumed ticket is sealed afresh) together with the run command snapshotted at seal time, staged into the repo's sealed dir (git-excluded), run beside the visible suites, removed; the Dev learns only which criterion failed, never the scenario or its output, and may not edit `.factory/` or the sealed dir; a new spec is sealed again; first-try sealed pass rate in metrics. Hooks: commands in `factory.yaml` (factory level and `repos.<name>.hooks`) on transitions and on agent edits; a blocking failure keeps the ticket where it is with the pending move (no re-run of the agent) until `/tpm-note`, `factory hooks retry` or the console clears it; every run recorded; moves into global states never blocked. Shipped hooks: `no-secrets` (edits), `migration-needs-tpm-note` (into verify) | Sealed scenarios written by a real QA model (scripted for the demo ticket); trust levels using the sealed pass rate; hooks on runner commands (agents have no shell today) |
 | 9 · Missions & charters | Missions: an oversized ticket goes clarify → `mission-plan` (Lead: child tickets with dependencies, ordered milestones; the graph is checked in code) → `/approve-mission` (QA seals each milestone's scenarios) → `mission`: children are filed lazily as their dependencies land, run the normal line with no questions and pre-approved spec/plan (a person still merges each PR), and a milestone closes, in order, only when its sealed scenarios (and every earlier milestone's) pass on a fresh checkout of main; re-checked when main moves. Charters (`charters/*.yaml`): objectives measured in code (Sentry query, a command on main, a factory metric) on a heartbeat inside the runner's tick; the manager (no tools, no worktree) only files tickets, deduplicated by evidence and capped, owner as creator, plan gate at L0; pauses after 3 rejections in a row or an over-budget beat; wiki + progress under `runs/charters/<name>/`; Dashboard → Charters | The live pilot mission (needs a person to merge three PRs in turn); a real Sentry project (a local stand-in table for now; the API adapter is tested against a mock); the shipped `sentry-clean` charter is disabled |
-| 10+ | States are declared in the blueprint and hold the ticket | Release lane, incidents, outcome metrics, … |
+| 10 · Past the merge | Release lane: merged → `deploy` (main at the merge, built and started on staging: Docker on 127.0.0.1, read-only, no capabilities; or a local process) → `canary` (the repo profile's journeys, n times; 5xx share vs the error budget and p95) → `released` (stable; the previous release is stopped) or rolled back (staging stays on stable). A rollback raises an alert (Sentry stand-in), opens an incident and files a hot-fix with the failing requests as curl lines and the server's log tail; the hot-fix asks nothing, its spec and plan are pre-approved, its budget is smaller, a person still merges it, and its release resolves the incident (MTTR) and gets a Lead postmortem. Outcome metrics: autonomy ratio, code shelf life, MTTR, time to mitigate, signal-to-release, spend by stage/model/agent (Dashboard → Outcomes). `factory release exercise --plant bad-summary` drills it live on the pilot | A real staging host (local Docker stands in); Sentry alerts from production; metrics feeding the benchmark gate |
+| 11 | States are declared in the blueprint and hold the ticket | Recipes, commentable artifacts, CI-native mode |
 
 ## Run it
 
@@ -43,9 +44,11 @@ uv run factory redteam run --plant idor-tasks   # a red-team exercise on an isol
 uv run factory mission FACT-12            # a mission's milestones and children
 uv run factory sentry add "ZeroDivisionError" --culprit calc.div   # raise an issue in the local Sentry stand-in
 uv run factory charter                    # charters: objectives met, heartbeats, tickets filed
+uv run factory release exercise --plant bad-summary   # a canary drill on Docker staging (rolls back)
+uv run factory release                    # releases (canary results) and incidents (MTTR)
 uv run factory hooks                      # declared hooks, recent runs, tickets a hook is holding
 uv run factory hooks note FACT-4 "Migrate first; no backfill; drop the column to roll back"   # TPM note + retry
-uv run pytest                             # 170 tests
+uv run pytest                             # 175 tests
 ```
 
 `factory pause | resume [KEY] | stop`, `factory hold STATE... [--release]` (stop the line at a state, for step-by-step demos), `factory trust show | set USER L0|L1|L2`,

@@ -525,8 +525,10 @@ class BuildHandlers:
             self.set_flags(self.ticket(t.key), retro_done=True)
         with contextlib.suppress(Exception):  # cleanup only; a stuck worktree must not hold the ticket
             self.workspace.remove(t.key, self.repo_spec(t).url)
+        if self.f.spec.release.enabled:
+            return self.transition(self.ticket(t.key), "deploy", "release_lane", why="to staging through the canary")
         self.transition(
-            self.ticket(t.key), "monitor", "no_release_lane", why="no release lane yet (Phase 10): watching for reverts"
+            self.ticket(t.key), "monitor", "no_release_lane", why="the release lane is off: watching for reverts"
         )
 
     def h_monitor(self, t) -> None:

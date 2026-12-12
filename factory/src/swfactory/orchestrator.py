@@ -33,6 +33,7 @@ from .harness import HarnessContext, OverBudget, run_agent
 from .harness.base import Harness
 from .lessons import Lessons
 from .missions import MissionHandlers
+from .release import ReleaseHandlers
 from .runner import DockerRunner, LocalRunner, Runner
 from .schemas import Plan, Questions, Retro, Spec, TechReview
 from .tracker.base import STATUS_FOR_STATE, Comment, Tracker
@@ -69,7 +70,7 @@ def notify_macos(title: str, message: str) -> None:  # pragma: no cover - side e
     subprocess.run(["osascript", "-e", script], capture_output=True, timeout=5, check=False)
 
 
-class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers):
+class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandlers):
     def __init__(
         self,
         factory: Factory,
@@ -233,7 +234,16 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers):
                     mission=child["parent"],
                     mission_child=child["child_id"],
                     clarify_override="no-questions",
+                    preapproved=f"/approve-mission on {child['parent']}",
                     mission_context=self.mission_context(child["parent"], child["child_id"]),
+                )
+            inc = self.con.execute("SELECT id FROM incidents WHERE hotfix_ticket = ?", (issue.key,)).fetchone()
+            if inc:  # the incident lane: no questions, pre-approved scope, smaller budget; the PR review stays
+                flags.update(
+                    incident=inc["id"],
+                    clarify_override="no-questions",
+                    preapproved=f"the incident lane (incident #{inc['id']})",
+                    budget_hard=self.f.spec.release.incident_budget_usd,
                 )
             ch = self.con.execute("SELECT charter FROM charter_tickets WHERE ticket = ?", (issue.key,)).fetchone()
             if ch:
@@ -958,8 +968,8 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers):
 
     def h_awaiting_approval(self, t: Ticket) -> None:
         replies = self.replies(t)
-        if not replies and t.flags.get("mission"):
-            by = f"/approve-mission on {t.flags['mission']}"
+        if not replies and t.flags.get("preapproved"):
+            by = t.flags["preapproved"]
             self.set_flags(t, approved_by=by)
             return self.transition(self.ticket(t.key), "plan", "approved", why=f"covered by {by}")
         if not replies:
@@ -1053,8 +1063,8 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers):
 
     def h_awaiting_plan_approval(self, t: Ticket) -> None:
         replies = self.replies(t)
-        if not replies and t.flags.get("mission"):
-            return self.approve_plan(t, by=f"/approve-mission on {t.flags['mission']}", record_trust=False)
+        if not replies and t.flags.get("preapproved"):
+            return self.approve_plan(t, by=t.flags["preapproved"], record_trust=False)
         for c in replies:
             if brevity.command(c.body) == "approve-plan":
                 return self.approve_plan(t, by=c.author)

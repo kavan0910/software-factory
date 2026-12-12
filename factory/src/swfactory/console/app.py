@@ -533,6 +533,10 @@ def create_app(root: str | Path = ".", port: int = 8787) -> FastAPI:
     def resume(key: str):
         return act(ops.resume, key)
 
+    @app.get("/api/releases")
+    def releases_view():
+        return {"releases": ops.releases(), "incidents": ops.incidents()}
+
     @app.get("/api/charters")
     def charters_view():
         return ops.charters()
