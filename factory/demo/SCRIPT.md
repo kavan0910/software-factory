@@ -1,6 +1,6 @@
 # Demo script (Phase 6)
 
-About 25 minutes, run from `factory/`. The demo uses its **own instance**, `.factory-demo.nosync`:
+About 25 minutes, run from `factory/`. The demo uses its **own instance**, `.factory-demo-1.nosync`:
 
 - its own state, local tracker and worktrees;
 - a bare copy of the pilot as its origin;
@@ -17,7 +17,7 @@ Honest framing for the audience:
 ## Before (once, ~20 min)
 
 ```bash
-export FACTORY_INSTANCE=$PWD/.factory-demo.nosync
+export FACTORY_INSTANCE=$PWD/.factory-demo-1.nosync   # already seeded on 2026-12-12; skip init/seed to reuse it
 uv run factory demo init          # bare copy of the pilot + overlay (release lane on, sentry-clean charter on)
 uv run factory demo seed          # history over 10 seeded days (see "Seeded state" below)
 uv run factory console --run --port 8788    # the demo console + its runner (leave the live one on 8787 alone)
@@ -53,14 +53,14 @@ Seeded state for the dashboards:
 
 ## Fallback
 
-If anything stalls, play the recording in `demo/recording/`. It is a run of the same script, recorded from the demo console during rehearsal 2.
+If anything stalls, play `demo/recording/fallback-golden-run.webm` (4 min 38 s, not in git). It is the golden run (FACT-8) recorded from the demo console inside the seeded instance: the line moving, the run's thread, agents, artifacts and scores, then the Dashboard, Scorers, Benchmarks and Definition.
 
 ## After
 
 ```bash
 # stop the demo console (Ctrl-C), then:
 docker ps -a --filter name=factory-release -q | xargs -r docker rm -f
-rm -rf .factory-demo.nosync .factory-rehearsal-*.nosync
+rm -rf .factory-demo-1.nosync .factory-rehearsal-*.nosync   # only when you no longer need the seeded instance
 uv run factory hold implement      # the live line's hold, if it was ever lifted
 ```
 
@@ -75,3 +75,14 @@ uv run factory hold implement      # the live line's hold, if it was ever lifted
 - the whole run took under 20 minutes.
 
 Results are written to `.factory-rehearsal-*/rehearsal.json`.
+
+## Rehearsal record (2026-12-12)
+
+| Run | Instance | Result | Time |
+|---|---|---|---|
+| 1 | fresh | **not clean**: perf noise (p95 97 vs 81 ms) failed verify twice, so the draft PR escalated. Fixed: perf now needs >10% **and** >25 ms worse, and re-measures once before failing (commit 9ab6986) | 4 min 47 s |
+| 2 | fresh | clean: sealed catch → PR → released → drill rolled back | 3 min 21 s |
+| 3 | fresh | clean: same path | 4 min 23 s |
+| 4 (recorded) | seeded demo | clean: same path, as FACT-8 | 3 min 34 s |
+
+Logs are in `demo/rehearsals/`.

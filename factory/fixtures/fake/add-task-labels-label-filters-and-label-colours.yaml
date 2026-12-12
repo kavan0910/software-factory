@@ -1,0 +1,9 @@
+# Demo seed (Phase 6): an oversized feature that becomes a mission. The TPM sizes it XL (three features in one
+# ticket); the Lead's mission plan comes from the fake model's default split (one child and milestone per part).
+tpm:
+  clarify:
+    - work_type: small feature
+      size: XL
+      oversized: true
+      reason: three features in one ticket (labels, filtering by label, label colours)
+      modules: [backend/app/models.py, backend/app/routers/tasks.py, frontend/src]

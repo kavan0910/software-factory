@@ -246,7 +246,16 @@ def start(ticket_id: str, worktree_path: str | os.PathLike, cpus: float = 2, mem
     for k, v in SANDBOX_ENV.items():  # the ONLY env passed; nothing from the host
         args += ["--env", f"{k}={v}"]
     args += [IMAGE, "sleep", "infinity"]
-    _docker(*args)
+    for attempt in range(4):
+        try:
+            _docker(*args)
+            return name
+        except SandboxError as e:
+            # Docker Desktop's file sharing can briefly report a just-recreated host folder as missing; retry.
+            if "bind source path does not exist" not in str(e) or attempt == 3:
+                raise
+            _docker("rm", "-f", name, check=False)
+            time.sleep(2 * (attempt + 1))
     return name
 
 

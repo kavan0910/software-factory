@@ -548,7 +548,11 @@ def cmd_demo(args) -> int:
     if args.dcmd == "rehearse":
         results = []
         for i in range(args.runs):
-            inst = root / f".factory-rehearsal-{int(time.time())}-{i + 1}.nosync"
+            inst = (
+                Path(args.instance).resolve()
+                if args.instance
+                else (root / f".factory-rehearsal-{int(time.time())}-{i + 1}.nosync")
+            )
             results.append(demo.rehearse(root, inst, source))
         print(
             json.dumps(
@@ -860,6 +864,7 @@ def main(argv: list[str] | None = None) -> int:
     dm.add_argument("dcmd", choices=["init", "seed", "merge", "rehearse"])
     dm.add_argument("key", nargs="?")
     dm.add_argument("--runs", type=int, default=2)
+    dm.add_argument("--instance", help="rehearse in this (e.g. the seeded demo) instance instead of a fresh one")
     dm.set_defaults(fn=cmd_demo)
     rc = sub.add_parser("recipe", help="automation recipes (the chore lane)")
     rc.add_argument("rc", nargs="?", default="list", choices=["list", "run", "retire", "enable"])
