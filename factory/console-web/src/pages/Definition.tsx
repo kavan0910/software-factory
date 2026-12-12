@@ -40,7 +40,7 @@ export function Definition() {
               {files.map((f) => (
                 <button key={f} className="btn small" style={{ display: "flex", width: "100%", justifyContent: "flex-start", marginBottom: 2, border: 0, background: f === path ? "var(--surface-3)" : "transparent" }}
                   aria-current={f === path ? "true" : undefined} onClick={() => setPath(f)}>
-                  <span className="mono" style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{f.split("/").slice(-1)[0]}</span>
+                  <span className="mono" style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{f.endsWith("SKILL.md") ? f.split("/").slice(-2).join("/") : f.split("/").slice(-1)[0]}</span>
                 </button>
               ))}
             </div>

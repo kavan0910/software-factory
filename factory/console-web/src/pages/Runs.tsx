@@ -35,7 +35,7 @@ export function Runs({ version, go, selected, toast, now }: { version?: string; 
         <div className="split">
           <div className="card" style={{ padding: 0 }}>
             <div className="table-wrap">
-              <table>
+              <table className="runs-table">
                 <thead>
                   <tr><th>Ticket</th><th>Station</th><th className="num">Cost</th><th>Updated</th></tr>
                 </thead>

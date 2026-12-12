@@ -293,6 +293,15 @@ dialog label { display: grid; gap: 6px; font-size: 13px; color: var(--text-2); }
   .topbar { position: static; }
 }
 
+/* Runs on a phone: each row becomes a card (ticket on top, station and cost below) instead of crushed columns. */
+@media (max-width: 640px) {
+  .runs-table thead { display: none; }
+  .runs-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; padding: 12px 14px; border-bottom: 1px solid var(--hair); }
+  .runs-table td { padding: 0; border: 0; }
+  .runs-table td:first-child { grid-column: 1 / -1; }
+  .runs-table td:last-child { grid-column: 1 / -1; font-size: 12.5px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
   .line-map .track.drawn { stroke-dashoffset: 0; }
