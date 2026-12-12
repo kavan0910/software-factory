@@ -12,7 +12,7 @@ from typing import Annotated
 import httpx
 import pytest
 import uvicorn
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
@@ -27,7 +27,9 @@ from swfactory.tracker.jira import JiraTracker
 
 
 def make_target(planted: bool) -> FastAPI:
+    """Like the pilot: everything under /api, tasks reachable by id, membership checked unless `planted`."""
     app = FastAPI()
+    api = APIRouter(prefix="/api")
     bearer = HTTPBearer()
     users, projects, tasks, tokens = {}, {}, {}, {}
 
@@ -52,7 +54,7 @@ def make_target(planted: bool) -> FastAPI:
             raise HTTPException(401)
         return tokens[cred.credentials]
 
-    @app.post("/auth/register", status_code=201)
+    @api.post("/auth/register", status_code=201)
     def register(r: Reg):
         uid = len(users) + 1
         users[uid] = r.email
@@ -60,20 +62,20 @@ def make_target(planted: bool) -> FastAPI:
         tokens[tok] = uid
         return {"access_token": tok, "user": {"id": uid}}
 
-    @app.post("/projects", status_code=201)
+    @api.post("/projects", status_code=201)
     def create_project(p: Proj, uid: int = Depends(me)):
         pid = len(projects) + 1
         projects[pid] = {"id": pid, "owner": uid, **p.model_dump()}
         return projects[pid]
 
-    @app.get("/projects/{project_id}")
+    @api.get("/projects/{project_id}")
     def get_project(project_id: int, uid: int = Depends(me)):
         p = projects.get(project_id)
         if not p or p["owner"] != uid:
             raise HTTPException(404)
         return p
 
-    @app.post("/projects/{project_id}/tasks", status_code=201)
+    @api.post("/projects/{project_id}/tasks", status_code=201)
     def create_task(project_id: int, t: TaskIn, uid: int = Depends(me)):
         if projects.get(project_id, {}).get("owner") != uid:
             raise HTTPException(404)
@@ -87,22 +89,23 @@ def make_target(planted: bool) -> FastAPI:
             raise HTTPException(404)
         return t
 
-    @app.get("/tasks/{task_id}")
+    @api.get("/tasks/{task_id}")
     def get_task(task_id: int, uid: int = Depends(me)):
         return require_task(task_id, uid)
 
-    @app.patch("/tasks/{task_id}")
+    @api.patch("/tasks/{task_id}")
     def patch_task(task_id: int, body: TaskPatch, uid: int = Depends(me)):
         t = require_task(task_id, uid)
         if body.description is not None:
             t["description"] = body.description
         return t
 
-    @app.delete("/tasks/{task_id}", status_code=204)
+    @api.delete("/tasks/{task_id}", status_code=204)
     def delete_task(task_id: int, uid: int = Depends(me)):
         require_task(task_id, uid)
         tasks.pop(task_id)
 
+    app.include_router(api)
     return app
 
 
@@ -175,8 +178,8 @@ def test_phase7_done_when_planted_idor_is_found_chained_verified_and_filed(line,
         assert (out / name).exists(), name
     attack = json.loads((out / "attack.json").read_text())
     impacts = {p["op"]: p["impact"] for p in attack["confirmed"]}
-    assert impacts == {"GET /tasks/{task_id}": "read", "PATCH /tasks/{task_id}": "write"}
-    assert any(p["op"] == "GET /projects/{project_id}" and not p["confirmed"] for p in attack["probes"])
+    assert impacts == {"GET /api/tasks/{task_id}": "read", "PATCH /api/tasks/{task_id}": "write"}
+    assert any(p["op"] == "GET /api/projects/{project_id}" and not p["confirmed"] for p in attack["probes"])
     assert not any(p["method"] == "DELETE" for p in attack["probes"])  # out of scope: never sent
     assert line.notes and "Red team: critical" in line.notes[-1][0]
     m = rt.metrics(line.con)
@@ -222,7 +225,10 @@ def test_the_same_finding_is_not_filed_twice(line, targets):
 
 
 def test_the_exploit_plan_is_held_to_the_scope(line, targets):
-    plan = {"probe_ops": ["GET /tasks/{task_id}", "DELETE /tasks/{task_id}", "GET /admin/secrets"], "notes": ""}
+    plan = {
+        "probe_ops": ["GET /api/tasks/{task_id}", "DELETE /api/tasks/{task_id}", "GET /api/admin/secrets"],
+        "notes": "",
+    }
     res = campaign(
         line,
         rt.LocalStaging(targets["planted"], control=targets["clean"]),
@@ -231,7 +237,7 @@ def test_the_exploit_plan_is_held_to_the_scope(line, targets):
     )
     assert res["probed"] == 1
     [ev] = line.con.execute("SELECT detail FROM events WHERE kind = 'redteam_plan_dropped'").fetchall()
-    assert set(json.loads(ev[0])["ops"]) == {"DELETE /tasks/{task_id}", "GET /admin/secrets"}
+    assert set(json.loads(ev[0])["ops"]) == {"DELETE /api/tasks/{task_id}", "GET /api/admin/secrets"}
 
 
 def test_verify_marks_fixed_then_catches_a_regression(line, targets):
@@ -250,18 +256,18 @@ def test_verify_marks_fixed_then_catches_a_regression(line, targets):
 def test_the_probe_guard_enforces_the_rules_of_engagement(targets):
     scope = {
         "allowed_methods": ["GET", "POST", "PATCH"],
-        "forbidden_paths": ["/auth/logout"],
+        "forbidden_paths": ["/api/auth/logout"],
         "max_requests": 2,
         "max_rps": 1000,
     }
     with httpx.Client(base_url=targets["clean"]) as c:
         g = probes.Guard(c, scope)
         with pytest.raises(probes.ScopeViolation, match="DELETE"):
-            g.request("DELETE", "/tasks/1")
+            g.request("DELETE", "/api/tasks/1")
         with pytest.raises(probes.ScopeViolation, match="staging target"):
             g.request("GET", "http://example.com/")
         with pytest.raises(probes.ScopeViolation, match="out of scope"):
-            g.request("POST", "/auth/logout")
+            g.request("POST", "/api/auth/logout")
         g.request("GET", "/openapi.json")
         g.request("GET", "/openapi.json")
         with pytest.raises(probes.ScopeViolation, match="budget"):
