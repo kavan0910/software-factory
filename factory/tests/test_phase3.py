@@ -99,8 +99,11 @@ def test_phase3_done_when_low_verbosity_becomes_an_improver_pr(build_line, tmp_p
     wt = tmp_path / "check"
     subprocess.run(["git", "clone", "-q", "-b", branch, str(origin), str(wt)], check=True, capture_output=True)
     assert validate(wt / "factory") == []
-    # the same failures never open a second PR
+    # the same failures never open a second PR while it is open or merged
     assert improver.improve(line.orch.ctx, line.workspace, line.githost) == []
+    pr["state"] = "MERGED"
+    assert improver.improve(line.orch.ctx, line.workspace, line.githost) == []
+    assert line.con.execute("SELECT status FROM improvements").fetchone()[0] == "merged"
     # the improver's spend is tracked on its own
     assert line.con.execute("SELECT COUNT(*) FROM runs WHERE agent = 'improver'").fetchone()[0] == 1
 
@@ -496,3 +499,25 @@ def test_jira_linked_bugs_searches_by_key_and_date():
     jira = JiraTracker("https://x.atlassian.net", "e", "t", bot="b", transport=httpx.MockTransport(handler))
     [bug] = jira.linked_bugs("FACT-2", 1_800_000_000)
     assert bug.key == "FACT-9" and 'text ~ "\\"FACT-2\\""' in seen["jql"] and "issuetype = Bug" in seen["jql"]
+
+
+def test_spec_coverage_needs_every_criterion_mapped_in_the_plan(build_line):
+    line = build_line({("dev", "implement"): [dev(SUB)]})
+    key = drive(line, answer="1. a\n2. b")
+    plan = json.loads(line.orch.ticket(key).plan_json)
+    for s in plan["subtasks"]:
+        s["criteria"] = [i for i in s["criteria"] if i != 2]
+    line.con.execute("UPDATE tickets SET plan_json = ? WHERE key = ?", (json.dumps(plan), key))
+    [r] = scoring.score_ticket(line.orch.ctx, line.tracker, key, only=["spec_coverage"])
+    assert not r["passed"] and r["score"] < 1 and "criterion 2 is not mapped" in r["reason"]
+
+
+def test_a_closed_improver_pr_frees_its_runs_for_a_new_proposal(build_line, tmp_path):
+    line = build_line({("pm", "clarify"): [verbose_pm()], ("dev", "implement"): [dev(SUB)]})
+    drive(line)
+    factory_origin(line, tmp_path)
+    [first] = improver.improve(line.orch.ctx, line.workspace, line.githost)
+    [pr] = [p for p in line.githost.prs.values() if p["branch"] == first["branch"]]
+    pr["state"] = "CLOSED"
+    [second] = improver.improve(line.orch.ctx, line.workspace, line.githost)
+    assert second["status"] == "open" and second["branch"] != first["branch"]

@@ -107,12 +107,25 @@ def pr_body(f: Factory, scorer: str, imp: Improvement, fails: list[dict], stat: 
     return "\n".join(lines)
 
 
+def sync(con, githost: GitHost) -> None:
+    """Refresh open improver PRs. A PR closed without merging frees its runs, so the failures can be proposed again."""
+    for r in con.execute("SELECT id, pr_url FROM improvements WHERE status = 'open' AND pr_url IS NOT NULL").fetchall():
+        repo, number = r["pr_url"].rsplit("/pull/", 1)
+        try:
+            st = githost.status(repo, int(number))
+        except Exception:
+            continue
+        if st.state in ("MERGED", "CLOSED"):
+            con.execute("UPDATE improvements SET status = ? WHERE id = ?", (st.state.lower(), r["id"]))
+
+
 def improve(
     ctx: HarnessContext, workspace: Workspace, githost: GitHost, dry_run: bool = False, only: str | None = None
 ) -> list[dict]:
     f, con = ctx.factory, ctx.con
     si = f.spec.self_improvement
     now = ctx.clock()
+    sync(con, githost)
     results = []
     for scorer, fails in sorted(failing_groups(f, con, now).items()):
         if only and scorer != only:

@@ -292,13 +292,15 @@ def check_spec_coverage(run: Run) -> CodeResult | None:
     covered, findings = 0, []
     for i in range(1, total + 1):
         c = results.get(i)
-        if c and c["status"] == "pass":
+        mapped = not run.plan or i in planned
+        if c and c["status"] == "pass" and mapped:
             covered += 1
-        else:
+            continue
+        if not (c and c["status"] == "pass"):
             findings.append(
                 f"criterion {i}: {c['status'] if c else 'not reported'}" + (f" ({c['evidence']})" if c else "")
             )
-        if run.plan and i not in planned:
+        if not mapped:  # the scorer's rule: every criterion is planned for, not only passed by luck
             findings.append(f"criterion {i} is not mapped to any plan subtask")
     return CodeResult(round(covered / total, 3), findings, {"criteria": total, "covered": covered})
 
