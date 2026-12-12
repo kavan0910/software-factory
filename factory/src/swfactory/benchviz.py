@@ -11,7 +11,9 @@ from __future__ import annotations
 import html
 import json
 
-SERIES = ["#338ced", "#e76624", "#00a888"]  # dark categorical slots 1-3 (blue, orange, aqua)
+# The console's colour language: teal is the factory as it is (the "current" variant); every other variant is a
+# neutral, told apart by its marker shape and its direct label (never by hue, so amber stays "a person acts").
+CURRENT, VARIANTS = "#4fd1bd", ["#b9c3c0", "#8d9895"]
 SHAPES = ["circle", "square", "diamond"]
 W, H = 640, 360
 PAD = {"l": 64, "r": 150, "t": 24, "b": 52}
@@ -27,6 +29,13 @@ def _marker(shape: str, x: float, y: float, color: str) -> str:
         f'<path d="M{x:.1f} {y - 8.5:.1f} L{x + 8.5:.1f} {y:.1f} L{x:.1f} {y + 8.5:.1f} L{x - 8.5:.1f} {y:.1f} Z" '
         f'fill="{color}" {ring}/>'
     )
+
+
+def _colour(names: list[str], i: int) -> str:
+    if names[i] == "current":
+        return CURRENT
+    others = [n for n in names if n != "current"]
+    return VARIANTS[others.index(names[i]) % len(VARIANTS)]
 
 
 def _nice(x: float) -> float:
@@ -74,7 +83,7 @@ def scatter_svg(data: dict) -> str:
         tip = f"{n}: quality {s[n]['quality']:.2f}, ${s[n]['cost_per_case_usd']:.4f} per case, {s[n]['cases']} case(s)"
         parts.append(
             f'<g class="pt" data-tip="{html.escape(tip)}" tabindex="0"><circle cx="{x:.1f}" cy="{y:.1f}" r="16" '
-            f'fill="transparent"/>{_marker(SHAPES[i], x, y, SERIES[i])}</g>'
+            f'fill="transparent"/>{_marker(SHAPES[i], x, y, _colour(names, i))}</g>'
         )
         lx_, ly = x, y + 24  # below the point, centred; shift down only when another label is close by
         while any(abs(ly - py) < 15 and abs(lx_ - px) < 90 for px, py in placed):
@@ -84,7 +93,7 @@ def scatter_svg(data: dict) -> str:
     lx = PAD["l"] + iw + 24
     for i, n in enumerate(names):
         ly = PAD["t"] + 10 + i * 24
-        parts.append(_marker(SHAPES[i], lx, ly, SERIES[i]))
+        parts.append(_marker(SHAPES[i], lx, ly, _colour(names, i)))
         parts.append(f'<text x="{lx + 14}" y="{ly + 4}" class="v-legend">{html.escape(n)}</text>')
     hy = PAD["t"] + 10 + len(names) * 24 + 16
     parts.append(
@@ -103,6 +112,7 @@ PAGE_CSS = (
 CSS = """
 .viz-root{color-scheme:dark;--surface-1:#191919;--text-primary:#efefef;--text-secondary:#9c9c9c;--grid:#2e2e2e}
 .viz-root{background:var(--surface-1);color:var(--text-primary);border-radius:10px;padding:16px;position:relative}
+.card .viz-root{background:transparent;padding:0}
 .viz{width:100%;height:auto;font-family:ui-monospace,Menlo,monospace}
 .viz .v-grid{stroke:var(--grid);stroke-width:1}
 .viz .v-tick,.viz .v-legend{fill:var(--text-secondary);font-size:11px}
@@ -144,8 +154,8 @@ def figure(data: dict) -> str:
     )
     return (
         f'<div class="viz-root">{scatter_svg(data)}<div class="tip"></div></div>'
-        f'<p class="caption">{html.escape(data["suite"])} · stage <b>{html.escape(data["stage"])}</b> · run '
-        f"{html.escape(data['run_id'])}. {html.escape(cap)}</p>"
+        f'<p class="caption">{html.escape(data["suite"])} · stage <b>{html.escape(data["stage"])}</b>. '
+        f"{html.escape(cap)}</p>"
         "<details><summary>Table view</summary><table><thead><tr><th>Variant</th><th>Models</th><th>Quality</th>"
         f"<th>Cost per case</th><th>Cases</th></tr></thead><tbody>{rows}</tbody></table></details>"
     )

@@ -166,7 +166,7 @@ td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 tr.click { cursor: pointer; transition: background-color 120ms var(--ease); }
 tr.click:hover { background: var(--surface-2); }
 tr.click:focus-visible { outline: 2px solid var(--line); outline-offset: -2px; }
-tr.sel { background: var(--surface-3); }
+tr.sel { background: var(--surface-3); box-shadow: inset 0 0 0 1px var(--line-dim); }
 
 /* ---------------------------------------------------------------- tabs */
 
@@ -187,16 +187,16 @@ pre.block {
 
 /* ---------------------------------------------------------------- blueprint (the value moment) */
 
-.line-map { width: 100%; height: auto; display: block; }
+.line-map { display: block; }
 .line-map .track { fill: none; stroke: var(--line-dim); stroke-width: 3; stroke-linecap: round; }
 .line-map .track.drawn { stroke: var(--line); stroke-dasharray: var(--len); stroke-dashoffset: var(--len); animation: draw 1.4s var(--ease) 120ms forwards; opacity: 0.55; }
 @keyframes draw { to { stroke-dashoffset: 0; } }
 .line-map .branch { fill: none; stroke: var(--hair-strong); stroke-width: 1.5; stroke-dasharray: 3 5; }
 .line-map .station circle.ring { fill: var(--bg); stroke: var(--line); stroke-width: 2.5; }
-.line-map .station.person circle.ring { stroke: var(--person); }
+.line-map .station.person circle.ring { stroke: var(--person); stroke-dasharray: 3.2 2.2; } /* shape, not only colour */
 .line-map .station.unbuilt circle.ring { stroke: var(--hair-strong); }
 .line-map .station.terminal circle.ring { fill: var(--line); }
-.line-map .station text { fill: var(--text-2); font: 500 16px var(--sans); }
+.line-map .station text { fill: var(--text-2); font: 500 13px var(--sans); }
 .line-map .station.unbuilt text { fill: var(--text-3); }
 .line-map .station.busy text { fill: var(--text); }
 .line-map .station .halo { fill: var(--line-soft); }
@@ -205,9 +205,9 @@ pre.block {
 .line-map .token rect { fill: var(--surface-3); stroke: var(--line); stroke-width: 1.5; }
 .line-map .token.person rect { stroke: var(--person); }
 .line-map .token.paused rect { stroke-dasharray: 3 3; }
-.line-map .token text { fill: var(--text); font: 500 15px var(--mono); }
+.line-map .token text { fill: var(--text); font: 600 13px var(--mono); }
 .line-map .token.more rect { fill: transparent; stroke: var(--hair-strong); stroke-dasharray: 4 3; }
-.line-map .token.more text { fill: var(--text-2); font: 500 14px var(--sans); }
+.line-map .token.more text { fill: var(--text-2); font: 500 13px var(--sans); }
 @media (max-width: 860px) {
   .map-card { overflow-x: auto; }
   .map-card .line-map { min-width: 860px; }
@@ -216,7 +216,7 @@ pre.block {
 .line-map .token:focus-visible rect { stroke-width: 3; }
 .line-map .token.arrived rect { animation: settle 700ms var(--ease); }
 @keyframes settle { from { fill: rgba(79, 209, 189, 0.45); } to { fill: var(--surface-3); } }
-.line-map .row-label { fill: var(--text-3); font: 15px var(--sans); }
+.line-map .row-label { fill: var(--text-3); font: 13px var(--sans); }
 
 .feed { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .feed li { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--hair); font-size: 13px; }
@@ -258,9 +258,9 @@ textarea:focus, input[type="text"]:focus { outline: none; border-color: var(--li
 .bars { display: grid; gap: 8px; }
 .bar { display: grid; grid-template-columns: minmax(90px, 28%) minmax(0, 1fr) 84px; gap: 10px; align-items: center; font-size: 13px; }
 .bar .track { height: 10px; background: var(--surface-3); border-radius: 0 4px 4px 0; overflow: hidden; }
-.bar .fill { height: 100%; border-radius: 0 4px 4px 0; background: linear-gradient(90deg, rgba(79, 209, 189, 0.55), var(--line)); transform-origin: left; animation: grow 900ms var(--ease) both; }
-.bar .fill.person { background: linear-gradient(90deg, rgba(242, 183, 74, 0.5), var(--person)); }
-.bar .fill.fail { background: linear-gradient(90deg, rgba(242, 120, 109, 0.5), var(--fail)); }
+.bar .fill { height: 100%; border-radius: 0 4px 4px 0; background: var(--line); transform-origin: left; animation: grow 900ms var(--ease) both; }
+.bar .fill.person { background: var(--person); }
+.bar .fill.fail { background: var(--fail); }
 .bar .v { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; color: var(--text-2); }
 @keyframes grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 
@@ -321,3 +321,32 @@ dialog label { display: grid; gap: 6px; font-size: 13px; color: var(--text-2); }
 .viz .pt{cursor:default;outline:none}
 .tip{position:absolute;pointer-events:none;background:#2a2a2a;color:var(--text-primary);border:1px solid #444;
   border-radius:6px;padding:6px 8px;font:12px ui-monospace,Menlo,monospace;display:none;white-space:nowrap}
+
+/* ---------------------------------------------------------------- round-2 review fixes */
+
+.line-row { align-items: stretch; }
+.map-card { overflow-x: auto; overflow-y: hidden; }
+.scroll-hint { display: none; margin: 12px 16px 0; color: var(--text-3); font-size: 12.5px; }
+.stat.lead { border-color: rgba(242, 183, 74, 0.4); }
+.stat.lead .person-act { margin-top: 10px; min-height: 36px; border-color: rgba(242, 183, 74, 0.5); color: var(--person); background: var(--person-soft); }
+.stat.lead .person-act:hover { background: rgba(242, 183, 74, 0.22); }
+.feed.wide li { grid-template-columns: 96px minmax(0, 1fr); }
+.chip + .chip, a + .chip { margin-left: 8px; }
+details > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; }
+details > summary::-webkit-details-marker { display: none; }
+details > summary::before {
+  content: ""; width: 7px; height: 7px; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor;
+  transform: rotate(-45deg); transition: transform 160ms var(--ease); margin-right: 4px;
+}
+details[open] > summary::before { transform: rotate(45deg); }
+pre.block.code { white-space: pre; overflow-wrap: normal; }
+@media (max-width: 860px) {
+  .scroll-hint { display: block; }
+  .map-card { -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); }
+  .topbar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 8px; }
+  .topbar .spacer { display: none; }
+  .nav { -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); }
+  .btn, .btn.small, .tabs button { min-height: 44px; }
+  .grid.stats .span-3 { grid-column: span 6; }
+  .head { margin-bottom: 16px; }
+}

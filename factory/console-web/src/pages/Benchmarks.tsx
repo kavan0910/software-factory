@@ -37,7 +37,7 @@ export function Benchmarks({ version }: { version?: string }) {
           </div>
           <div className="card span-4">
             <h2>Winner per stage<small>best quality, then cheapest</small></h2>
-            <ul className="feed">
+            <ul className="feed wide">
               {suites.map((r) => (
                 <li key={r.run_id}>
                   <span className="t">{r.stage}</span>
@@ -47,7 +47,7 @@ export function Benchmarks({ version }: { version?: string }) {
             </ul>
             {scripted && <p className="faint" style={{ fontSize: 12.5, margin: "10px 0 0" }}>Scripted model: these runs measure cost only, so <code>factory bench promote</code> refuses them. Real model calls give real winners.</p>}
             <h2 style={{ marginTop: 22 }}>Cases</h2>
-            <ul className="feed">
+            <ul className="feed wide">
               {data.cases.map((c) => (
                 <li key={c.key}><span className="t">{c.key}</span><span>{c.title}<span className="why">base {c.base} · oracle {c.oracle.join(", ")}</span></span></li>
               ))}

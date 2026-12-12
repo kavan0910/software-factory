@@ -117,7 +117,7 @@ def decide(
     if row["last_ticket_at"] and now - row["last_ticket_at"] >= spec.gap_days * DAY and not row["pinned"]:
         level = step_down(con, creator, repo, work_type, f"{spec.gap_days:g} days without a ticket", now, spec) or level
     if override == "ask-me":
-        return Decision("C0", level, "/ask-me: the creator asked for questions", ["/ask-me"])
+        return Decision("C0", level, "asks everything: the creator wrote /ask-me", ["/ask-me"])
     history = con.execute(
         "SELECT COUNT(*) FROM clarify_history WHERE creator = ? AND repo = ? AND work_type = ?",
         (creator, repo, work_type),
@@ -131,15 +131,23 @@ def decide(
     if modules and unknown and history:
         hard.append("new module(s): " + ", ".join(unknown[:3]))
     if hard:
-        return Decision("C0", level, "fresh context or a hard trigger: ask", hard)
+        return Decision("C0", level, "asks everything: new to this creator, repo or work type, or a hard trigger", hard)
     if level == "C2":
         low = [q for q in questions if q.design_changing and q.confidence < spec.low_confidence]
         if low:
-            return Decision("C1", level, "a design-changing prediction has low confidence", ["low confidence"])
+            return Decision(
+                "C1", level, "asks only blockers: one prediction that changes the design is unsure", ["low confidence"]
+            )
         if not familiar:
-            return Decision("C1", level, "repo familiarity does not cover the touched modules", ["modules unknown"])
-        return Decision("C2", level, "proven understanding: state assumptions")
-    return Decision(level, level, f"profile level {level}")
+            return Decision(
+                "C1", level, "asks only blockers: the touched modules are new to the factory", ["modules unknown"]
+            )
+        return Decision("C2", level, "states assumptions: its predictions for this creator have proved right")
+    return Decision(
+        level,
+        level,
+        {"C0": "asks everything", "C1": "asks only blockers"}.get(level, "states assumptions") + " (profile level)",
+    )
 
 
 def split_for_level(decision: Decision, questions: list, spec: ClarificationSpec) -> tuple[list, list]:

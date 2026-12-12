@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ago, clock, get, label, post, useLive, usd, type TicketRow } from "../api";
+import { ago, clock, get, label, post, tidy, useLive, usd, type TicketRow } from "../api";
 import type { Go } from "../App";
 
 type Detail = {
@@ -109,9 +109,9 @@ function TicketDetail({ ticketKey, version, toast, now }: { ticketKey: string; v
       </div>
       <dl className="kv" style={{ margin: "14px 0 16px" }}>
         <dt>Creator</dt><dd>{d.creator}</dd>
-        <dt>Spent</dt><dd className="mono">{usd(d.cost_usd)}</dd>
+        <dt>Spent</dt><dd className="mono">{usd(d.cost_usd, 3)}</dd>
         {pr && (<><dt>Pull request</dt><dd><a href={pr.url} target="_blank" rel="noreferrer">#{pr.number}</a>{d.flags.draft ? " (draft)" : ""}</dd></>)}
-        {d.flags.clarify_level && (<><dt>Clarification</dt><dd>{d.flags.clarify_level}: {d.flags.clarify_reason}</dd></>)}
+        {d.flags.clarify_level && (<><dt>Clarification</dt><dd><span className="mono">{d.flags.clarify_level}</span> · {d.flags.clarify_reason}</dd></>)}
       </dl>
 
       <Actions d={d} toast={toast} reload={reload} />
@@ -194,23 +194,19 @@ function Actions({ d, toast, reload }: { d: Detail; toast: (m: string) => void; 
 }
 
 function Timeline({ d, now }: { d: Detail; now?: number }) {
+  // Moves and steering notes in one stream, newest first, so the order always matches the clock.
+  const items = [
+    ...d.transitions.map((t, i) => ({ at: t.at, k: `t${i}`, body: (
+      <span>
+        {t.from_state ? `${label(t.from_state)} → ` : "entered at "}<b style={{ fontWeight: 500 }}>{label(t.to_state)}</b>
+        <span className="why">{tidy(t.why)} · {ago(t.at, now)}</span>
+      </span>) })),
+    ...d.notes.map((n) => ({ at: n.at, k: `n${n.id}`, body: (
+      <span>Note from {n.by}{n.read_at ? `, read by ${n.read_by}` : ", waiting for the next agent turn"}<span className="why">{n.note}</span></span>) })),
+  ].sort((a, b) => b.at - a.at);
   return (
     <ol className="feed">
-      {[...d.transitions].reverse().map((t, i) => (
-        <li key={i}>
-          <span className="t">{clock(t.at)}</span>
-          <span>
-            {t.from_state ? `${label(t.from_state)} → ` : "entered at "}<b style={{ fontWeight: 500 }}>{label(t.to_state)}</b>
-            <span className="why">{t.why} · {ago(t.at, now)}</span>
-          </span>
-        </li>
-      ))}
-      {d.notes.map((n) => (
-        <li key={`n${n.id}`}>
-          <span className="t">{clock(n.at)}</span>
-          <span>Note from {n.by}{n.read_at ? `, read by ${n.read_by}` : ", waiting for the next agent turn"}<span className="why">{n.note}</span></span>
-        </li>
-      ))}
+      {items.map((x) => <li key={x.k}><span className="t">{clock(x.at)}</span>{x.body}</li>)}
     </ol>
   );
 }
@@ -338,7 +334,7 @@ function ScoresTab({ d }: { d: Detail }) {
           {d.scores.map((s) => (
             <tr key={s.scorer}>
               <td>{label(s.scorer.replace(/_/g, "-"))}</td>
-              <td className="num">{s.score.toFixed(2)} <span className="faint">/ {s.threshold}</span></td>
+              <td className="num">{s.score.toFixed(2)} <span className="faint">/ {s.threshold.toFixed(2)}</span></td>
               <td>{s.passed ? <span className="chip pass">✓ pass</span> : <span className="chip fail">✕ fail</span>}</td>
               <td className="muted" style={{ overflowWrap: "anywhere" }}>{s.reason}</td>
             </tr>

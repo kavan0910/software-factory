@@ -71,7 +71,7 @@ function Productivity({ m }: { m: Metrics }) {
   return (
     <div className="grid">
       <Stat v={`${m.merged}/${m.tickets}`} k="Merged by people" s="tickets merged / taken" />
-      <Stat v={usd(m.cost_per_merged_pr_usd, 2)} k="Cost per merged PR" s="every ticket's spend over merged PRs" />
+      <Stat v={usd(m.cost_per_merged_pr_usd, 3)} k="Cost per merged PR" s="every ticket's spend over merged PRs" />
       <Stat v={pct(m.revert_rate)} k="Revert rate" s="reverted within 14 days of merge" />
       <Stat v={n(m.human_touches_per_pr, 1)} k="Human touches per PR" s="replies and review rounds" />
       <div className="card span-6">
@@ -95,6 +95,17 @@ function Productivity({ m }: { m: Metrics }) {
           <dt>Lessons</dt><dd className="mono">{Object.entries(m.lessons).map(([k, v]) => `${v} ${k}`).join(", ") || "none yet"}</dd>
         </dl>
       </div>
+      <div className="card span-12">
+        <h2>Every ticket<small>where the numbers above come from</small></h2>
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>Ticket</th><th>Station</th><th className="num">Questions</th><th className="num">Rework loops</th><th className="num">Cost</th><th>Merged</th></tr></thead>
+            <tbody>{m.by_ticket.map((t) => (
+              <tr key={t.key}><td className="mono">{t.key}</td><td>{t.state.replace(/-/g, " ")}</td><td className="num">{t.questions}</td><td className="num">{t.rework}</td><td className="num">{usd(t.cost, 3)}</td><td>{t.merged ? <span className="chip pass">✓ merged</span> : <span className="faint">no</span>}</td></tr>
+            ))}</tbody>
+          </table>
+        </div>
+      </div>
     </div>
   );
 }
@@ -104,7 +115,7 @@ function Spending({ m }: { m: Metrics }) {
   const byTicket = [...m.by_ticket].sort((a, b) => b.cost - a.cost);
   return (
     <div className="grid">
-      <Stat v={usd(total, 2)} k="All agent spend" s="tickets, scorers and improver" />
+      <Stat v={usd(total, 3)} k="All agent spend" s="tickets, scorers and improver" />
       <Stat v={usd(m.scorer_cost_usd, 3)} k="Scorer spend" s="never counted against a ticket" />
       <Stat v={usd(m.budget.soft, 0)} k="Soft budget per ticket" s="the Lead checks in" />
       <Stat v={usd(m.budget.hard, 0)} k="Hard budget per ticket" s="the ticket stops: over budget" />

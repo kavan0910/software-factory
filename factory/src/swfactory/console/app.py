@@ -147,6 +147,11 @@ def create_app(root: str | Path = ".", port: int = 8787) -> FastAPI:
             "line": "paused" if db.get_control(con, "paused") == "1" else "running",
             "held": [x for x in db.get_control(con, "hold").split(",") if x],
             "harness": f.spec.harness.default,
+            "waiting": [
+                r["key"]
+                for r in con.execute("SELECT key, state FROM tickets ORDER BY updated_at DESC")
+                if f.blueprint.states[r["state"]].human and not f.blueprint.states[r["state"]].terminal
+            ],
             "now": time.time(),
         }
 
@@ -174,7 +179,8 @@ def create_app(root: str | Path = ".", port: int = 8787) -> FastAPI:
                     "cost_usd": cost(r["key"]),
                     "pr": flags.get("pr"),
                     "draft": bool(flags.get("draft")),
-                    "updated_at": r["updated_at"],
+                    # the last thing that happened to it (intake touches updated_at on every poll)
+                    "updated_at": last["at"] if last else r["created_at"],
                     "created_at": r["created_at"],
                     "last": dict(last) if last else None,
                 }
@@ -518,6 +524,13 @@ def create_app(root: str | Path = ".", port: int = 8787) -> FastAPI:
     @app.post("/api/tickets/{key}/resume")
     def resume(key: str):
         return act(ops.resume, key)
+
+    @app.post("/api/hold/release")
+    def release_hold():
+        held = [x for x in db.get_control(con, "hold").split(",") if x]
+        db.set_control(con, "hold", "")
+        ops.wake()
+        return {"ok": True, "released": held}
 
     @app.post("/api/line/{what}")
     def line(what: str):

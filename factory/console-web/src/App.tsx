@@ -86,7 +86,7 @@ export default function App() {
         <header className="topbar">
           <Runner state={state} error={error} />
           {state && <LineChip state={state} />}
-          {state?.held.length ? <span className="chip person">Held at {state.held.join(", ")}</span> : null}
+          {state?.held.length ? <HoldChip held={state.held} onDone={setToast} /> : null}
           {state && state.harness === "fake" && (
             <span className="chip quiet" title="Real model calls are off; outputs are scripted and priced at real rates">
               Scripted model
@@ -94,7 +94,8 @@ export default function App() {
           )}
           <span className="spacer" />
           <LineToggle state={state} onDone={setToast} />
-          <button className="btn primary" onClick={() => startRef.current?.showModal()}>
+          <button className={`btn${state?.waiting.length ? "" : " primary"}`} onClick={() => startRef.current?.showModal()}
+            title={state?.waiting.length ? `${state.waiting.length} tickets wait on a person first` : undefined}>
             <Icon d="M12 5v14M5 12h14" size={16} />
             Start a ticket
           </button>
@@ -128,6 +129,23 @@ function Runner({ state, error }: { state: LineState | null; error: string | nul
 
 function LineChip({ state }: { state: LineState }) {
   return state.line === "paused" ? <span className="chip person">Line paused</span> : <span className="chip line">Line running</span>;
+}
+
+function HoldChip({ held, onDone }: { held: string[]; onDone: (m: string) => void }) {
+  return (
+    <span className="chip person" style={{ paddingRight: 4 }}>
+      Held at {held.join(", ")}
+      <button className="btn small" style={{ minHeight: 24, padding: "0 8px", marginLeft: 4 }}
+        onClick={async () => {
+          try {
+            await post("/api/hold/release");
+            onDone(`Released: tickets can move past ${held.join(", ")} again`);
+          } catch (e) {
+            onDone(String(e));
+          }
+        }}>Release</button>
+    </span>
+  );
 }
 
 function LineToggle({ state, onDone }: { state: LineState | null; onDone: (m: string) => void }) {

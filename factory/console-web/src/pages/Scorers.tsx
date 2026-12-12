@@ -20,7 +20,7 @@ export function Scorers({ version, go }: { version?: string; go: Go }) {
       <section className="head">
         <div>
           <h1>Scorers</h1>
-          <p>Eight online evals grade every run: code checks first, then a Haiku judge for what code can't see. The lower score wins.</p>
+          <p>Eight online evals grade every run: code checks first, then a Haiku judge for what code can't see. When the two disagree, the lower score counts.</p>
         </div>
       </section>
       <div className="grid">
@@ -58,7 +58,7 @@ export function Scorers({ version, go }: { version?: string; go: Go }) {
           <div className="table-wrap"><table>
             <thead><tr><th>Scorer</th><th>Kind</th><th className="num">Pass at</th><th>Owner</th></tr></thead>
             <tbody>{data.scorers.map((s) => (
-              <tr key={s.name}><td><div>{s.title}</div><div className="faint" style={{ fontSize: 12.5 }}>{s.desc}</div></td><td>{s.kind}</td><td className="num">{s.threshold}</td><td>{s.owner}</td></tr>
+              <tr key={s.name}><td><div>{s.title}</div><div className="faint" style={{ fontSize: 12.5 }}>{s.desc}</div></td><td>{s.kind}</td><td className="num">{s.threshold.toFixed(2)}</td><td>{s.owner}</td></tr>
             ))}</tbody>
           </table></div>
         </div>

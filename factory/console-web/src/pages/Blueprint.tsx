@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ago, clock, label, useLive, usd, type TicketRow } from "../api";
+import { ago, clock, label, tidy, useLive, usd, type TicketRow } from "../api";
 import type { Go } from "../App";
 
 type BP = {
@@ -11,19 +11,19 @@ type BP = {
   recent: { id: number; ticket: string; from_state: string | null; to_state: string; why: string; at: number }[];
 };
 
-const W = 1200;
+// Drawn at the card's real pixel width (not a scaled viewBox), so labels and tokens keep one size at every width.
+const MIN_W = 900;
 const PADX = 64;
 const PADR = 150; // room for the U-turn between the rows
-const ROW1 = 150;
-const ROW2 = 360;
-const GLOBAL_Y = 530;
-const H = 590;
+const ROW1 = 196; // headroom for 3 tokens and a "+n more" above a station (62 + 3 x 34 + margin)
+const ROW2 = 406;
+const GLOBAL_Y = 566;
+const TOKEN_W = 92;
 const STACK = 3; // tokens shown per station; more collapse into "+n"
-const TOKEN_W = 96;
 
 /** The line snakes: ranks left to right on the top row, then back right to left on the second, like a transit
  *  map. Positions come from the blueprint's own ranks, so a new state appears in the right place by itself. */
-function place(bp: BP) {
+function place(bp: BP, W: number) {
   const ranks = bp.layout.ranks;
   const perRow = Math.ceil(ranks / 2);
   const step = (W - PADX - PADR) / Math.max(1, perRow - 1);
@@ -31,14 +31,24 @@ function place(bp: BP) {
   for (const n of bp.layout.nodes) {
     const row = n.rank < perRow ? 0 : 1;
     const col = row === 0 ? n.rank : perRow - 1 - (n.rank - perRow);
-    const x = PADX + col * step;
-    const base = row === 0 ? ROW1 : ROW2;
-    pos[n.id] = { x, y: base + n.lane * 92, row };
+    pos[n.id] = { x: PADX + col * step, y: (row === 0 ? ROW1 : ROW2) + n.lane * 92, row };
   }
   const g = bp.layout.globals;
-  const gstep = (W - 2 * PADX) / Math.max(1, g.length + 1);
+  const gstep = (W - PADX - PADR) / Math.max(1, g.length + 1);
   g.forEach((id, i) => (pos[id] = { x: PADX + gstep * (i + 1), y: GLOBAL_Y, row: 2 }));
-  return { pos, perRow, step };
+  return { pos, perRow };
+}
+
+function useWidth<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  const [w, setW] = useState(0);
+  useEffect(() => {
+    if (!ref.current) return;
+    const ro = new ResizeObserver(([e]) => setW(Math.round(e.contentRect.width)));
+    ro.observe(ref.current);
+    return () => ro.disconnect();
+  }, []);
+  return { ref, w };
 }
 
 export function Blueprint({ version, go, now }: { version?: string; go: Go; now?: number }) {
@@ -46,6 +56,7 @@ export function Blueprint({ version, go, now }: { version?: string; go: Go; now?
   const { data: tickets } = useLive<TicketRow[]>("/api/tickets", version);
   const seen = useRef<Set<number>>(new Set());
   const [fresh, setFresh] = useState<Set<number>>(new Set());
+  const { ref, w } = useWidth<HTMLDivElement>();
 
   useEffect(() => {
     if (!bp) return;
@@ -54,14 +65,16 @@ export function Blueprint({ version, go, now }: { version?: string; go: Go; now?
     ids.forEach((i) => seen.current.add(i));
   }, [bp]);
 
-  const geo = useMemo(() => (bp ? place(bp) : null), [bp]);
+  const W = Math.max(MIN_W, w || MIN_W);
+  const geo = useMemo(() => (bp ? place(bp, W) : null), [bp, W]);
   if (error) return <p className="error">The console can't read the blueprint: {error}</p>;
   if (!bp || !geo) return <div className="empty">Reading stages/blueprint.yaml…</div>;
 
   const active = (tickets ?? []).filter((t) => !t.terminal);
-  const waiting = active.filter((t) => t.human);
+  const waiting = active.filter((t) => t.human).sort((a, b) => b.updated_at - a.updated_at);
   const lastMove = bp.recent[0];
   const spent = (tickets ?? []).reduce((a, t) => a + t.cost_usd, 0);
+  const merged = (tickets ?? []).filter((t) => ["merged", "monitor", "done"].includes(t.state)).length;
 
   return (
     <>
@@ -82,16 +95,27 @@ export function Blueprint({ version, go, now }: { version?: string; go: Go; now?
         </div>
       </section>
 
-      <div className="grid" style={{ marginBottom: 16 }}>
+      <div className="grid stats" style={{ marginBottom: 16 }}>
+        {waiting.length > 0 ? (
+          <div className="card lit stat span-3 lead">
+            <div className="v" style={{ color: "var(--person)" }}>{waiting.length}</div>
+            <div className="k">Waiting on a person</div>
+            <button className="btn small person-act" onClick={() => go("runs", waiting[0].key)}>
+              Answer {waiting[0].key} <span aria-hidden="true">→</span>
+            </button>
+          </div>
+        ) : (
+          <Stat v="0" k="Waiting on a person" s="nobody: the line is moving" />
+        )}
         <Stat v={String(active.length)} k="On the line" s={`${(tickets ?? []).length} tickets in all`} />
-        <Stat v={String(waiting.length)} k="Waiting on a person" s={waiting.map((t) => t.key).join(", ") || "nobody"} person={waiting.length > 0} />
-        <Stat v={String((tickets ?? []).filter((t) => ["merged", "monitor", "done"].includes(t.state)).length)} k="Merged by people" s="the factory never merges" />
-        <Stat v={usd(spent, 2)} k="Spent on tickets" s="scorers and improver counted apart" />
+        <Stat v={String(merged)} k="Merged by people" s="the factory never merges" />
+        <Stat v={usd(spent, 3)} k="Spent on tickets" s="scorers and improver counted apart" />
       </div>
 
-      <div className="grid" style={{ alignItems: "start" }}>
-        <div className="card span-8 map-card" style={{ padding: "12px 12px 4px" }}>
-          <LineMap bp={bp} geo={geo} go={go} fresh={fresh} />
+      <div className="grid line-row">
+        <div className="card span-8 map-card" ref={ref} style={{ padding: 0 }}>
+          <p className="scroll-hint">Scroll the line sideways</p>
+          <LineMap bp={bp} geo={geo} W={W} go={go} fresh={fresh} />
         </div>
         <div className="card span-4">
           <h2>Latest moves<small>from the run store</small></h2>
@@ -108,7 +132,7 @@ export function Blueprint({ version, go, now }: { version?: string; go: Go; now?
                     <b style={{ fontWeight: 500, color: bp.states[r.to_state]?.human ? "var(--person)" : "var(--text)" }}>
                       {label(r.to_state)}
                     </b>
-                    {r.why && <span className="why">{r.why}</span>}
+                    {r.why && <span className="why">{tidy(r.why)}</span>}
                   </span>
                 </li>
               ))}
@@ -120,17 +144,17 @@ export function Blueprint({ version, go, now }: { version?: string; go: Go; now?
   );
 }
 
-function Stat({ v, k, s, person }: { v: string; k: string; s: string; person?: boolean }) {
+function Stat({ v, k, s }: { v: string; k: string; s: string }) {
   return (
     <div className="card lit stat span-3">
-      <div className="v" style={person ? { color: "var(--person)" } : undefined}>{v}</div>
+      <div className="v">{v}</div>
       <div className="k">{k}</div>
       <div className="s">{s}</div>
     </div>
   );
 }
 
-function LineMap({ bp, geo, go, fresh }: { bp: BP; geo: ReturnType<typeof place>; go: Go; fresh: Set<number> }) {
+function LineMap({ bp, geo, W, go, fresh }: { bp: BP; geo: ReturnType<typeof place>; W: number; go: Go; fresh: Set<number> }) {
   const { pos, perRow } = geo;
   const spine = bp.layout.nodes.filter((n) => n.lane === 0).sort((a, b) => a.rank - b.rank);
   const first = pos[spine[0].id];
@@ -142,27 +166,32 @@ function LineMap({ bp, geo, go, fresh }: { bp: BP; geo: ReturnType<typeof place>
   const branches = bp.transitions.filter(
     (t) => bp.layout.nodes.find((n) => n.id === t.to)?.lane && pos[t.from] && !bp.states[t.from].global,
   );
-  const arrivals = new Set(bp.recent.filter((r) => fresh.has(r.id)).map((r) => r.ticket));
+  const arrivals = new Set(bp.recent.filter((x) => fresh.has(x.id)).map((x) => x.ticket));
 
   const tokens: { key: string; title: string; paused: boolean; state: string; x: number; y: number }[] = [];
   const more: { state: string; n: number; x: number; y: number; keys: string[] }[] = [];
+  let lowest = GLOBAL_Y + 40;
   for (const [state, list] of Object.entries(bp.tickets)) {
     const p = pos[state];
     if (!p) continue;
-    list.slice(0, STACK).forEach((t, i) => tokens.push({ ...t, state, x: p.x - TOKEN_W / 2, y: p.y - 62 - i * 34 }));
+    // The global row sits under a divider, so its tickets hang below the station; on the line they ride above it.
+    const at = (i: number) => (p.row === 2 ? p.y + 46 + i * 34 : p.y - 62 - i * 34);
+    list.slice(0, STACK).forEach((t, i) => tokens.push({ ...t, state, x: p.x - TOKEN_W / 2, y: at(i) }));
     if (list.length > STACK)
-      more.push({ state, n: list.length - STACK, x: p.x - TOKEN_W / 2, y: p.y - 62 - STACK * 34, keys: list.slice(STACK).map((t) => t.key) });
+      more.push({ state, n: list.length - STACK, x: p.x - TOKEN_W / 2, y: at(STACK), keys: list.slice(STACK).map((t) => t.key) });
+    if (p.row === 2) lowest = Math.max(lowest, at(Math.min(list.length, STACK + 1) - 1) + 40);
   }
+  const H = lowest + 12;
 
   return (
-    <svg className="line-map" viewBox={`0 0 ${W} ${H}`} role="group" aria-label="The blueprint as a line: stations and the tickets at them">
+    <svg className="line-map" width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="group" aria-label="The blueprint as a line: stations and the tickets at them">
       <path d={track} className="track" />
       <path d={track} className="track drawn" style={{ ["--len" as string]: len }} />
       {branches.map((t, i) => (
-        <path key={i} className="branch" d={`M ${pos[t.from].x} ${pos[t.from].y} L ${pos[t.to].x} ${pos[t.to].y}`} />
+        <path key={i} className="branch" d={`M ${pos[t.from].x} ${pos[t.from].y + 46} L ${pos[t.to].x} ${pos[t.to].y - 12}`} />
       ))}
-      <text className="row-label" x={PADX - 20} y={GLOBAL_Y - 44}>From any station, when needed</text>
-      <line x1={PADX - 20} x2={W - PADX + 20} y1={GLOBAL_Y - 34} y2={GLOBAL_Y - 34} stroke="var(--hair)" />
+      <text className="row-label" x={PADX - 20} y={GLOBAL_Y - 84}>From any station, when needed</text>
+      <line x1={PADX - 20} x2={W - PADR + 70} y1={GLOBAL_Y - 70} y2={GLOBAL_Y - 70} stroke="var(--hair)" />
 
       {Object.entries(pos).map(([id, p]) => {
         const s = bp.states[id];
@@ -171,10 +200,10 @@ function LineMap({ bp, geo, go, fresh }: { bp: BP; geo: ReturnType<typeof place>
           .filter(Boolean).join(" ");
         return (
           <g key={id} className={cls}>
-            <title>{`${label(id)}: ${s.desc}`}</title>
+            <title>{`${label(id)}${s.human ? " (a person acts)" : ""}: ${s.desc}`}</title>
             {n > 0 && <circle className="halo" cx={p.x} cy={p.y} r={18} />}
             <circle className="ring" cx={p.x} cy={p.y} r={id === bp.start ? 8 : 7} />
-            <StationLabel x={p.x} y={p.y + 32} text={label(id)} />
+            <StationLabel x={p.x} y={p.y + 30} text={label(id)} />
           </g>
         );
       })}
@@ -194,7 +223,7 @@ function LineMap({ bp, geo, go, fresh }: { bp: BP; geo: ReturnType<typeof place>
           >
             <title>{`${t.key}: ${t.title}`}</title>
             <rect width={TOKEN_W} height={28} rx={14} />
-            <text x={TOKEN_W / 2} y={19} textAnchor="middle">{t.key}</text>
+            <text x={TOKEN_W / 2} y={18.5} textAnchor="middle">{t.key}</text>
           </g>
         );
       })}
@@ -202,20 +231,20 @@ function LineMap({ bp, geo, go, fresh }: { bp: BP; geo: ReturnType<typeof place>
         <g key={m.state} className="token more" style={{ transform: `translate(${m.x}px, ${m.y}px)` }}>
           <title>{m.keys.join(", ")}</title>
           <rect width={TOKEN_W} height={28} rx={14} />
-          <text x={TOKEN_W / 2} y={19} textAnchor="middle">+{m.n} more</text>
+          <text x={TOKEN_W / 2} y={18.5} textAnchor="middle">+{m.n} more</text>
         </g>
       ))}
     </svg>
   );
 }
 
-/** Two-word station names wrap onto two lines so neighbours never collide at this size. */
+/** Long station names wrap onto two lines so neighbours never collide. */
 function StationLabel({ x, y, text }: { x: number; y: number; text: string }) {
   const words = text.split(" ");
   const lines = words.length > 2 ? [words.slice(0, words.length - 2).join(" "), words.slice(-2).join(" ")] : [text];
   return (
     <text x={x} y={y} textAnchor="middle">
-      {lines.map((l, i) => <tspan key={i} x={x} dy={i ? 18 : 0}>{l}</tspan>)}
+      {lines.map((l, i) => <tspan key={i} x={x} dy={i ? 16 : 0}>{l}</tspan>)}
     </text>
   );
 }
