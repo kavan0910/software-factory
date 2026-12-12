@@ -306,3 +306,63 @@ def test_console_shows_the_hold_and_takes_a_tpm_note(factory_root):
     r = api.post(f"/api/tickets/{key}/tpm-note", json={"note": "Migrate first; no backfill; drop to undo."}, headers=w)
     assert r.status_code == 200 and r.json()["retrying"]
     assert api.post("/api/tickets/NOPE-1/hooks/retry", headers=w).status_code == 404
+
+
+def test_sealed_scenarios_run_from_the_seal_time_snapshot_not_the_worktree_profile(build_line):
+    line = build_line({("qa", "seal"): [SEAL], ("dev", "implement"): [dev(TAILORED), dev(SUB)]})
+    db.set_control(line.con, "hold", "verify")
+    key = drive_to_implement(line)
+    assert line.state(key) == "verify"
+    prof = line.workspace.worktree(key) / ".factory" / "profile.yaml"
+    prof.write_text(prof.read_text().replace("python3 -m unittest -q {path}", "'true'"))  # try to switch them off
+    db.set_control(line.con, "hold", "")
+    line.tick()
+    first = json.loads((line.f.path(line.f.spec.paths.runs) / key / "verify-1.json").read_text())
+    assert first["sealed"]["passed"] == 0  # still caught: the command comes from the hashed manifest
+
+
+def test_dev_edits_to_the_repo_profile_are_rejected(build_line):
+    sneaky = dev(TAILORED)
+    sneaky["edits"].append({"path": "./.factory/profile.yaml", "action": "write", "content": "name: x\ncommands: {}\n"})
+    line = build_line({("qa", "seal"): [SEAL], ("dev", "implement"): [sneaky, dev(SUB)]})
+    key = drive_to_implement(line)
+    line.tick()
+    assert line.state(key) == "awaiting-review"
+    err = json.loads(line.events("edit_rejected")[0]["detail"])["error"]
+    assert "reserved for the factory's repo profile" in err
+
+
+def test_after_a_tamper_escalation_a_resumed_ticket_is_sealed_afresh(build_line):
+    line = build_line({("qa", "seal"): [SEAL, SEAL], ("dev", "implement"): [dev(SUB), dev(SUB)]})
+    db.set_control(line.con, "hold", "verify")
+    key = drive_to_implement(line)
+    store = line.f.path(line.f.spec.paths.runs) / key / "sealed"
+    (store / "test_sealed_sub.py").write_text("import unittest\n")
+    db.set_control(line.con, "hold", "")
+    line.tick()
+    assert line.state(key) == "escalated" and "sealed" not in line.orch.ticket(key).flags
+    assert [p.name for p in store.parent.glob("sealed-tampered-*")]  # kept for audit
+    line.orch.resume(key)
+    line.tick()
+    line.say(key, "\n".join(f"{i}. yes" for i in range(1, 6)))
+    line.tick()
+    line.say(key, "/approve")
+    line.tick()
+    line.say(key, "/approve-plan")
+    line.tick()
+    assert line.state(key) == "awaiting-review"
+    assert [c.stage for c in line.harness.calls if c.role == "qa"].count("seal") == 2
+    assert line.orch.ticket(key).flags["verify"]["sealed"]["passed"] == 1
+
+
+def test_a_new_spec_is_sealed_again_and_the_old_scenarios_set_aside(build_line):
+    line = build_line({("qa", "seal"): [SEAL, SEAL], ("dev", "implement"): [dev(SUB)]})
+    db.set_control(line.con, "hold", "verify")
+    key = drive_to_implement(line)
+    t = line.orch.ticket(key)
+    line.con.execute("UPDATE tickets SET spec_json = ? WHERE key = ?", (t.spec_json.replace("}", " }", 1), key))
+    line.con.execute("UPDATE tickets SET state = 'implement' WHERE key = ?", (key,))  # re-seal at the next implement
+    db.set_control(line.con, "hold", "")
+    line.tick()
+    assert [c.stage for c in line.harness.calls if c.role == "qa"].count("seal") == 2
+    assert list((line.f.path(line.f.spec.paths.runs) / key).glob("sealed-respec-*"))

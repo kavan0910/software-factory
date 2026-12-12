@@ -24,12 +24,27 @@ def _sha(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def digest_of(files: list[dict]) -> str:
-    return _sha(json.dumps(sorted((f["name"], f["sha256"]) for f in files)))
+def spec_sha(spec_json: str) -> str:
+    return _sha(spec_json or "")
 
 
-def seal(store: Path, scenarios: list, at: float, by: str = "qa") -> dict:
-    """Write each scenario and the manifest. Returns the manifest (names, criteria, hashes, digest; no content)."""
+def digest_of(files: list[dict], run: dict) -> str:
+    """Covers every file and how they run (dir + command), so editing the repo's profile can't switch them off."""
+    return _sha(json.dumps([sorted((f["name"], f["sha256"]) for f in files), run.get("dir"), run.get("command")]))
+
+
+def set_aside(store: Path, why: str, at: float) -> Path | None:
+    """Keep an old store for audit (a re-spec or a failed integrity check) and free the name for a fresh seal."""
+    if not store.exists():
+        return None
+    dst = store.with_name(f"{store.name}-{why}-{int(at)}")
+    store.rename(dst)
+    return dst
+
+
+def seal(store: Path, scenarios: list, at: float, run: dict, by: str = "qa") -> dict:
+    """Write each scenario and the manifest. Returns the manifest (names, criteria, hashes, digest; no content).
+    `run` is the profile's {dir, command} at seal time: verify runs from this snapshot, not from the worktree."""
     store.mkdir(parents=True, exist_ok=True)
     files, seen = [], set()
     for s in scenarios:
@@ -38,7 +53,8 @@ def seal(store: Path, scenarios: list, at: float, by: str = "qa") -> dict:
         seen.add(s.name)
         (store / s.name).write_text(s.content)
         files.append({"name": s.name, "criterion": s.criterion, "sha256": _sha(s.content)})
-    manifest = {"files": files, "digest": digest_of(files), "sealed_at": at, "by": by}
+    run = {"dir": run["dir"].rstrip("/"), "command": run["command"]}
+    manifest = {"files": files, "run": run, "digest": digest_of(files, run), "sealed_at": at, "by": by}
     (store / MANIFEST).write_text(json.dumps(manifest, indent=2))
     return manifest
 
@@ -49,7 +65,7 @@ def check(store: Path, digest: str) -> tuple[dict | None, str]:
     if not mf.exists():
         return None, "the sealed manifest is missing"
     manifest = json.loads(mf.read_text())
-    if manifest.get("digest") != digest or digest_of(manifest["files"]) != digest:
+    if manifest.get("digest") != digest or digest_of(manifest["files"], manifest.get("run") or {}) != digest:
         return None, "the sealed manifest does not match the digest recorded when the scenarios were sealed"
     for f in manifest["files"]:
         p = store / f["name"]

@@ -408,7 +408,7 @@ class Orchestrator(BuildHandlers):
                 "edit": {
                     "path": e.path,
                     "action": e.action,
-                    "content": (e.content or "")[:20000],
+                    "content": e.content or "",  # whole: the context is a file, and a key may sit late in it
                     "find": (e.find or "")[:4000],
                 },
             }
@@ -615,9 +615,14 @@ class Orchestrator(BuildHandlers):
         self.set_flags(t, human_edited=bool(changed) or t.flags.get("human_edited", False), evidence=None)
         if changed:
             self.set_flags(self.ticket(key), changed=sorted(set(t.flags.get("changed", [])) | set(changed)))
-            self.transition(self.ticket(key), "verify", "handed_back", why=f"{len(changed)} files changed by a person")
-        else:
-            self.transition(self.ticket(key), "implement", "handed_back_no_change", why="no changes: back to the Dev")
+        with contextlib.suppress(HookBlocked):  # e.g. the person's change adds a migration with no TPM note
+            if changed:
+                why = f"{len(changed)} files changed by a person"
+                self.transition(self.ticket(key), "verify", "handed_back", why=why)
+            else:
+                self.transition(
+                    self.ticket(key), "implement", "handed_back_no_change", why="no changes: back to the Dev"
+                )
         return self.ticket(key).state
 
     def lessons_for(self, t: Ticket, agent: str, extra: str = "", kinds: tuple[str, ...] | None = None) -> list[dict]:
@@ -1059,9 +1064,10 @@ class Orchestrator(BuildHandlers):
 
     def resume(self, key: str) -> str:
         t = self.ticket(key)
-        if t.state == "escalated":
-            self.transition(t, "clarify", "operator_resumed", why="operator resumed")
-        elif t.state == "over-budget":
-            self.transition(t, "plan", "budget_raised", why="operator raised the budget")
+        with contextlib.suppress(HookBlocked):  # a hook may hold the move; the block is recorded and shown
+            if t.state == "escalated":
+                self.transition(t, "clarify", "operator_resumed", why="operator resumed")
+            elif t.state == "over-budget":
+                self.transition(t, "plan", "budget_raised", why="operator raised the budget")
         self.con.execute("UPDATE tickets SET paused = 0 WHERE key = ?", (key,))
         return self.ticket(key).state

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import posixpath
 import re
 from pathlib import Path
 
@@ -113,8 +114,10 @@ class BuildHandlers:
     def seal_scenarios(self, t, path: Path, profile: RepoProfile, plan: Plan, spec: dict) -> None:
         """QA writes acceptance scenarios from the approved spec and they are hashed, before the Dev's first call."""
         now = self.clock()
+        if (t.flags.get("sealed") or {}).get("status") == "sealed":  # a re-spec: the old scenarios judged old criteria
+            S.set_aside(self.sealed_store(t), "respec", now)
         if not profile.sealed:
-            self.set_flags(t, sealed={"status": "not-configured", "at": now})
+            self.set_flags(t, sealed={"status": "not-configured", "spec_sha": S.spec_sha(t.spec_json), "at": now})
             db.event(self.con, t.key, "sealed", now, status="not-configured")
             return
         patterns, files = context_files(path, plan, f"{t.title} {t.description} {json.dumps(spec)}")
@@ -134,10 +137,11 @@ class BuildHandlers:
         n = len(spec["criteria"])
         kept = [s for s in qa.scenarios if 1 <= s.criterion <= n]
         if not kept:
-            self.set_flags(t, sealed={"status": "none", "at": now})
+            self.set_flags(t, sealed={"status": "none", "spec_sha": S.spec_sha(t.spec_json), "at": now})
             db.event(self.con, t.key, "sealed", now, status="none")
             return
-        manifest = S.seal(self.sealed_store(t), kept, now)
+        run = {"dir": profile.sealed.dir, "command": profile.sealed.command}
+        manifest = S.seal(self.sealed_store(t), kept, now, run)
         covered = sorted({f["criterion"] for f in manifest["files"]})
         self.set_flags(
             t,
@@ -146,6 +150,8 @@ class BuildHandlers:
                 "digest": manifest["digest"],
                 "count": len(manifest["files"]),
                 "criteria": covered,
+                "dir": manifest["run"]["dir"],
+                "spec_sha": S.spec_sha(t.spec_json),
                 "at": now,
             },
         )
@@ -165,14 +171,14 @@ class BuildHandlers:
         info = t.flags.get("sealed") or {}
         if info.get("status") != "sealed":
             return {"status": info.get("status", "not-run"), "results": []}
-        if not profile.sealed:
-            return {"status": "not-configured", "results": []}
         store = self.sealed_store(t)
         manifest, problem = S.check(store, info["digest"])
         if manifest is None:
             db.event(self.con, t.key, "sealed_tampered", self.clock(), problem=problem)
             return {"status": "tampered", "problem": problem, "results": []}
-        cmd, rel_dir = profile.sealed.command, profile.sealed.dir.rstrip("/")
+        # Run from the snapshot taken at seal time (hashed into the digest), never from the worktree's profile.
+        cmd, rel_dir = manifest["run"]["command"], manifest["run"]["dir"]
+        Workspace.exclude(path, [rel_dir + "/"])
         timeout = self.f.spec.runner.timeout_s
         results, private = [], []
         with S.Staged(path, rel_dir, store, manifest):
@@ -196,6 +202,9 @@ class BuildHandlers:
         """What the Dev may learn from a failed sealed scenario: which criterion, and the criterion's own words."""
         out = []
         for n in sorted({r["criterion"] for r in sealed.get("results", []) if not r["ok"]}):
+            if not 1 <= n <= len(spec["criteria"]):
+                out.append({"check": "sealed scenario", "output_tail": "A sealed acceptance scenario failed."})
+                continue
             c = spec["criteria"][n - 1]
             out.append(
                 {
@@ -213,7 +222,8 @@ class BuildHandlers:
         path, profile = self.ensure_workspace(t)
         plan = Plan.model_validate_json(t.plan_json)
         spec = json.loads(t.spec_json)
-        if not t.flags.get("sealed"):  # QA seals the acceptance scenarios before the Dev starts (once per ticket)
+        seal = t.flags.get("sealed") or {}
+        if seal.get("spec_sha") != S.spec_sha(t.spec_json):  # before the Dev starts; again only if the spec changed
             self.seal_scenarios(t, path, profile, plan, spec)
             t = self.ticket(t.key)
         patterns, files = context_files(path, plan, f"{t.title} {t.description} {json.dumps(spec)}")
@@ -230,11 +240,17 @@ class BuildHandlers:
             inputs["failing_evidence"] = t.flags["evidence"]  # only what failed, never the whole reports
         change: Change = self.agent(t, "dev", "implement", inputs)
         try:
-            if profile.sealed:
-                reserved = profile.sealed.dir.rstrip("/") + "/"
-                bad = [e.path for e in change.edits if (e.path.rstrip("/") + "/").startswith(reserved)]
-                if bad:
-                    raise WorkspaceError(f"{bad[0]} is under {reserved}, which is reserved for sealed scenarios")
+            # .factory/ (profile, index) is the factory's view of the repo; the sealed dir holds the hidden scenarios.
+            reserved = {".factory": "the factory's repo profile and index"}
+            for d in {(t.flags.get("sealed") or {}).get("dir"), profile.sealed.dir if profile.sealed else None} - {
+                None
+            }:
+                reserved[posixpath.normpath(d)] = "sealed scenarios"
+            for e in change.edits:
+                norm = posixpath.normpath(e.path)
+                for prefix, what in reserved.items():
+                    if norm == prefix or norm.startswith(prefix + "/"):
+                        raise WorkspaceError(f"{e.path} is under {prefix}/, which is reserved for {what}")
             self.edit_hooks(t, path, change.edits, "dev")
             changed = Workspace.apply(
                 path, change.edits, profile.sensitive_paths, allow_sensitive=plan.touches_sensitive
@@ -325,6 +341,9 @@ class BuildHandlers:
             )
             return self.transition(self.ticket(t.key), "escalated", why="perf infrastructure error")
         if sealed["status"] == "tampered":
+            # Keep the evidence, then clear the seal: after a person resumes, QA seals afresh before the Dev.
+            S.set_aside(self.sealed_store(t), "tampered", self.clock())
+            self.set_flags(t, sealed=None)
             self.post(
                 t,
                 f"escalated:sealed:{loop + 1}",
