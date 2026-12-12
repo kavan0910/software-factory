@@ -12,7 +12,8 @@ def agent_rows(con: sqlite3.Connection, ticket: str) -> list[dict]:
     rows = con.execute(
         "SELECT agent, model, COUNT(*) AS calls, SUM(tokens_in) AS tin, SUM(tokens_out) AS tout,"
         " SUM(tokens_cached) AS tcached, SUM(cost_usd) AS cost, SUM(duration_s) AS secs,"
-        " SUM(status = 'ok') AS ok FROM runs WHERE ticket = ? GROUP BY agent, model ORDER BY MIN(id)",
+        " SUM(status = 'ok') AS ok FROM runs WHERE ticket = ? AND agent NOT IN ('scorer', 'improver')"
+        " GROUP BY agent, model ORDER BY MIN(id)",
         (ticket,),
     ).fetchall()
     return [

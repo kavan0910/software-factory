@@ -1,7 +1,7 @@
 # The factory
 
-The Software Factory engine: a ticket-to-pull-request line defined as code (layer 00), with the spine from the
-plan's Phase 1 built and tested. Plan: [`../docs/software-factory-plan.html`](../docs/software-factory-plan.html).
+The Software Factory engine: a ticket-to-pull-request line defined as code (layer 00), built and tested through
+the plan's Phase 3. Plan: [`../docs/software-factory-plan.html`](../docs/software-factory-plan.html).
 
 ## Status
 
@@ -10,7 +10,8 @@ plan's Phase 1 built and tested. Plan: [`../docs/software-factory-plan.html`](..
 | 0 · Setup | Factory-as-code tree, pydantic schemas and `factory validate`; sandbox image + egress proxy ([`sandbox/`](sandbox/README.md), selftest 13/13); graphify on the host; pilot app repo | Jira project, Anthropic key, Firecrawl key (need accounts) |
 | 1 · Spine | Blueprint engine (enforced, resumable, pausable); tracker interface with a local stand-in and a Jira Cloud adapter; harness interface (fake, Agent SDK, Claude Code headless); run recording; usage telemetry and the $15/$30 budget guard; PM + TPM clarify loop with sealed predictions; spec and `/approve`; trust-gated plan approval (L0–L2) | Real model calls (off by design until approved); live Jira |
 | 2 · Build & verify | Per-ticket git worktree + Docker sandbox; Dev edits from the agent-ready index and patterns (path-checked, sensitive paths gated); verify = the repo's suites + Playwright + Perf vs main (+10% limit) + QA per criterion + Security review; rework with failing evidence only (≤3), then a draft PR + escalation; the Lead's report (Markdown + JSON from the run store); PR via gh; ticket comment with the link + 3-line summary; review changes loop back | Real Dev reasoning (scripted demo edits until real calls are approved); parallel verifiers (sequential for now, 16 GB) |
-| 3+ | States are declared in the blueprint and hold the ticket | Scorers, lessons, improver, benchmarks, console, … |
+| 3 · Improvement loop | 8 scorers (`scorers/*.yaml`: code checks + a Haiku judge, thresholds, backfill, own cost); metrics from the run store; Lead retro → lessons (pending → live → retired) served top-k into PM and Lead; learned clarification C0–C2 with hard triggers, step-downs and pins; 14-day monitor (reverts, linked bugs); improver PRs against this repo | A real Haiku judge and Opus improver (scripted until real calls are approved); the benchmark gate (Phase 4) |
+| 4+ | States are declared in the blueprint and hold the ticket | Benchmarks, console, missions, release lane, … |
 
 ## Run it
 
@@ -23,10 +24,15 @@ uv run factory tick                       # or: uv run factory run   (polls ever
 uv run factory tracker show FACT-1        # the thread, as the creator sees it
 uv run factory tracker comment FACT-1 --author alice "1. ...\n2. ..."
 uv run factory status FACT-1              # transitions, agent runs with cost, sealed predictions
-uv run pytest                             # 64 tests
+uv run factory score FACT-1               # the 8 scorers on one run (--backfill re-scores every run)
+uv run factory metrics                    # cost per merged PR, revert rate, cycle times, scorer pass rates
+uv run factory improve --dry-run          # what the improver would change, from failing scores
+uv run pytest                             # 88 tests
 ```
 
-`factory pause | resume [KEY] | stop`, `factory hold STATE... [--release]` (stop the line at a state, for step-by-step demos), `factory trust show | set USER L0|L1|L2`.
+`factory pause | resume [KEY] | stop`, `factory hold STATE... [--release]` (stop the line at a state, for step-by-step demos), `factory trust show | set USER L0|L1|L2`,
+`factory lessons list | approve ID | retire ID`, `factory retro KEY`,
+`factory clarify-level [CREATOR REPO TYPE C0|C1|C2] [--unpin]`.
 
 ## Layout
 
@@ -37,9 +43,10 @@ uv run pytest                             # 64 tests
 | `agents/*.yaml` | one file per role: model tier, stages, output schema, skills, registry tools, prompt |
 | `tools/*.yaml` | the tool registry; agents get tools on demand, never every schema |
 | `skills/*/SKILL.md` | skills injected into a role's prompt (brevity, lessons, tdd, self-review) |
-| `scorers/ benchmarks/ automations/ runners/ self-improvement/` | declared for Phases 3, 4 and 11 |
+| `scorers/*.yaml` | the 8 online evals: kind (code / hybrid), threshold, owner agent, the file a fix usually lands in, the judge's rubric |
+| `benchmarks/ automations/ runners/` | declared for Phases 4 and 11 |
 | `sandbox/` | per-ticket Docker sandbox and egress allowlist proxy |
-| `src/swfactory/` | the engine: `config`, `db`, `orchestrator` (Phase 1 handlers), `build` (Phase 2 handlers), `workspace`, `runner`, `verify`, `report`, `githost`, `profile`, `brevity`, `trust`, `schemas`, `tracker/`, `harness/`, `cli` |
+| `src/swfactory/` | the engine: `config`, `db`, `orchestrator` (Phase 1 handlers), `build` (Phase 2 handlers), `workspace`, `runner`, `verify`, `report`, `githost`, `profile`, `brevity`, `trust`, `schemas`, `scoring`, `metrics`, `lessons`, `clarify`, `improver`, `tracker/`, `harness/`, `cli` |
 | `fixtures/fake/` | scripted model outputs for known demo tickets (the fake model can't write code) |
 
 ## How the pieces behave
@@ -80,6 +87,25 @@ is pushed with host credentials, the PR is opened with `gh`, and the ticket gets
 Review comments that request changes go back to the Dev as evidence; a merge moves the ticket on. Build and test
 artifacts are excluded from every change, and bytecode is never written during runs (stale `.pyc` files after a
 same-second edit would test old code).
+
+## Phase 3 in one paragraph
+
+When a PR opens, and again at merge, every scorer grades the run. The run is first condensed from the run store
+(`runs.nosync/<ticket>/condensed.json`, a fraction of the raw transcripts); code checks give a score and evidence
+(undeclared transitions, question length and leading wording, duplicated tests, unplanned files, criteria without
+passing evidence, corrected assumptions), and hybrid scorers add the `scorer` agent's judgement: the lower score
+wins, so a judge can't excuse a broken rule. Scores, evidence and the judge's own cost land in `scores`; the
+judge's spend never counts against the ticket. At merge the Lead's retro writes lessons as `pending` (answers the
+creator gave, recurring review points, checks that failed); a lesson goes live after helping 2 tickets or
+`factory lessons approve`, is retired after 5 unhelpful servings, and the top-k (≤1k tokens) reach the PM and Lead
+on the next ticket. Clarification is learned per creator × repo × work type: C0 asks, C1 asks only low-confidence
+blockers, C2 skips the question round through the declared `clarify → spec` transition with cited assumptions.
+Sensitive paths, new modules or work types and low-confidence points bring questions back; a corrected
+assumption, traced review rework, a revert, a falling hit rate or a 60-day gap steps the level down. Merged tickets
+are watched for 14 days: a revert demotes trust and clarification and feeds the retro. `factory improve` groups
+failing scores by scorer and has the `improver` agent edit only the definition (agents, skills, stages, tools,
+scorers, `factory.yaml`); the branch must pass `factory validate` before the PR opens with the evidence. A person
+merges it.
 
 ## Why `.nosync`
 

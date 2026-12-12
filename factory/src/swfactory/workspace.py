@@ -68,7 +68,7 @@ class Workspace:
     def worktree(self, ticket: str) -> Path:
         return self.root / "work" / ticket
 
-    def checkout(self, ticket: str, repo_url: str, base: str) -> Path:
+    def checkout(self, ticket: str, repo_url: str, base: str, branch: str | None = None) -> Path:
         clone = self.clone_dir(repo_url)
         if not (clone / ".git").exists() and not (clone / "HEAD").exists():
             clone.parent.mkdir(parents=True, exist_ok=True)
@@ -78,7 +78,7 @@ class Workspace:
         if path.exists():
             return path  # resuming: keep the work already done
         path.parent.mkdir(parents=True, exist_ok=True)
-        _git(clone, "worktree", "add", "--quiet", "-B", branch_for(ticket), str(path), f"origin/{base}")
+        _git(clone, "worktree", "add", "--quiet", "-B", branch or branch_for(ticket), str(path), f"origin/{base}")
         name, email = self.identity
         _git(path, "config", "user.name", name)
         _git(path, "config", "user.email", email)
@@ -154,8 +154,8 @@ class Workspace:
         return _git(path, "rev-parse", "HEAD").strip()
 
     @staticmethod
-    def push(path: Path, ticket: str) -> str:
-        branch = branch_for(ticket)
+    def push(path: Path, ticket: str, branch: str | None = None) -> str:
+        branch = branch or branch_for(ticket)
         _git(path, "push", "--quiet", "--force-with-lease", "-u", "origin", f"HEAD:{branch}", timeout=600)
         return branch
 

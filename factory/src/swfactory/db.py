@@ -1,5 +1,6 @@
 """Factory state in SQLite (layer 01): tickets and their state, every transition, every agent run with its usage,
-sealed predictions, trust levels, posted-comment idempotency keys and control flags. Everything needed to resume
+sealed predictions, trust levels, scores, lessons, clarification profiles, improver PRs, posted-comment
+idempotency keys and control flags. Everything needed to resume
 after a crash or sleep lives here.
 """
 
@@ -104,6 +105,107 @@ CREATE TABLE IF NOT EXISTS events (
   detail TEXT NOT NULL DEFAULT '{}',
   at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS scores (
+  id INTEGER PRIMARY KEY,
+  ticket TEXT NOT NULL,
+  scorer TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  score REAL NOT NULL,
+  code_score REAL,
+  judge_score REAL,
+  threshold REAL NOT NULL,
+  passed INTEGER NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  evidence_json TEXT NOT NULL DEFAULT '[]',
+  cost_usd REAL NOT NULL DEFAULT 0,
+  tokens_in INTEGER NOT NULL DEFAULT 0,
+  tokens_out INTEGER NOT NULL DEFAULT 0,
+  at REAL NOT NULL,
+  UNIQUE (ticket, scorer)
+);
+CREATE TABLE IF NOT EXISTS score_log (
+  id INTEGER PRIMARY KEY,
+  ticket TEXT NOT NULL,
+  scorer TEXT NOT NULL,
+  score REAL NOT NULL,
+  passed INTEGER NOT NULL,
+  cost_usd REAL NOT NULL DEFAULT 0,
+  at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS lessons (
+  id INTEGER PRIMARY KEY,
+  text TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  creator TEXT,
+  repo TEXT,
+  work_type TEXT,
+  question TEXT NOT NULL DEFAULT '',
+  answer TEXT NOT NULL DEFAULT '',
+  source_ticket TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  helped INTEGER NOT NULL DEFAULT 0,
+  unhelpful INTEGER NOT NULL DEFAULT 0,
+  used INTEGER NOT NULL DEFAULT 0,
+  embedding BLOB NOT NULL,
+  why TEXT NOT NULL DEFAULT '',
+  created_at REAL NOT NULL,
+  updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS lesson_uses (
+  lesson_id INTEGER NOT NULL REFERENCES lessons(id),
+  ticket TEXT NOT NULL,
+  agent TEXT NOT NULL,
+  settled INTEGER NOT NULL DEFAULT 0,
+  at REAL NOT NULL,
+  PRIMARY KEY (lesson_id, ticket)
+);
+CREATE TABLE IF NOT EXISTS clarify_profile (
+  creator TEXT NOT NULL,
+  repo TEXT NOT NULL,
+  work_type TEXT NOT NULL,
+  level TEXT NOT NULL,
+  window_hits INTEGER NOT NULL DEFAULT 0,
+  window_total INTEGER NOT NULL DEFAULT 0,
+  corrected INTEGER NOT NULL DEFAULT 0,
+  c1_clean INTEGER NOT NULL DEFAULT 0,
+  pinned INTEGER NOT NULL DEFAULT 0,
+  last_ticket TEXT,
+  last_ticket_at REAL,
+  last_change REAL NOT NULL,
+  PRIMARY KEY (creator, repo, work_type)
+);
+CREATE TABLE IF NOT EXISTS clarify_history (
+  ticket TEXT PRIMARY KEY,
+  creator TEXT NOT NULL,
+  repo TEXT NOT NULL,
+  work_type TEXT NOT NULL,
+  level TEXT NOT NULL,
+  hits INTEGER NOT NULL,
+  total INTEGER NOT NULL,
+  corrected INTEGER NOT NULL,
+  at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS clarify_log (
+  id INTEGER PRIMARY KEY,
+  creator TEXT NOT NULL,
+  repo TEXT NOT NULL,
+  work_type TEXT NOT NULL,
+  from_level TEXT,
+  to_level TEXT NOT NULL,
+  why TEXT NOT NULL,
+  at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS improvements (
+  id INTEGER PRIMARY KEY,
+  scorer TEXT NOT NULL,
+  tickets_json TEXT NOT NULL,
+  title TEXT NOT NULL,
+  branch TEXT,
+  pr_url TEXT,
+  status TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT '',
+  at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS control (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -142,5 +244,16 @@ def set_control(con: sqlite3.Connection, key: str, value: str) -> None:
     )
 
 
+OFFLINE_AGENTS = ("scorer", "improver")  # tracked on their own; never charged to a ticket's budget
+
+
 def spent_usd(con: sqlite3.Connection, ticket: str) -> float:
-    return con.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM runs WHERE ticket = ?", (ticket,)).fetchone()[0]
+    return con.execute(
+        "SELECT COALESCE(SUM(cost_usd), 0) FROM runs WHERE ticket = ? AND agent NOT IN (?, ?)",
+        (ticket, *OFFLINE_AGENTS),
+    ).fetchone()[0]
+
+
+def events_for(con: sqlite3.Connection, ticket: str, kind: str) -> list[dict]:
+    rows = con.execute("SELECT detail, at FROM events WHERE ticket = ? AND kind = ? ORDER BY id", (ticket, kind))
+    return [{**json.loads(r["detail"]), "at": r["at"]} for r in rows]

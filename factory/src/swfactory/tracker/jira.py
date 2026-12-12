@@ -115,6 +115,30 @@ class JiraTracker:
             if not token:
                 return out
 
+    def linked_bugs(self, key: str, since: float) -> list[Issue]:
+        """Bug tickets created since the merge that mention this ticket (the 14-day monitor)."""
+        day = time.strftime("%Y-%m-%d", time.gmtime(since))
+        jql = f'issuetype = Bug AND text ~ "\\"{key}\\"" AND created >= "{day}" AND key != {key}'
+        page = self._req(
+            "POST",
+            "/search/jql",
+            json={
+                "jql": jql,
+                "maxResults": 50,
+                "fields": [
+                    "summary",
+                    "description",
+                    "reporter",
+                    "assignee",
+                    "status",
+                    "issuetype",
+                    "project",
+                    "updated",
+                ],
+            },
+        )
+        return [self._issue(i) for i in page.get("issues", [])]
+
     def get_issue(self, key: str) -> Issue:
         return self._issue(self._req("GET", f"/issue/{key}"))
 

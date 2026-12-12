@@ -1,0 +1,12 @@
+# Scorer (layer 04): Verbosity. Code checks: swfactory/scoring.py. Re-score past runs: factory score --backfill
+name: verbosity
+title: Verbosity
+kind: hybrid
+model: haiku
+threshold: 0.8
+owner: pm
+improves: skills/brevity/SKILL.md
+desc: 'Everything posted to people is short and brief: one-sentence questions of at most 25 words, no filler, no
+  leading wording, specs within 15 lines.'
+rubric: 'Grade 0-1: the share of the factory''s posted comments a busy person can act on in one read: no preamble
+  or filler, one sentence per question, neutral wording that does not hint at an answer.'

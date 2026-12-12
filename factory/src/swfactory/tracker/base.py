@@ -48,6 +48,10 @@ class Tracker(Protocol):
 
     def set_status(self, key: str, status: str) -> None: ...
 
+    def linked_bugs(self, key: str, since: float) -> list[Issue]:
+        """Bug tickets created after `since` that mention `key` (used by the 14-day monitor)."""
+        ...
+
 
 # Tracker statuses the factory sets (the plan's FACT project adds the three "Awaiting / Blocked" ones).
 STATUS_FOR_STATE = {
@@ -59,5 +63,6 @@ STATUS_FOR_STATE = {
     "over-budget": "Blocked – needs info",
     "implement": "In Progress",
     "awaiting-review": "In Review",
+    "merged": "Done",
     "rejected": "Won't Do",
 }

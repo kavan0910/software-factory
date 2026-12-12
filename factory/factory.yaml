@@ -7,6 +7,7 @@ blueprint: stages/blueprint.yaml
 agents_dir: agents
 tools_dir: tools
 skills_dir: skills
+scorers_dir: scorers
 
 # Where tickets come from. `local` is the built-in stand-in tracker (same tickets, comments, statuses and commands
 # as Jira) until a Jira site is available; switch `kind` to `jira` and fill `jira:` to go live. Only the
@@ -76,3 +77,22 @@ clarification:
   c2_hit_rate: 0.9
   window_tickets: 8
   low_confidence: 0.6
+
+lessons:
+  embedder: hash                   # hash = local, no download; fastembed = BAAI/bge-small when installed
+  top_k: 5
+  max_tokens: 1000
+  live_after_helped: 2
+  retire_after_unhelpful: 5
+
+self_improvement:
+  repo_url: https://github.com/kavan0910/software-factory
+  base: main
+  subdir: factory
+  min_failures: 1
+  window_days: 14
+
+monitor:
+  days: 14
+  check_every_h: 6
+

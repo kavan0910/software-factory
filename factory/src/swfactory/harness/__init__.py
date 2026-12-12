@@ -59,7 +59,11 @@ def _next_attempt(con: sqlite3.Connection, ticket: str, role: str) -> int:
     return row.fetchone()[0] + 1
 
 
-def run_agent(ctx: HarnessContext, *, ticket: str, role: str, stage: str, inputs: dict) -> tuple[BaseModel, Usage]:
+def run_agent(
+    ctx: HarnessContext, *, ticket: str, role: str, stage: str, inputs: dict, budgeted: bool = True
+) -> tuple[BaseModel, Usage]:
+    """budgeted=False is for the offline agents (scorer, improver): their spend is recorded in the same run store but
+    tracked on its own, and never stops a ticket."""
     f = ctx.factory
     agent = f.agents[role]
     schema_name = agent.outputs.get(stage)
@@ -68,7 +72,7 @@ def run_agent(ctx: HarnessContext, *, ticket: str, role: str, stage: str, inputs
     schema = SCHEMAS[schema_name]
     hard = f.spec.budget_usd["hard"]
     spent = db.spent_usd(ctx.con, ticket)
-    if spent >= hard:
+    if budgeted and spent >= hard:
         raise OverBudget(ticket, spent, hard)
 
     model = f.model_for(role)
@@ -107,13 +111,13 @@ def run_agent(ctx: HarnessContext, *, ticket: str, role: str, stage: str, inputs
         )
         spent = db.spent_usd(ctx.con, ticket)
         soft = f.spec.budget_usd["soft"]
-        if spent >= soft and spent - raw.usage.cost_usd < soft:
+        if budgeted and spent >= soft and spent - raw.usage.cost_usd < soft:
             db.event(ctx.con, ticket, "budget_soft", ctx.clock(), spent=round(spent, 4), soft=soft)
         if out is not None:
-            if spent >= hard:
+            if budgeted and spent >= hard:
                 raise OverBudget(ticket, spent, hard)
             return out, raw.usage
-        if spent >= hard:
+        if budgeted and spent >= hard:
             raise OverBudget(ticket, spent, hard)
     raise AgentOutputInvalid(f"{role}/{stage} returned output that does not match {schema_name}: {last_error}")
 

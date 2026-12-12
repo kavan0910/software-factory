@@ -40,6 +40,7 @@ class TechReview(Out):
     oversized: bool = False
     reason: str = ""
     sensitive: bool = False
+    modules: list[str] = Field(default=[], max_length=8, description="Repo paths the ticket will likely touch.")
 
 
 class Criterion(Out):
@@ -138,6 +139,51 @@ class ReportSummary(Out):
     risks: list[str] = Field(default=[], max_length=5)
 
 
+class Judgement(Out):
+    """Scorer (score): a judge's grade of one condensed run against one scorer's rubric."""
+
+    score: float = Field(ge=0, le=1)
+    reason: str = Field(max_length=400)
+    evidence: list[str] = Field(default=[], max_length=5)
+
+
+class LessonDraft(Out):
+    text: str = Field(min_length=10, max_length=240)
+    kind: Literal["clarify", "spec", "plan", "implement", "verify", "review"]
+    scope: Literal["creator", "repo", "global"] = "repo"
+    question: str = ""  # for answer lessons: the question the creator answered
+    answer: str = ""
+
+
+class Retro(Out):
+    """Lead (retro): candidate lessons from one finished ticket, and which served lessons actually helped."""
+
+    lessons: list[LessonDraft] = Field(default=[], max_length=5)
+    helped: list[int] = Field(default=[], description="ids of served lessons that shaped a good decision")
+
+
+class Improvement(Out):
+    """Improver (improve): one change to the factory definition, with the evidence behind it."""
+
+    title: str = Field(min_length=5, max_length=100)
+    rationale: str = Field(max_length=800)
+    expected_effect: str = Field(max_length=300)
+    edits: list[Edit] = Field(min_length=1, max_length=10)
+
+
 SCHEMAS: dict[str, type[Out]] = {
-    c.__name__: c for c in (Questions, TechReview, Spec, Plan, Change, QAReport, SecurityReport, ReportSummary)
+    c.__name__: c
+    for c in (
+        Questions,
+        TechReview,
+        Spec,
+        Plan,
+        Change,
+        QAReport,
+        SecurityReport,
+        ReportSummary,
+        Judgement,
+        Retro,
+        Improvement,
+    )
 }

@@ -1,0 +1,12 @@
+# Scorer (layer 04): Pattern Conformance. Code checks: swfactory/scoring.py. Re-score past runs: factory score --backfill
+name: pattern_conformance
+title: Pattern Conformance
+kind: hybrid
+model: haiku
+threshold: 0.9
+owner: lead
+improves: agents/lead.yaml
+desc: The change follows the repo's patterns.toon; any break was declared in the plan with a justification, expected
+  gain and measure.
+rubric: 'Grade 0-1: does the diff follow the repo patterns given (layering, error handling, naming, test layout,
+  preferred libraries)? Each undeclared break lowers the score.'

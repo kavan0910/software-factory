@@ -17,14 +17,15 @@ import subprocess
 import time
 from dataclasses import dataclass
 
-from . import brevity, db, trust
+from . import brevity, clarify, db, scoring, trust
 from .build import BuildHandlers
 from .config import Factory
 from .githost import GhCli, GitHost
 from .harness import HarnessContext, OverBudget, run_agent
 from .harness.base import Harness
+from .lessons import Lessons
 from .runner import DockerRunner, LocalRunner, Runner
-from .schemas import Plan, Questions, Spec, TechReview
+from .schemas import Plan, Questions, Retro, Spec, TechReview
 from .tracker.base import STATUS_FOR_STATE, Comment, Tracker
 from .workspace import Workspace
 
@@ -76,6 +77,7 @@ class Orchestrator(BuildHandlers):
         self.ctx = HarnessContext(factory=factory, con=con, harness=harness, clock=clock)
         self.bp = factory.blueprint
         self.pol = factory.blueprint.policies
+        self.lessons = Lessons(con, factory.spec.lessons)
 
     # ------------------------------------------------------------------ loop
 
@@ -226,9 +228,12 @@ class Orchestrator(BuildHandlers):
         """New comments by people (not the factory's own posts) since the last one handled."""
         ours = {r["comment_id"] for r in self.con.execute("SELECT comment_id FROM posted WHERE ticket = ?", (t.key,))}
         new = self.tracker.comments(t.key, after_id=t.last_comment_id)
+        people = [c for c in new if c.id not in ours]
         if consume and new:
             self.con.execute("UPDATE tickets SET last_comment_id = ? WHERE key = ?", (new[-1].id, t.key))
-        return [c for c in new if c.id not in ours]
+            if people:
+                db.event(self.con, t.key, "human_comment", self.clock(), n=len(people))
+        return people
 
     def wait_timers(self, t: Ticket) -> None:
         elapsed_h = (self.clock() - t.state_since) / 3600
@@ -283,6 +288,84 @@ class Orchestrator(BuildHandlers):
         out, _ = run_agent(self.ctx, ticket=t.key, role=role, stage=stage, inputs=inputs)
         return out
 
+    def lessons_for(self, t: Ticket, agent: str, extra: str = "", kinds: tuple[str, ...] | None = None) -> list[dict]:
+        """Top-k lessons for this creator and repo (at most lessons.max_tokens), recorded as served to the ticket."""
+        return self.lessons.retrieve(
+            f"{t.title} {t.description} {t.work_type or ''} {extra}",
+            ticket=t.key,
+            agent=agent,
+            now=self.clock(),
+            creator=t.creator,
+            repo=t.repo,
+            kinds=kinds,
+        )
+
+    def assumption_for(self, t: Ticket, q) -> dict:
+        """A question turned into a stated assumption, with the evidence it came from (R5.2): a lesson holding this
+        creator's earlier answer, a past ticket where they answered the same question, or the sealed prediction."""
+        lesson = self.lessons.answer_for(q.text, t.creator, t.repo)
+        if lesson:
+            self.lessons.mark_used(lesson["id"], t.key, "pm", self.clock())
+            return {"question": q.text, "predicted": lesson["answer"], "source": f"lesson L{lesson['id']}"}
+        past = self.con.execute(
+            "SELECT p.actual, p.ticket FROM predictions p JOIN tickets k ON k.key = p.ticket WHERE k.creator = ?"
+            " AND k.repo = ? AND p.actual IS NOT NULL AND p.question = ? AND p.ticket != ? ORDER BY p.id DESC LIMIT 1",
+            (t.creator, t.repo, q.text, t.key),
+        ).fetchone()
+        if past:
+            return {"question": q.text, "predicted": past["actual"], "source": past["ticket"]}
+        return {"question": q.text, "predicted": q.predicted, "source": f"prediction, confidence {q.confidence:.2f}"}
+
+    def score_safely(self, t: Ticket, only: list[str] | None = None) -> list[dict]:
+        """Run the scorers; a scorer problem is recorded and never stops the line."""
+        try:
+            return scoring.score_ticket(self.ctx, self.tracker, t.key, only)
+        except Exception as e:
+            db.event(self.con, t.key, "score_error", self.clock(), error=f"{type(e).__name__}: {e}")
+            return []
+
+    def retro(self, t: Ticket, reverted: str | None = None) -> dict:
+        """The Lead's retro: candidate lessons go in as pending; served lessons that helped are credited."""
+        fl = t.flags
+        used = self.lessons.used_on(t.key)
+        success = (
+            not reverted and fl.get("rework", 0) == 0 and fl.get("review_rounds", 0) == 0 and bool(fl.get("merged_at"))
+        )
+        out: Retro = self.agent(
+            t,
+            "lead",
+            "retro",
+            {
+                "ticket": self.ticket_input(t),
+                "answers": fl.get("answers", []),
+                "review_comments": fl.get("review_comments", []),
+                "failed_checks": fl.get("failed_checks", []),
+                "assumptions_corrected": fl.get("assumptions_corrected", []),
+                "lessons_used": used,
+                "success": success,
+                "reverted": reverted,
+            },
+        )
+        added = []
+        for lesson in out.lessons:
+            lid, created = self.lessons.add(
+                lesson.text,
+                lesson.kind,
+                self.clock(),
+                creator=t.creator if lesson.scope == "creator" else None,
+                repo=t.repo if lesson.scope in ("creator", "repo") else None,
+                work_type=t.work_type,
+                question=lesson.question,
+                answer=lesson.answer,
+                source_ticket=t.key,
+                why=f"retro of {t.key}",
+            )
+            if created:
+                added.append(lid)
+        settled = self.lessons.settle(t.key, set(out.helped) & set(used), self.clock())
+        db.event(self.con, t.key, "retro", self.clock(), added=added, **settled)
+        return {"added": added, **settled}
+
     def ticket_input(self, t: Ticket) -> dict:
         return {
             "key": t.key,
@@ -302,7 +385,8 @@ class Orchestrator(BuildHandlers):
         round_no = t.round + 1
         flags = t.flags
         unanswered = flags.get("unanswered", [])
-        inputs = {"ticket": self.ticket_input(t), "round": round_no, "lessons": []}
+        lessons = self.lessons_for(t, "pm", kinds=("clarify", "spec")) if round_no == 1 else []
+        inputs = {"ticket": self.ticket_input(t), "round": round_no, "lessons": lessons}
         if unanswered:
             inputs["unanswered"] = unanswered
         pm: Questions = self.agent(t, "pm", "clarify", inputs)
@@ -312,7 +396,8 @@ class Orchestrator(BuildHandlers):
             self.con.execute(
                 "UPDATE tickets SET work_type = ?, size = ? WHERE key = ?", (tpm.work_type, tpm.size, t.key)
             )
-            self.set_flags(t, sensitive=tpm.sensitive)
+            self.set_flags(t, sensitive=tpm.sensitive, modules=tpm.modules)
+            t = self.ticket(t.key)
             if tpm.oversized:
                 self.post(
                     t,
@@ -322,6 +407,47 @@ class Orchestrator(BuildHandlers):
                 )
                 return self.transition(t, "rejected", "oversized", why=tpm.reason)
             questions += tpm.questions
+            if flags.get("clarify_override") != "no-questions":
+                # Learned clarification (R5.2): the creator x repo x work type profile decides how much to ask.
+                d = clarify.decide(
+                    self.con,
+                    creator=t.creator,
+                    repo=t.repo,
+                    work_type=tpm.work_type,
+                    sensitive=tpm.sensitive,
+                    modules=tpm.modules,
+                    questions=questions,
+                    override=flags.get("clarify_override"),
+                    spec=self.f.spec.clarification,
+                    now=self.clock(),
+                )
+                ask, assume = clarify.split_for_level(d, questions, self.f.spec.clarification)
+                assumed = [self.assumption_for(t, q) for q in assume]
+                self.set_flags(
+                    t,
+                    clarify_level=d.level,
+                    clarify_profile_level=d.profile_level,
+                    clarify_reason=d.reason,
+                    clarify_triggers=d.triggers,
+                    unanswered_assumed=assumed or None,
+                )
+                db.event(
+                    self.con,
+                    t.key,
+                    "clarify_level",
+                    self.clock(),
+                    level=d.level,
+                    profile=d.profile_level,
+                    reason=d.reason,
+                    triggers=d.triggers,
+                    asked=len(ask),
+                    assumed=len(assumed),
+                )
+                t = self.ticket(t.key)
+                flags = t.flags
+                if d.level == "C2":
+                    return self.transition(t, "spec", "skip_allowed", why=f"C2: {d.reason}")
+                questions = ask
         if flags.get("clarify_override") == "no-questions":
             questions = []
 
@@ -447,7 +573,7 @@ class Orchestrator(BuildHandlers):
             "ticket": self.ticket_input(t),
             "answers": flags.get("answers", []),
             "unanswered_assumed": flags.get("unanswered_assumed", []),
-            "lessons": [],
+            "lessons": self.lessons_for(t, "pm", kinds=("clarify", "spec")),
         }
         if flags.get("spec_feedback"):
             inputs["feedback"] = flags["spec_feedback"]
@@ -458,7 +584,11 @@ class Orchestrator(BuildHandlers):
             db.event(self.con, t.key, "brevity_trimmed", self.clock(), what="spec")
         version = flags.get("spec_version", 0) + 1
         self.con.execute("UPDATE tickets SET spec_json = ? WHERE key = ?", (spec.model_dump_json(), t.key))
-        self.set_flags(t, spec_version=version, spec_feedback=None)
+        posted = list(dict.fromkeys(flags.get("assumptions_posted", []) + list(spec.assumptions)))
+        self.set_flags(t, spec_version=version, spec_feedback=None, assumptions_posted=posted or None)
+        rec = self.f.path(self.f.spec.paths.runs) / t.key
+        rec.mkdir(parents=True, exist_ok=True)
+        (rec / f"spec-v{version}.json").write_text(spec.model_dump_json(indent=2))
         self.post(self.ticket(t.key), f"spec:{version}", brevity.spec_comment(spec))
         self.transition(self.ticket(t.key), "awaiting-approval", "spec_posted", why=f"spec v{version}")
 
@@ -466,19 +596,72 @@ class Orchestrator(BuildHandlers):
         replies = self.replies(t)
         if not replies:
             return self.wait_timers(t)
+        feedback = "\n".join(brevity.strip_commands(c.body) for c in replies).strip()
+        if feedback:
+            self.note_corrections(t, feedback, "corrected at /approve")
+            t = self.ticket(t.key)
         for c in replies:
             if brevity.command(c.body) == "approve":
                 self.set_flags(t, approved_by=c.author)
+                self.record_clarify_evidence(self.ticket(t.key))
                 return self.transition(self.ticket(t.key), "plan", "approved", why=f"/approve by {c.author}")
-        feedback = "\n".join(brevity.strip_commands(c.body) for c in replies).strip()
         if not feedback:
             return None  # only other commands (e.g. /trust): nothing to revise
         self.set_flags(t, spec_feedback=feedback)
         self.transition(self.ticket(t.key), "spec", "feedback", why="spec feedback")
 
+    def note_corrections(self, t: Ticket, text: str, why: str, flag: str = "assumptions_corrected") -> list[str]:
+        """Assumptions this reply or review corrects: recorded, and the clarification profile steps down (R5.3)."""
+        spec = json.loads(t.spec_json) if t.spec_json else {}
+        hits = clarify.corrected(spec.get("assumptions", []), text)
+        if not hits:
+            return []
+        known = t.flags.get(flag, [])
+        new = [a for a in hits if a not in known]
+        if not new:
+            return []
+        self.set_flags(t, **{flag: known + new})
+        if t.work_type:
+            to = clarify.step_down(
+                self.con, t.creator, t.repo, t.work_type, f"{why} on {t.key}", self.clock(), self.f.spec.clarification
+            )
+            db.event(self.con, t.key, "assumption_corrected", self.clock(), why=why, assumptions=new, new_level=to)
+        return new
+
+    def record_clarify_evidence(self, t: Ticket) -> None:
+        """At /approve: this ticket's prediction hits (neutral questions only) and uncorrected assumptions."""
+        if not t.work_type:
+            return
+        r = self.con.execute(
+            "SELECT COALESCE(SUM(matched), 0), COUNT(*) FROM predictions WHERE ticket = ? AND leading = 0"
+            " AND matched IS NOT NULL",
+            (t.key,),
+        ).fetchone()
+        posted = t.flags.get("assumptions_posted", [])
+        wrong = len(t.flags.get("assumptions_corrected", []))
+        level = clarify.record_ticket(
+            self.con,
+            ticket=t.key,
+            creator=t.creator,
+            repo=t.repo,
+            work_type=t.work_type,
+            level=t.flags.get("clarify_level", "C0"),
+            hits=r[0] + max(0, len(posted) - wrong),
+            total=r[1] + len(posted),
+            corrected_count=wrong,
+            spec=self.f.spec.clarification,
+            now=self.clock(),
+        )
+        db.event(self.con, t.key, "clarify_recorded", self.clock(), profile_level=level)
+
     def h_plan(self, t: Ticket) -> None:
         flags = t.flags
-        inputs = {"ticket": self.ticket_input(t), "spec": json.loads(t.spec_json), "size": t.size, "lessons": []}
+        inputs = {
+            "ticket": self.ticket_input(t),
+            "spec": json.loads(t.spec_json),
+            "size": t.size,
+            "lessons": self.lessons_for(t, "lead", kinds=("plan", "implement", "verify", "review")),
+        }
         if flags.get("plan_feedback"):
             inputs["feedback"] = flags["plan_feedback"]
             inputs["previous_plan"] = json.loads(t.plan_json) if t.plan_json else None
@@ -519,7 +702,7 @@ class Orchestrator(BuildHandlers):
             t.creator,
             t.repo,
             approved_without_edits=t.flags.get("plan_revisions", 0) == 0,
-            pattern_pass_rate=None,
+            pattern_pass_rate=scoring.pass_rate(self.con, "pattern_conformance", t.creator, t.repo),
             now=self.clock(),
             spec=self.f.spec.trust,
         )

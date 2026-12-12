@@ -1,0 +1,11 @@
+# Scorer (layer 04): Redundant Tests. Code checks: swfactory/scoring.py. Re-score past runs: factory score --backfill
+name: redundant_tests
+title: Redundant Tests
+kind: hybrid
+model: haiku
+threshold: 0.8
+owner: dev
+improves: skills/tdd/SKILL.md
+desc: 'Tests added on the branch do not repeat each other: one test per behaviour.'
+rubric: 'Grade 0-1: 1 minus the share of added tests that assert the same behaviour as another added test (copies
+  with a new name, the same assertions on the same inputs).'

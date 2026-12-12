@@ -85,6 +85,7 @@ def factory_root(tmp_path: Path) -> Path:
     cfg["runner"]["kind"] = "local"
     cfg["verify"] = {"e2e": False, "perf": False}
     cfg["repos"] = {"pilot-tasktracker": {"url": str(origin), "default_branch": "main"}}
+    cfg["self_improvement"]["repo_url"] = ""  # tests never open PRs on the real factory repo
     (dst / "factory.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
     return dst
 

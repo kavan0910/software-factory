@@ -1,0 +1,11 @@
+# Scorer (layer 04): Spec Coverage. Code checks: swfactory/scoring.py. Re-score past runs: factory score --backfill
+name: spec_coverage
+title: Spec Coverage
+kind: hybrid
+model: haiku
+threshold: 1.0
+owner: qa
+improves: agents/qa.yaml
+desc: Every acceptance criterion is mapped to a plan subtask and has passing evidence from QA.
+rubric: 'Grade 0-1: the share of acceptance criteria with real, specific passing evidence (a named test or check).
+  Evidence that only says ''suites green'' without naming what covers the criterion counts as half.'

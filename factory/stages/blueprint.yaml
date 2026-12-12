@@ -18,11 +18,11 @@ states:
   report:            { handler: report, desc: "The Lead writes the only report (Markdown + JSON)." }
   pr:                { handler: pr, desc: "The orchestrator pushes the branch and opens the PR with the report attached." }
   awaiting-review:   { handler: awaiting_review, human: true, desc: "A person reviews and merges; the factory never merges." }
-  merged:            { desc: "Merged by a person (Phase 2)." }
+  merged:            { handler: merged, desc: "Merged by a person: score the run, Lead retro, then monitor." }
   deploy:            { desc: "Release agent deploys to staging (Phase 10)." }
   canary:            { desc: "Canary against the error budget; automatic rollback (Phase 10)." }
   released:          { desc: "Promoted with a release note (Phase 10)." }
-  monitor:           { desc: "14 days of revert / incident tracking (Phase 3)." }
+  monitor:           { handler: monitor, desc: "14 days of revert and linked-bug tracking (Phase 3)." }
   done:              { terminal: true, desc: "Finished." }
   # Global states, reachable from any non-terminal state.
   blocked:           { human: true, global: true, desc: "72h with no reply from the creator." }
@@ -53,11 +53,13 @@ transitions:
   - { from: awaiting-review, to: implement, when: changes_requested }
   - { from: awaiting-review, to: merged, when: merged }
   - { from: merged, to: deploy }
+  - { from: merged, to: monitor, when: no_release_lane }      # until the release lane (Phase 10)
   - { from: deploy, to: canary }
   - { from: canary, to: released, when: healthy }
   - { from: canary, to: merged, when: rolled_back }
   - { from: released, to: monitor }
-  - { from: monitor, to: done }
+  - { from: monitor, to: done, when: window_passed }
+  - { from: monitor, to: done, when: reverted }
   # Leaving a global state needs a person.
   - { from: blocked, to: awaiting-creator, when: creator_replied }        # back to the state it was blocked in
   - { from: blocked, to: awaiting-approval, when: creator_replied }

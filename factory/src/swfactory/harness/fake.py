@@ -205,7 +205,10 @@ class FakeHarness:
                         "then": a["answer"],
                     }
                 )
-        assumptions = [f"{a['question'].rstrip('?')}: {a['predicted']}" for a in inputs.get("unanswered_assumed", [])]
+        assumptions = [
+            f"{a['question'].rstrip('?')}: {a['predicted']}" + (f" (from {a['source']})" if a.get("source") else "")
+            for a in inputs.get("unanswered_assumed", [])
+        ]
         feedback = inputs.get("feedback")
         if feedback:
             criteria.append({"given": "the creator's feedback", "when": "the spec is revised", "then": feedback[:150]})
@@ -329,4 +332,92 @@ class FakeHarness:
                 "Watch: review the diff against the repo patterns before merging.",
             ],
             "risks": [c["evidence"] for c in crit if c["status"] != "pass"][:5],
+        }
+
+    # ---------------- Phase 3 roles ----------------
+
+    def _scorer_score(self, inputs: dict) -> dict:
+        """The scripted judge agrees with the code checks (a real Haiku judge also grades what code can't see)."""
+        code, findings = inputs.get("code_score"), inputs.get("code_findings", [])
+        if code is None:
+            return {"score": 1.0, "reason": "No problems found in the condensed run (scripted judge).", "evidence": []}
+        reason = findings[0] if findings else "No problems found; agrees with the code checks."
+        return {"score": code, "reason": reason[:400], "evidence": [f[:200] for f in findings[:5]]}
+
+    def _lead_retro(self, inputs: dict) -> dict:
+        t = inputs.get("ticket", {})
+        key, creator = t.get("key", ""), t.get("creator", "")
+        lessons = []
+        for a in inputs.get("answers", [])[:3]:
+            q, ans = a.get("question", ""), a.get("answer", "")
+            if q and ans:
+                lessons.append(
+                    {
+                        "text": f"{creator} answered '{q.rstrip('?')}?' with: {ans}"[:240],
+                        "kind": "clarify",
+                        "scope": "creator",
+                        "question": q,
+                        "answer": ans,
+                    }
+                )
+        for c in inputs.get("review_comments", [])[:1]:
+            lessons.append({"text": f"Reviewer on {key} asked: {c}"[:240], "kind": "review", "scope": "repo"})
+        for check in list(dict.fromkeys(inputs.get("failed_checks", [])))[:1]:
+            lessons.append(
+                {
+                    "text": f"On {key}, '{check}' failed before verify passed; run it before handing over."[:240],
+                    "kind": "implement",
+                    "scope": "repo",
+                }
+            )
+        if inputs.get("reverted"):
+            lessons.append(
+                {
+                    "text": f"{key} was reverted after merge: {inputs['reverted']}"[:240],
+                    "kind": "review",
+                    "scope": "repo",
+                }
+            )
+        helped = inputs.get("lessons_used", []) if inputs.get("success") else []
+        return {"lessons": lessons[:5], "helped": helped}
+
+    RULES = {
+        "verbosity": "Ask each question in one sentence of at most 20 words. Start with the question itself: no"
+        " preamble such as 'Just to confirm' or 'I would love to understand', and no hint at the answer.",
+        "redundant_tests": "One test per behaviour. Before adding a test, read the tests already added on the branch;"
+        " never copy a test under a new name. Add a case to the existing test instead.",
+        "spec_coverage": "Name the test or check that covers each criterion in its evidence; 'suites green' alone is"
+        " not evidence.",
+        "scope_creep": "Change only the files in the plan and their folders. A refactor or rename you noticed goes in"
+        " the summary as a follow-up, not in the diff.",
+        "human_feedback": "Before planning, read the review lessons for this repo and plan for the points reviewers"
+        " keep raising.",
+        "pattern_conformance": "Check every planned file against patterns.toon; declare any break with a"
+        " justification, an expected gain and how it will be measured.",
+        "assumption_accuracy": "State an assumption only when a lesson or a past answer from this creator supports"
+        " it, and cite it; otherwise ask.",
+        "stage_compliance": "Never leave a state except through a declared transition; a missing path is a blueprint"
+        " change, proposed by PR.",
+    }
+
+    def _improver_improve(self, inputs: dict) -> dict:
+        sc = inputs["scorer"]
+        fails = inputs.get("failures", [])
+        tickets = ", ".join(f["ticket"] for f in fails)
+        reason = (fails[0].get("reason") if fails else "") or "below threshold"
+        rule = self.RULES.get(sc["name"], f"Address the {sc['title']} failures: {reason}.")
+        target = sc["improves"]
+        evidence = f"Evidence: {len(fails)} run(s) scored below {sc['threshold']:g} on {sc['title']} ({tickets})."
+        if target.endswith(".md"):
+            content = f"\n## Learned rule ({inputs.get('date', '')}, improver)\n\n- {rule}\n  {evidence}\n"
+        elif target.startswith("agents/"):
+            content = f"  Learned rule ({inputs.get('date', '')}): {rule}\n"
+        else:
+            content = f"# Learned rule ({inputs.get('date', '')}): {rule}\n"
+        return {
+            "title": f"Improve {sc['title']}: {rule.split('.')[0][:60]}",
+            "rationale": f"{len(fails)} run(s) failed the {sc['title']} scorer. First reason: {reason}"[:800],
+            "expected_effect": f"{sc['title']} passes on the next runs of the same kind (now below "
+            f"{sc['threshold']:g}).",
+            "edits": [{"path": target, "action": "append", "content": content}],
         }

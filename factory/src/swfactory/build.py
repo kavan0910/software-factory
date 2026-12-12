@@ -8,11 +8,12 @@ sandbox through the Runner; git push and the PR use host credentials, after the 
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 from pathlib import Path
 
-from . import db
+from . import clarify, db, trust
 from . import report as reports
 from . import verify as V
 from .profile import RepoProfile, load_profile
@@ -93,7 +94,8 @@ class BuildHandlers:
     def rework(self, t, evidence: list[dict], why: str) -> None:
         """A failed loop: back to implement with only the failing evidence, or a draft PR after the limit."""
         loops = t.flags.get("rework", 0) + 1
-        self.set_flags(t, rework=loops, evidence=evidence)
+        failed = t.flags.get("failed_checks", []) + [e["check"] for e in evidence]
+        self.set_flags(t, rework=loops, evidence=evidence, failed_checks=failed)
         t = self.ticket(t.key)
         if loops >= self.bp.policies.rework["max_loops"]:
             self.set_flags(t, draft=True)
@@ -151,6 +153,7 @@ class BuildHandlers:
         spec = json.loads(t.spec_json)
         diff = Workspace.diff(path)
         changed = Workspace.changed_files(path)
+        (self.run_dir(t) / "diff.patch").write_text(diff)  # what the scorers read (Redundant Tests, Scope Creep)
         out = V.VerifyOutcome()
 
         if self.f.spec.verify.e2e and profile.commands.e2e:
@@ -304,6 +307,7 @@ class BuildHandlers:
         )
         self.runner.release(t.key)
         self.transition(self.ticket(t.key), "awaiting-review", why=f"PR #{pr.number}{' (draft)' if draft else ''}")
+        self.score_safely(self.ticket(t.key))  # online evals on the finished build (Fig 7)
         if draft:
             self.transition(self.ticket(t.key), "escalated", why="verification failed after the rework limit")
 
@@ -312,8 +316,14 @@ class BuildHandlers:
         if not pr:
             return None
         st = self.githost.status(self.repo_spec(t).url, pr["number"])
+        if (st.review_decision in ("APPROVED", "CHANGES_REQUESTED") or st.state == "MERGED") and not t.flags.get(
+            "first_review_at"
+        ):
+            self.set_flags(t, first_review_at=self.clock())
+            t = self.ticket(t.key)
         if st.state == "MERGED":
-            return self.transition(t, "merged", "merged", why=f"PR #{pr['number']} merged")
+            self.set_flags(t, merged_at=self.clock())
+            return self.transition(self.ticket(t.key), "merged", "merged", why=f"PR #{pr['number']} merged")
         if st.review_decision == "CHANGES_REQUESTED":
             seen = t.flags.get("review_seen", 0)
             if len(st.review_comments) > seen or not st.review_comments:
@@ -325,6 +335,77 @@ class BuildHandlers:
                     review_seen=len(st.review_comments),
                     evidence=ev,
                     review_rounds=t.flags.get("review_rounds", 0) + 1,
+                    review_comments=t.flags.get("review_comments", []) + st.review_comments[seen:],
+                )
+                # Review rework traced to a wrong assumption steps the clarification profile down (R5.3).
+                self.note_corrections(
+                    self.ticket(t.key),
+                    "\n".join(st.review_comments[seen:]),
+                    "review rework traced to an assumption",
+                    flag="assumptions_review_traced",
                 )
                 return self.transition(self.ticket(t.key), "implement", "changes_requested", why="review changes")
         return None
+
+    # ------------------------------------------------------------------ after the merge (Phase 3)
+
+    def h_merged(self, t) -> None:
+        """Score the finished run (now with the human feedback), run the Lead's retro, then watch for reverts."""
+        if not t.flags.get("scored_merged"):
+            self.score_safely(t)
+            self.set_flags(t, scored_merged=True)
+        if not t.flags.get("retro_done"):
+            try:
+                self.retro(self.ticket(t.key))
+            except Exception as e:  # a failed retro is recorded; it must not hold the ticket
+                db.event(self.con, t.key, "retro_error", self.clock(), error=f"{type(e).__name__}: {e}")
+            self.set_flags(self.ticket(t.key), retro_done=True)
+        with contextlib.suppress(Exception):  # cleanup only; a stuck worktree must not hold the ticket
+            self.workspace.remove(t.key, self.repo_spec(t).url)
+        self.transition(
+            self.ticket(t.key), "monitor", "no_release_lane", why="no release lane yet (Phase 10): watching for reverts"
+        )
+
+    def h_monitor(self, t) -> None:
+        """14 days after merge: a revert or a linked bug ticket is recorded, feeds the revert rate and the retro."""
+        spec = self.f.spec.monitor
+        fl = t.flags
+        now = self.clock()
+        since = fl.get("merged_at") or t.state_since
+        if now - fl.get("monitor_checked_at", 0) >= spec.check_every_h * 3600:
+            self.set_flags(t, monitor_checked_at=now)
+            pr = fl.get("pr") or {}
+            rev = self.githost.find_revert(self.repo_spec(t).url, pr.get("number"), f"[{t.key}]") if pr else None
+            if rev:
+                return self.reverted(self.ticket(t.key), rev)
+            finder = getattr(self.tracker, "linked_bugs", None)
+            bugs = finder(t.key, since) if finder else []
+            known = set(fl.get("linked_bugs", []))
+            new = [b.key for b in bugs if b.key not in known]
+            if new:
+                self.set_flags(self.ticket(t.key), linked_bugs=sorted(known | set(new)))
+                db.event(self.con, t.key, "linked_bug", now, bugs=new)
+        if now - since >= spec.days * 86400:
+            return self.transition(
+                self.ticket(t.key), "done", "window_passed", why=f"{spec.days:g} days after merge, no revert"
+            )
+        return None
+
+    def reverted(self, t, rev: dict) -> None:
+        what = f"{rev.get('title', 'a revert')} ({rev.get('url', '')})"
+        self.set_flags(t, reverted=what)
+        now = self.clock()
+        db.event(self.con, t.key, "reverted", now, revert=rev)
+        trust.demote(self.con, t.creator, t.repo, f"{t.key} reverted within 14 days", now, self.f.spec.trust)
+        if t.work_type:
+            clarify.step_down(
+                self.con, t.creator, t.repo, t.work_type, f"{t.key} reverted", now, self.f.spec.clarification
+            )
+        note = f"Reverted after merge: {rev.get('url', '')}. Recorded for the retro."
+        self.post(self.ticket(t.key), "reverted", note)
+        self.score_safely(self.ticket(t.key), only=["human_feedback"])
+        try:
+            self.retro(self.ticket(t.key), reverted=what)
+        except Exception as e:
+            db.event(self.con, t.key, "retro_error", now, error=f"{type(e).__name__}: {e}")
+        self.transition(self.ticket(t.key), "done", "reverted", why=what)

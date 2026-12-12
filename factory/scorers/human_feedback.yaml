@@ -1,0 +1,12 @@
+# Scorer (layer 04): Human Feedback. Code checks: swfactory/scoring.py. Re-score past runs: factory score --backfill
+name: human_feedback
+title: Human Feedback
+kind: hybrid
+model: haiku
+threshold: 0.7
+owner: lead
+improves: agents/lead.yaml
+desc: 'What people did with the work: review rounds, spec and plan revisions, reverts. The strongest real-world
+  signal.'
+rubric: 'Grade 0-1 from the reviewers'' comments: 1 = merged as is; lower for each requested change, more for changes
+  about correctness or missed requirements than for style.'

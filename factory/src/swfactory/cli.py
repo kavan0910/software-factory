@@ -9,6 +9,12 @@ factory run [--interval MIN]                      the poller loop (default: trac
 factory status [KEY]                              tickets, or one ticket's history, runs and cost
 factory pause [KEY] | resume [KEY] | stop         control the line
 factory trust show | set USER LEVEL [--repo R]    per user × repo plan-approval trust
+factory score KEY | --backfill [--scorer S]       run the scorers on one run, or re-score every past run
+factory metrics [--json]                          delivery, clarification, scorer and learning metrics
+factory lessons list [--status S] | approve ID | retire ID
+factory retro KEY                                 run the Lead's retro on a ticket now
+factory improve [--dry-run] [--scorer S]          open improver PRs against the factory repo from low scores
+factory clarify-level [CREATOR REPO TYPE LEVEL] [--unpin]   show or pin clarification levels (C0/C1/C2)
 """
 
 from __future__ import annotations
@@ -20,9 +26,12 @@ import sys
 import time
 from pathlib import Path
 
-from . import db, trust
+from . import clarify, db, improver, scoring, trust
+from . import metrics as M
 from .config import FactoryConfigError, load_factory, validate
-from .harness import make_harness
+from .githost import GhCli
+from .harness import HarnessContext, make_harness
+from .lessons import Lessons
 from .orchestrator import Orchestrator, notify_macos
 from .tracker import LocalTracker, make_tracker
 
@@ -205,6 +214,138 @@ def cmd_trust(args) -> int:
     return 0
 
 
+def _ctx(args) -> tuple[Orchestrator, HarnessContext]:
+    orch = _orch(args)
+    return orch, orch.ctx
+
+
+def _fmt(score) -> str:
+    return "  n/a" if score is None else f"{score:5.2f}"
+
+
+def cmd_score(args) -> int:
+    orch, ctx = _ctx(args)
+    only = [args.scorer] if args.scorer else None
+    if args.backfill:
+        results = scoring.backfill(ctx, orch.tracker, only)
+    elif args.key:
+        results = {args.key: scoring.score_ticket(ctx, orch.tracker, args.key, only)}
+    else:
+        print("give a ticket key or --backfill")
+        return 1
+    for key, rows in results.items():
+        print(key)
+        for r in rows:
+            mark = "-" if r["passed"] is None else ("pass" if r["passed"] else "FAIL")
+            print(f"  {r['scorer']:<20} {_fmt(r['score'])}  {mark:<4}  {(r.get('reason') or '')[:90]}")
+    return 0
+
+
+def cmd_metrics(args) -> int:
+    f, con = _setup(args)
+    m = M.compute(con)
+    if args.json:
+        print(json.dumps(m, indent=2, default=str))
+        return 0
+    per = m.pop("per_ticket")
+    for k in (
+        "tickets",
+        "merged",
+        "cost_per_merged_pr_usd",
+        "revert_rate",
+        "human_touches_per_pr",
+        "clarification_rounds_per_ticket",
+        "rework_loops_per_ticket",
+        "questions_per_ticket",
+        "time_to_spec_h",
+        "assumption_correction_rate",
+        "scorer_cost_usd",
+    ):
+        print(f"{k:<34} {m[k]}")
+    print("cycle time (median hours):")
+    for k, v in m["cycle_time_h"].items():
+        print(f"  {k:<32} {v}")
+    print("scorers:")
+    for name, s in m["scorers"].items():
+        print(f"  {name:<20} pass {s['pass_rate']:.0%}  mean {s['mean_score']:.2f}  runs {s['runs']}  ${s['cost_usd']}")
+    print(f"lessons: {m['lessons']}")
+    for pr in m["improver_prs"]:
+        print(f"improver: [{pr['status']}] {pr['scorer']}: {pr['title']} {pr['pr_url'] or ''}")
+    print(f"({len(per)} tickets; --json for every ticket)")
+    return 0
+
+
+def cmd_lessons(args) -> int:
+    f, con = _setup(args)
+    ls = Lessons(con, f.spec.lessons)
+    if args.lcmd in ("approve", "retire"):
+        status = "live" if args.lcmd == "approve" else "retired"
+        if not con.execute("SELECT 1 FROM lessons WHERE id = ?", (args.id,)).fetchone():
+            print(f"no lesson {args.id}")
+            return 1
+        ls.set_status(args.id, status, f"{args.lcmd}d by the operator", time.time())
+        print(f"lesson L{args.id}: {status}")
+        return 0
+    q = "SELECT * FROM lessons" + (" WHERE status = ?" if args.status else "") + " ORDER BY id"
+    for r in con.execute(q, (args.status,) if args.status else ()):
+        scope = r["creator"] or r["repo"] or "global"
+        print(
+            f"L{r['id']:<4} {r['status']:<8} {r['kind']:<9} {scope:<14} helped {r['helped']} used {r['used']}  "
+            f"{r['text'][:80]}"
+        )
+    print(f"counts: {ls.counts()}")
+    return 0
+
+
+def cmd_retro(args) -> int:
+    orch = _orch(args)
+    print(json.dumps(orch.retro(orch.ticket(args.key))))
+    return 0
+
+
+def cmd_improve(args) -> int:
+    orch, ctx = _ctx(args)
+    results = improver.improve(ctx, orch.workspace, GhCli(), dry_run=args.dry_run, only=args.scorer)
+    if not results:
+        print("nothing to improve: no new failing scores in the window")
+    for r in results:
+        print(f"[{r['status']}] {r['scorer']}: {r['title']} ({', '.join(r['tickets'])}) {r.get('pr_url') or ''}")
+        if r.get("detail"):
+            print(f"  {r['detail']}")
+    return 0
+
+
+def cmd_clarify_level(args) -> int:
+    f, con = _setup(args)
+    spec = f.spec.clarification
+    if args.creator:
+        if not (args.repo and args.type and args.level):
+            print("usage: factory clarify-level CREATOR REPO TYPE C0|C1|C2 [--unpin]")
+            return 1
+        clarify.set_level(
+            con,
+            args.creator,
+            args.repo,
+            args.type,
+            args.level,
+            "pinned by the operator",
+            time.time(),
+            spec,
+            pin=not args.unpin,
+        )
+        print(f"{args.creator} · {args.repo} · {args.type}: {args.level}{'' if args.unpin else ' (pinned)'}")
+        return 0
+    for r in con.execute("SELECT * FROM clarify_profile ORDER BY creator, repo, work_type"):
+        rate = f"{r['window_hits']}/{r['window_total']}" if r["window_total"] else "-"
+        print(
+            f"{r['creator']:<14} {r['repo']:<18} {r['work_type']:<15} {r['level']}{' pinned' if r['pinned'] else ''}"
+            f"  hits {rate}  corrected {r['corrected']}  clean@C1 {r['c1_clean']}"
+        )
+    for r in con.execute("SELECT * FROM clarify_log ORDER BY id DESC LIMIT 10"):
+        print(f"  log: {r['creator']} {r['work_type']} {r['from_level']} -> {r['to_level']} ({r['why']})")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="factory", description="Software Factory")
     p.add_argument("--root", default=".", help="factory repo root (where factory.yaml is)")
@@ -255,6 +396,35 @@ def main(argv: list[str] | None = None) -> int:
     ts.add_argument("level", choices=["L0", "L1", "L2"])
     ts.add_argument("--repo")
     tu.set_defaults(fn=cmd_trust)
+
+    sc = sub.add_parser("score", help="run the scorers on a run, or --backfill every past run")
+    sc.add_argument("key", nargs="?")
+    sc.add_argument("--backfill", action="store_true")
+    sc.add_argument("--scorer")
+    sc.set_defaults(fn=cmd_score)
+    me = sub.add_parser("metrics")
+    me.add_argument("--json", action="store_true")
+    me.set_defaults(fn=cmd_metrics)
+    le = sub.add_parser("lessons")
+    lsub = le.add_subparsers(dest="lcmd", required=True)
+    ll = lsub.add_parser("list")
+    ll.add_argument("--status", choices=["pending", "live", "retired"])
+    for name in ("approve", "retire"):
+        lsub.add_parser(name).add_argument("id", type=int)
+    le.set_defaults(fn=cmd_lessons)
+    rt = sub.add_parser("retro")
+    rt.add_argument("key")
+    rt.set_defaults(fn=cmd_retro)
+    im = sub.add_parser("improve", help="open improver PRs against the factory repo from failing scores")
+    im.add_argument("--dry-run", action="store_true")
+    im.add_argument("--scorer")
+    im.set_defaults(fn=cmd_improve)
+    cl = sub.add_parser("clarify-level", help="show clarification profiles, or pin one")
+    for a in ("creator", "repo", "type"):
+        cl.add_argument(a, nargs="?")
+    cl.add_argument("level", nargs="?", choices=["C0", "C1", "C2"])
+    cl.add_argument("--unpin", action="store_true")
+    cl.set_defaults(fn=cmd_clarify_level)
 
     args = p.parse_args(argv)
     try:

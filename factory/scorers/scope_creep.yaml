@@ -1,0 +1,12 @@
+# Scorer (layer 04): Scope Creep. Code checks: swfactory/scoring.py. Re-score past runs: factory score --backfill
+name: scope_creep
+title: Scope Creep
+kind: hybrid
+model: haiku
+threshold: 0.8
+owner: dev
+improves: agents/dev.yaml
+desc: 'The change stays inside the plan: files outside the planned files and their folders (tests and e2e aside)
+  count against it.'
+rubric: 'Grade 0-1: the share of the diff that serves the approved spec. Unrequested refactors, renames or features
+  lower the score.'

@@ -78,10 +78,17 @@ def test_phase2_done_when_ticket_to_reviewable_pr(build_line):
     assert report["rework_loops"] == 0 and all(c["status"] == "pass" for c in report["criteria"])
     assert (runs / "report.md").exists() and (runs / "verify-1.json").exists()
 
+    # the run was scored at the PR, with no scorer failing to run
+    assert not line.events("score_error"), line.events("score_error")
+    scored = {r[0] for r in line.con.execute("SELECT scorer FROM scores WHERE ticket = ?", (key,))}
+    assert {"stage_compliance", "verbosity", "spec_coverage"} <= scored, scored
+
     # a person merges: the factory sees it (it never merges itself)
     pr["state"] = "MERGED"
     line.tick()
-    assert line.state(key) == "merged"
+    assert line.state(key) == "monitor" and "merged" in [b for _, b in line.transitions(key)]
+    assert not line.events("score_error") and not line.events("retro_error"), line.events("retro_error")
+    assert line.events("retro")
 
 
 FIX_SUB = {

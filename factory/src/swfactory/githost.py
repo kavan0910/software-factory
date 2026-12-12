@@ -28,6 +28,10 @@ class GitHost(Protocol):
 
     def status(self, repo_url: str, number: int) -> PrStatus: ...
 
+    def find_revert(self, repo_url: str, number: int, marker: str) -> dict | None:
+        """A merged PR that reverts this one (GitHub's revert button titles it 'Revert "<title>"')."""
+        ...
+
 
 def _repo(repo_url: str) -> str:
     return repo_url.rstrip("/").removesuffix(".git").split("github.com/")[-1]
@@ -60,12 +64,32 @@ class GhCli:
         comments = [r.get("body", "") for r in d.get("reviews", []) if r.get("state") == "CHANGES_REQUESTED"]
         return PrStatus(d["state"], d.get("reviewDecision") or "", [c for c in comments if c])
 
+    def find_revert(self, repo_url: str, number: int, marker: str) -> dict | None:
+        items = json.loads(
+            self._gh(
+                "pr",
+                "list",
+                "--repo",
+                _repo(repo_url),
+                "--state",
+                "merged",
+                "--search",
+                f'Revert in:title "{marker}"',
+                "--json",
+                "number,title,url,mergedAt",
+                "--limit",
+                "10",
+            )
+        )
+        return next((i for i in items if i["title"].startswith("Revert") and marker in i["title"]), None)
+
 
 class FakeGitHost:
     """In-memory GitHost for tests and dry runs."""
 
     def __init__(self):
         self.prs: dict[int, dict] = {}
+        self.reverts: dict[int, dict] = {}  # PR number -> the PR that reverted it
 
     def open_pr(self, repo_url: str, branch: str, base: str, title: str, body: str, draft: bool) -> PullRequest:
         for n, pr in self.prs.items():
@@ -89,3 +113,6 @@ class FakeGitHost:
     def status(self, repo_url: str, number: int) -> PrStatus:
         pr = self.prs[number]
         return PrStatus(pr["state"], pr["review"], list(pr["comments"]))
+
+    def find_revert(self, repo_url: str, number: int, marker: str) -> dict | None:
+        return self.reverts.get(number)

@@ -1,0 +1,11 @@
+# Scorer (layer 04): Assumption Accuracy. Code checks: swfactory/scoring.py. Re-score past runs: factory score --backfill
+name: assumption_accuracy
+title: Assumption Accuracy
+kind: hybrid
+model: haiku
+threshold: 0.8
+owner: pm
+improves: agents/pm.yaml
+desc: Were the spec's assumptions right? Judged from the creator's /approve reply (corrections) and the reviewer's
+  comments traced to an assumption.
+rubric: 'Grade 0-1: the share of the spec''s stated assumptions that the creator and the reviewer left uncorrected.'

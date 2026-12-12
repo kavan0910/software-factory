@@ -24,7 +24,8 @@ CREATE TABLE IF NOT EXISTS issues (
   reporter TEXT NOT NULL,
   assignee TEXT,
   status TEXT NOT NULL DEFAULT 'To Do',
-  updated REAL NOT NULL
+  updated REAL NOT NULL,
+  created REAL
 );
 CREATE TABLE IF NOT EXISTS comments (
   id INTEGER PRIMARY KEY,
@@ -45,6 +46,9 @@ class LocalTracker:
         self.con = sqlite3.connect(str(path), isolation_level=None, check_same_thread=False)
         self.con.row_factory = sqlite3.Row
         self.con.executescript(SCHEMA)
+        cols = {r[1] for r in self.con.execute("PRAGMA table_info(issues)")}
+        if "created" not in cols:  # trackers made before Phase 3
+            self.con.execute("ALTER TABLE issues ADD COLUMN created REAL")
         self.bot = bot
         self.clock = clock
 
@@ -64,9 +68,9 @@ class LocalTracker:
         ]
         key = f"{project}-{num}"
         self.con.execute(
-            "INSERT INTO issues (key, project, num, issue_type, title, description, reporter, assignee, updated)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (key, project, num, issue_type, title, description, reporter, assignee, self.clock()),
+            "INSERT INTO issues (key, project, num, issue_type, title, description, reporter, assignee, updated,"
+            " created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (key, project, num, issue_type, title, description, reporter, assignee, self.clock(), self.clock()),
         )
         return self.get_issue(key)
 
@@ -116,6 +120,15 @@ class LocalTracker:
 
     def set_status(self, key: str, status: str) -> None:
         self._touch(key, status=status)
+
+    def linked_bugs(self, key: str, since: float) -> list[Issue]:
+        """Bug tickets created after `since` that mention this ticket (the monitor's second signal)."""
+        rows = self.con.execute(
+            "SELECT * FROM issues WHERE issue_type = 'Bug' AND key != ? AND COALESCE(created, updated) >= ?"
+            " AND (title LIKE ? OR description LIKE ?) ORDER BY num",
+            (key, since, f"%{key}%", f"%{key}%"),
+        )
+        return [self._issue(r) for r in rows]
 
     # ---- helpers ----
 

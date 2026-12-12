@@ -162,7 +162,51 @@ class ClarificationSpec(Strict):
     c1_hit_rate: float = 0.8
     c2_hit_rate: float = 0.9
     window_tickets: int = 8
+    min_window: int = 4  # tickets of evidence before a profile can level up
     low_confidence: float = 0.6
+    c1_max_questions: int = 2
+    c1_max_correction_rate: float = 0.2  # assumptions corrected at /approve less than 1 time in 5
+    c2_after_clean_c1: int = 3  # tickets at C1 with no corrected assumption
+    gap_days: float = 60  # no ticket in the combination for this long: drop one level
+
+
+class ScorerSpec(Strict):
+    """scorers/<name>.yaml: one online eval. `code` checks run in Python (no tokens); `llm` and `hybrid` add a judge
+    (the `scorer` agent, Haiku) that reads the condensed run. A hybrid score is the lower of the two, so a judge can
+    never wave through a hard rule the code found broken."""
+
+    name: str
+    title: str
+    kind: Literal["code", "llm", "hybrid"]
+    model: str = "haiku"
+    threshold: float = Field(ge=0, le=1)
+    desc: str
+    owner: str  # the agent whose behaviour this scorer grades
+    improves: str  # the factory file a fix usually lands in (a hint for the improver)
+    rubric: str = ""
+
+
+class LessonsSpec(Strict):
+    embedder: Literal["hash", "fastembed"] = "hash"
+    top_k: int = 5
+    max_tokens: int = 1000
+    live_after_helped: int = 2
+    retire_after_unhelpful: int = 5
+    trial_per_call: int = 1  # pending lessons served on trial, so they can prove themselves
+
+
+class SelfImprovementSpec(Strict):
+    repo_url: str = ""  # the factory repo (the improver opens PRs here)
+    base: str = "main"
+    subdir: str = "factory"  # where factory.yaml lives inside that repo
+    min_failures: int = 1
+    window_days: float = 14
+    editable: list[str] = ["agents/", "skills/", "stages/", "tools/", "scorers/", "factory.yaml"]
+
+
+class MonitorSpec(Strict):
+    days: float = 14
+    check_every_h: float = 6
 
 
 class VerifySpec(Strict):
@@ -177,6 +221,7 @@ class FactorySpec(Strict):
     agents_dir: str = "agents"
     tools_dir: str = "tools"
     skills_dir: str = "skills"
+    scorers_dir: str = "scorers"
     tracker: TrackerSpec
     harness: HarnessSpec = HarnessSpec()
     models: dict[str, ModelSpec]
@@ -188,6 +233,13 @@ class FactorySpec(Strict):
     repos: dict[str, RepoSpec]
     trust: TrustSpec = TrustSpec()
     clarification: ClarificationSpec = ClarificationSpec()
+    lessons: LessonsSpec = LessonsSpec()
+    self_improvement: SelfImprovementSpec = SelfImprovementSpec()
+    monitor: MonitorSpec = MonitorSpec()
+
+
+# Stages an agent can declare that are not ticket states: they run beside the line (Phase 3).
+OFFLINE_STAGES = {"score", "retro", "improve"}
 
 
 class Factory(BaseModel):
@@ -199,6 +251,7 @@ class Factory(BaseModel):
     agents: dict[str, AgentSpec]
     tools: dict[str, ToolSpec]
     skills: set[str]
+    scorers: dict[str, ScorerSpec] = {}
 
     def path(self, rel: str) -> Path:
         return (self.root / rel).resolve()
@@ -295,7 +348,7 @@ def load_factory(root: str | Path = ".") -> Factory:
         if a.model not in spec.models:
             problems.append(f"agents/{a.role}.yaml: model '{a.model}' is not in factory.yaml models")
         for st in a.stages:
-            if bp is not None and st not in bp.states:
+            if bp is not None and st not in bp.states and st not in OFFLINE_STAGES:
                 problems.append(f"agents/{a.role}.yaml: stage '{st}' is not a blueprint state")
         for t in a.tools:
             if t not in tools:
@@ -303,6 +356,24 @@ def load_factory(root: str | Path = ".") -> Factory:
         for s in a.skills:
             if s not in skills:
                 problems.append(f"agents/{a.role}.yaml: skill '{s}' has no {spec.skills_dir}/{s}/SKILL.md")
+    scorers: dict[str, ScorerSpec] = {}
+    for f in sorted((root / spec.scorers_dir).glob("*.yaml")):
+        sc = _load(f, ScorerSpec, problems)
+        if sc is None:
+            continue
+        if sc.name != f.stem:
+            problems.append(f"{f.name}: name '{sc.name}' must match the file name")
+        if sc.model not in spec.models:
+            problems.append(f"scorers/{f.name}: model '{sc.model}' is not in factory.yaml models")
+        if sc.owner not in agents:
+            problems.append(f"scorers/{f.name}: owner '{sc.owner}' is not an agent")
+        if not (root / sc.improves).exists():
+            problems.append(f"scorers/{f.name}: improves '{sc.improves}' does not exist")
+        if sc.kind != "code" and not sc.rubric.strip():
+            problems.append(f"scorers/{f.name}: a {sc.kind} scorer needs a rubric for its judge")
+        scorers[sc.name] = sc
+    if any(sc.kind != "code" for sc in scorers.values()) and "scorer" not in agents:
+        problems.append("agents: judged scorers need agents/scorer.yaml")
     for key in ("soft", "hard"):
         if key not in spec.budget_usd:
             problems.append(f"factory.yaml: budget_usd.{key} is required")
@@ -311,7 +382,7 @@ def load_factory(root: str | Path = ".") -> Factory:
 
     if problems:
         raise FactoryConfigError(problems)
-    return Factory(root=root, spec=spec, blueprint=bp, agents=agents, tools=tools, skills=skills)
+    return Factory(root=root, spec=spec, blueprint=bp, agents=agents, tools=tools, skills=skills, scorers=scorers)
 
 
 def validate(root: str | Path = ".") -> list[str]:

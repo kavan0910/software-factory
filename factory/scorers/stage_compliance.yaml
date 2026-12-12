@@ -1,0 +1,10 @@
+# Scorer (layer 04): Stage Transition Compliance. Code checks: swfactory/scoring.py. Re-score past runs: factory score --backfill
+name: stage_compliance
+title: Stage Transition Compliance
+kind: code
+model: haiku
+threshold: 1.0
+owner: lead
+improves: stages/blueprint.yaml
+desc: Every transition the ticket took is declared in the blueprint, and the policy limits (question rounds, questions
+  per round, rework loops) held.

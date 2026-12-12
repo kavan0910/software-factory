@@ -1,0 +1,208 @@
+"""The improver (learning Loop 3): low scores become pull requests against the factory definition.
+
+    results = improve(ctx, workspace, githost)          # one PR per scorer with new failures
+    results = improve(ctx, workspace, githost, dry_run=True)
+
+It groups failing scores (passed = 0) from the last `window_days` by scorer, skipping runs an earlier improver PR
+already covered. For each group the `improver` agent (Opus) gets the scorer, the failures with their reasons and
+evidence, and the current text of the files that shape that behaviour, and returns edits. The edits may only touch
+the definition (`self_improvement.editable`: agents, skills, stages, tools, scorers, factory.yaml), never the
+engine. The branch must still pass `factory validate`; then it is pushed and a PR is opened with the evidence.
+A person merges it. The benchmark gate (Phase 4) will replay past tickets before a merge.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+from . import db
+from .config import Factory, validate
+from .githost import GitHost
+from .harness import HarnessContext, run_agent
+from .schemas import Improvement
+from .workspace import Workspace, WorkspaceError
+
+MAX_FILE_CHARS = 8000
+
+
+def failing_groups(f: Factory, con, now: float) -> dict[str, list[dict]]:
+    si = f.spec.self_improvement
+    covered: dict[str, set[str]] = {}
+    for r in con.execute("SELECT scorer, tickets_json FROM improvements WHERE status IN ('open', 'merged')"):
+        covered.setdefault(r["scorer"], set()).update(json.loads(r["tickets_json"]))
+    groups: dict[str, list[dict]] = {}
+    for r in con.execute(
+        "SELECT * FROM scores WHERE passed = 0 AND at >= ? ORDER BY at", (now - si.window_days * 86400,)
+    ):
+        if r["scorer"] not in f.scorers or r["ticket"] in covered.get(r["scorer"], set()):
+            continue
+        groups.setdefault(r["scorer"], []).append(
+            {
+                "ticket": r["ticket"],
+                "score": r["score"],
+                "reason": r["reason"],
+                "evidence": json.loads(r["evidence_json"])[:5],
+            }
+        )
+    return {k: v for k, v in groups.items() if len(v) >= si.min_failures}
+
+
+def _targets(f: Factory, scorer: str) -> dict[str, str]:
+    """The definition files that shape this scorer's behaviour: its `improves` hint, the owner agent and its skills."""
+    sc = f.scorers[scorer]
+    owner = f.agents.get(sc.owner)
+    paths = [sc.improves, f"agents/{sc.owner}.yaml", f"scorers/{scorer}.yaml"]
+    if owner:
+        paths += [f"{f.spec.skills_dir}/{s}/SKILL.md" for s in owner.skills]
+    out = {}
+    for rel in dict.fromkeys(paths):
+        p = f.root / rel
+        if p.is_file():
+            out[rel] = p.read_text()[:MAX_FILE_CHARS]
+    return out
+
+
+def _editable(rel: str, editable: list[str]) -> bool:
+    rel = rel.lstrip("/")
+    return ".." not in Path(rel).parts and any(rel == e or (e.endswith("/") and rel.startswith(e)) for e in editable)
+
+
+def pr_body(f: Factory, scorer: str, imp: Improvement, fails: list[dict], stat: str) -> str:
+    sc = f.scorers[scorer]
+    lines = [
+        f"## Improver: {imp.title}",
+        "",
+        imp.rationale,
+        "",
+        f"**Expected effect:** {imp.expected_effect}",
+        "",
+        f"### Evidence: {len(fails)} run(s) below the {sc.title} threshold ({sc.threshold:g})",
+        "",
+        "| Ticket | Score | Reason | Run record |",
+        "|---|---|---|---|",
+    ]
+    for x in fails:
+        reason = (x["reason"] or "").replace("|", "/")[:160]
+        lines.append(f"| {x['ticket']} | {x['score']:.2f} | {reason} | `runs/{x['ticket']}/condensed.json` |")
+    ev = [e for x in fails for e in x["evidence"]][:6]
+    if ev:
+        lines += ["", "Evidence quoted from the runs:", "", *[f"- {e}" for e in ev]]
+    lines += [
+        "",
+        "### Change",
+        "",
+        "```",
+        stat.strip(),
+        "```",
+        "",
+        "- `factory validate` passes on this branch.",
+        "- Benchmark gate (Phase 4): past tickets are replayed and the change merges only with no drop in quality"
+        " and no rise in cost. Until then a person reviews it.",
+        "- The factory never merges its own changes.",
+        "",
+        "_Opened by the Software Factory improver (learning Loop 3)._",
+    ]
+    return "\n".join(lines)
+
+
+def improve(
+    ctx: HarnessContext, workspace: Workspace, githost: GitHost, dry_run: bool = False, only: str | None = None
+) -> list[dict]:
+    f, con = ctx.factory, ctx.con
+    si = f.spec.self_improvement
+    now = ctx.clock()
+    results = []
+    for scorer, fails in sorted(failing_groups(f, con, now).items()):
+        if only and scorer != only:
+            continue
+        sc = f.scorers[scorer]
+        out, _ = run_agent(
+            ctx,
+            ticket="_improver",
+            role="improver",
+            stage="improve",
+            inputs={
+                "scorer": {
+                    "name": scorer,
+                    "title": sc.title,
+                    "desc": sc.desc,
+                    "threshold": sc.threshold,
+                    "improves": sc.improves,
+                    "owner": sc.owner,
+                },
+                "failures": fails,
+                "files": _targets(f, scorer),
+                "editable": si.editable,
+                "date": time.strftime("%Y-%m-%d", time.gmtime(now)),
+            },
+            budgeted=False,
+        )
+        imp: Improvement = out
+        tickets = [x["ticket"] for x in fails]
+        bad = [e.path for e in imp.edits if not _editable(e.path, si.editable)]
+        if bad:
+            results.append(
+                _record(con, scorer, tickets, imp.title, "refused", now, f"edits outside the definition: {bad}")
+            )
+            continue
+        if dry_run:
+            results.append(
+                {
+                    "scorer": scorer,
+                    "tickets": tickets,
+                    "title": imp.title,
+                    "status": "dry-run",
+                    "edits": [e.model_dump() for e in imp.edits],
+                }
+            )
+            continue
+        if not si.repo_url:
+            results.append(
+                _record(con, scorer, tickets, imp.title, "refused", now, "self_improvement.repo_url is empty")
+            )
+            continue
+        n = con.execute("SELECT COUNT(*) FROM improvements").fetchone()[0] + 1
+        key = f"improve-{n}"
+        branch = f"improver/{scorer.replace('_', '-')}-{n}"
+        try:
+            wt = workspace.checkout(key, si.repo_url, si.base, branch=branch)
+            Workspace.apply(wt / si.subdir, imp.edits, [], True)
+            problems = validate(wt / si.subdir)
+            if problems:
+                results.append(_record(con, scorer, tickets, imp.title, "invalid", now, "; ".join(problems[:5])))
+                workspace.remove(key, si.repo_url)
+                continue
+            stat = Workspace.diff(wt).split("\n\n")[0]
+            msg = f"Improver: {imp.title}\n\n{imp.rationale}\n\nEvidence: {', '.join(tickets)} ({sc.title})."
+            Workspace.commit(wt, msg)
+            Workspace.push(wt, key, branch=branch)
+            pr = githost.open_pr(
+                si.repo_url, branch, si.base, f"[improver] {imp.title}", pr_body(f, scorer, imp, fails, stat), False
+            )
+            workspace.remove(key, si.repo_url)
+        except (WorkspaceError, RuntimeError) as e:
+            results.append(_record(con, scorer, tickets, imp.title, "failed", now, str(e)[-500:]))
+            continue
+        r = _record(con, scorer, tickets, imp.title, "open", now, "", branch=branch, pr_url=pr.url)
+        db.event(con, None, "improver_pr", now, scorer=scorer, tickets=tickets, pr=pr.url)
+        results.append(r)
+    return results
+
+
+def _record(con, scorer, tickets, title, status, now, detail, branch=None, pr_url=None) -> dict:
+    con.execute(
+        "INSERT INTO improvements (scorer, tickets_json, title, branch, pr_url, status, detail, at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (scorer, json.dumps(tickets), title, branch, pr_url, status, detail, now),
+    )
+    return {
+        "scorer": scorer,
+        "tickets": tickets,
+        "title": title,
+        "status": status,
+        "detail": detail,
+        "branch": branch,
+        "pr_url": pr_url,
+    }
