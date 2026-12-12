@@ -548,6 +548,7 @@ def cmd_recipe(args) -> int:
                 print(f"the line is busy ({holder}); try again in a moment")
                 return 1
             print(json.dumps(orch.run_recipe(args.name), indent=2))
+        db.set_control(orch.con, "wake", "1")  # the runner picks up a filed chore now, not at its next poll
         return 0
     for r in _ops(args).recipes():
         last = r["runs"][0] if r["runs"] else None
