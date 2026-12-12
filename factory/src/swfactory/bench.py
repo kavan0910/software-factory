@@ -41,6 +41,12 @@ from .tracker.local import LocalTracker
 from .workspace import Workspace, branch_for
 
 STAGES = ("clarify", "spec", "plan", "implement", "review")
+
+
+class OverSpendCap(ValueError):
+    pass
+
+
 STAGE_AGENTS = {
     "clarify": ("pm", "tpm"),
     "spec": ("pm",),
@@ -377,19 +383,18 @@ def implement_quality(commands: dict[str, str], ok: dict[str, bool], oracle_test
     return round(share * (0.5 if regressions else 1.0), 3), oracle
 
 
-def estimate(f: Factory, live_con, suite: SuiteSpec, cases: list[dict]) -> float:
-    """A cost estimate before a run: past average tokens of the stage's agents, priced at each variant's tiers."""
+def estimate(live_con, stage: str, factories: list[Factory], cases: list[dict]) -> float:
+    """A cost estimate before a run: past average tokens of the stage's agents, priced at each setup's tiers."""
     total = 0.0
-    for vname in suite.variants:
-        g = apply_variant(f, load_variant(f, vname))
-        for role in STAGE_AGENTS[suite.stage]:
+    for g in factories:
+        for role in STAGE_AGENTS[stage]:
             if role not in g.agents:
                 continue
             r = live_con.execute("SELECT AVG(tokens_in), AVG(tokens_out) FROM runs WHERE agent = ?", (role,)).fetchone()
             tin, tout = r[0] or 4000, r[1] or 800
             m = g.model_for(role)
             total += len(cases) * (tin * m.input + tout * m.output) / 1_000_000
-    return round(total * (2 if suite.stage == "implement" else 1), 4)
+    return round(total * (2 if stage == "implement" else 1), 4)
 
 
 def run_suite(
@@ -421,10 +426,13 @@ def run_suite(
             v = load_variant(f, vname)
             labels.append((vname, apply_variant(f, v), v))
     real = any(g.spec.harness.default != "fake" for _, g, _ in labels)
-    if suite and real and not yes:
-        est = estimate(f, live_con, suite, cases)
+    if real and not yes:  # named suites and gate runs alike: real calls never start above the cap unasked
+        est = estimate(live_con, stage, [g for _, g, _ in labels], cases)
         if est > f.spec.benchmarks.spend_cap_usd:
-            raise ValueError(f"estimated ${est:.2f} is above benchmarks.spend_cap_usd; pass --yes to run anyway")
+            raise OverSpendCap(
+                f"estimated ${est:.2f} is above benchmarks.spend_cap_usd (${f.spec.benchmarks.spend_cap_usd:g});"
+                " pass --yes to run anyway"
+            )
     run_id = time.strftime("%Y%m%d-%H%M%S") + f"-{stage}"
     out = f.path(f.spec.benchmarks.out) / run_id
     out.mkdir(parents=True, exist_ok=True)
@@ -532,7 +540,10 @@ def stages_touched(f: Factory, changed: list[str]) -> list[str]:
             roles |= {a.role for a in f.agents.values() if p[1] in a.skills}
         elif p[0] == f.spec.tools_dir and len(p) == 2:
             roles |= {a.role for a in f.agents.values() if p[1].removesuffix(".yaml") in a.tools}
-    return [s for s in CHEAP if roles & set(STAGE_AGENTS[s])]
+    stages = [s for s in CHEAP if roles & set(STAGE_AGENTS[s])]
+    if roles & {"dev", "e2e"}:  # only the implement replay exercises them (about a minute per case in Docker)
+        stages.append("implement")
+    return stages
 
 
 def gate(
@@ -549,13 +560,22 @@ def gate(
     main_f, branch_f = load_factory(main_root), load_factory(branch_root)
     problems = validate(branch_root)
     stages = stages_touched(main_f, changed)
-    verdict = {"pass": not problems, "stages": {}, "changed": changed, "problems": problems}
+    verdict = {"pass": not problems, "evaluated": True, "stages": {}, "changed": changed, "problems": problems}
     if problems:
         return verdict
-    for st in stages:
-        data = run_suite(
-            f, live_con, "", stage=st, definitions={"main": main_f, "branch": branch_f}, harness_for=harness_for
+    if not stages:
+        verdict.update(
+            {"pass": None, "evaluated": False, "note": "the change touches no replayable stage (e.g. a scorer)"}
         )
+        return verdict
+    for st in stages:
+        try:
+            data = run_suite(
+                f, live_con, "", stage=st, definitions={"main": main_f, "branch": branch_f}, harness_for=harness_for
+            )
+        except OverSpendCap as e:
+            verdict.update({"pass": None, "evaluated": False, "note": f"not run: {e}"})
+            return verdict
         m, b = data["summary"]["main"], data["summary"]["branch"]
         dq = round(b["quality"] - m["quality"], 3)
         dc = (b["cost_per_case_usd"] - m["cost_per_case_usd"]) / m["cost_per_case_usd"] if m["cost_per_case_usd"] else 0
@@ -570,14 +590,15 @@ def gate(
             "scripted": data["scripted"],
         }
         verdict["pass"] = verdict["pass"] and ok
-    if not stages:
-        verdict["note"] = "the change touches no replayable stage (e.g. a scorer); nothing to compare"
     return verdict
 
 
 def gate_comment(verdict: dict, f: Factory) -> str:
     tol = f.spec.benchmarks.gate
-    head = "Benchmark gate: **PASS**" if verdict["pass"] else "Benchmark gate: **FAIL**"
+    if verdict.get("evaluated") is False:
+        head = "Benchmark gate: **not evaluated**: a person must judge this change without benchmark evidence"
+    else:
+        head = "Benchmark gate: **PASS**" if verdict["pass"] else "Benchmark gate: **FAIL**"
     lines = [
         head,
         "",

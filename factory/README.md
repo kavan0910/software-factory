@@ -30,7 +30,7 @@ uv run factory metrics                    # cost per merged PR, revert rate, cyc
 uv run factory improve --dry-run          # what the improver would change, from failing scores
 uv run factory bench case FACT-2          # a merged ticket becomes a benchmark case
 uv run factory bench run implement-models # replay; writes the cost vs quality scatter
-uv run pytest                             # 106 tests
+uv run pytest                             # 109 tests
 ```
 
 `factory pause | resume [KEY] | stop`, `factory hold STATE... [--release]` (stop the line at a state, for step-by-step demos), `factory trust show | set USER L0|L1|L2`,

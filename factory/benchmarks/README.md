@@ -24,4 +24,6 @@ Measure the factory on its own tickets (Phase 4, `src/swfactory/bench.py`, Fig 8
 - **The improver gate:** every improver PR replays the stages its change touches (an agent's stages, or the stages
   of the agents using a changed skill or tool), main vs the branch, on every case. It passes when quality drops by
   no more than `gate.quality_tolerance` and cost rises by no more than `gate.cost_tolerance`; the verdict is posted
-  on the PR. `factory bench gate --pr N` runs it by hand.
+  on the PR. Dev and E2E changes also replay implement. A change that touches no replayable stage (a scorer, say)
+  is reported as **not evaluated**, never PASS. Real-harness gate runs respect `spend_cap_usd`.
+  `factory bench gate --pr N` runs it by hand, comparing against the PR's base commit.

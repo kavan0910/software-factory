@@ -380,7 +380,9 @@ def cmd_bench(args) -> int:
         shas = gh.pr_shas(si.repo_url, args.pr)
         key = f"gate-{args.pr}"
         wt = orch.workspace.checkout(key, si.repo_url, si.base, branch=f"bench/{key}", start=shas["head_sha"])
-        main_wt = orch.workspace.checkout(f"{key}-main", si.repo_url, si.base, branch=f"bench/{key}-main")
+        main_wt = orch.workspace.checkout(  # the PR's base, not today's main: later merges must not leak in
+            f"{key}-main", si.repo_url, si.base, branch=f"bench/{key}-main", start=shas["base_sha"]
+        )
         try:
             prefix = si.subdir.rstrip("/") + "/"
             changed = [
@@ -396,7 +398,7 @@ def cmd_bench(args) -> int:
         print(body)
         if not args.no_comment:
             gh.comment(si.repo_url, args.pr, body)
-        return 0 if verdict["pass"] else 1
+        return 0 if verdict["pass"] is not False else 1
     if args.bcmd == "promote":
         run_dir = Path(args.run) if Path(args.run).exists() else f.path(f.spec.benchmarks.out) / args.run
         res = bench.promote(f, con, run_dir, orch.workspace, gh, allow_fake=args.allow_fake, dry_run=args.dry_run)

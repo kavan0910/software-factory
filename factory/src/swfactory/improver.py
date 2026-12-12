@@ -254,7 +254,9 @@ def open_definition_pr(
         "status": "open",
         "pr_url": pr.url,
         "branch": branch,
-        "gate": None if verdict is None else {"pass": verdict["pass"], "stages": list(verdict["stages"])},
+        "gate": None
+        if verdict is None
+        else {"pass": verdict["pass"], "evaluated": verdict.get("evaluated", True), "stages": list(verdict["stages"])},
     }
 
 
