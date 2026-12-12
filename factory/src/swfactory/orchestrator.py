@@ -10,12 +10,14 @@ not acted on before, so a crash, sleep or restart resumes cleanly. Only the orch
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
 import socket
 import sqlite3
 import subprocess
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -91,14 +93,59 @@ class Orchestrator(BuildHandlers):
         and the MCP server can share the line without running an agent twice."""
         if db.get_control(self.con, "paused") == "1":
             return {"paused": True}
-        owner = f"{socket.gethostname()}:{os.getpid()}"
-        holder = db.acquire_lease(self.con, "tick", owner, self.clock())
-        if holder:
-            return {"busy": holder}
+        with self.lease() as holder:
+            if holder:
+                return {"busy": holder}
+            stop = threading.Event()
+            renewer = self._renewer(stop)
+            try:
+                return self._tick()
+            finally:
+                stop.set()
+                if renewer:
+                    renewer.join(timeout=5)
+
+    def _renewer(self, stop: threading.Event):
+        """A single step can outlast the lease (a verify with perf runs several 15-minute commands), so while a tick
+        runs a small thread on its own connection renews the lease and the heartbeat every 30 s."""
+        files = [r["file"] for r in self.con.execute("PRAGMA database_list") if r["name"] == "main"]
+        if not files or not files[0]:
+            return None  # an in-memory DB (tests): renewal between steps is enough
+
+        def run():
+            con = db.connect(files[0])
+            while not stop.wait(30):
+                db.acquire_lease(con, "tick", self.owner, time.time())
+                db.set_control(con, "runner_heartbeat", str(time.time()))
+            con.close()
+
+        t = threading.Thread(target=run, daemon=True, name="tick-lease")
+        t.start()
+        return t
+
+    @property
+    def owner(self) -> str:
+        return f"{socket.gethostname()}:{os.getpid()}:{id(self)}"
+
+    @contextlib.contextmanager
+    def lease(self, wait_s: float = 0):
+        """Hold the line's tick lease (waiting up to wait_s for it). Yields the other holder when it is taken."""
+        deadline = time.time() + wait_s
+        while True:
+            holder = db.acquire_lease(self.con, "tick", self.owner, self.clock())
+            if not holder or time.time() >= deadline:
+                break
+            time.sleep(0.5)
         try:
-            return self._tick()
+            yield holder
         finally:
-            db.release_lease(self.con, "tick", owner)
+            if not holder:
+                db.release_lease(self.con, "tick", self.owner)
+
+    def alive(self) -> None:
+        """During a long tick (a Docker build takes minutes): renew the lease and show the runner is alive."""
+        db.acquire_lease(self.con, "tick", self.owner, self.clock())
+        db.set_control(self.con, "runner_heartbeat", str(time.time()))
 
     def _tick(self) -> dict:
         delay = float(db.get_control(self.con, "step_delay", "0") or 0)  # demo pacing; 0 in normal runs
@@ -109,6 +156,7 @@ class Orchestrator(BuildHandlers):
             if self.bp.states[row["state"]].terminal:
                 continue
             for _ in range(MAX_STEPS_PER_TICK):
+                self.alive()
                 before = self.ticket(row["key"]).state
                 try:
                     self.step(row["key"])
@@ -127,6 +175,7 @@ class Orchestrator(BuildHandlers):
                 if self.ticket(row["key"]).state == before:
                     break
                 advanced += 1
+                self.alive()
                 if delay:
                     time.sleep(delay)
         return {"new": new, "advanced": advanced}
@@ -335,8 +384,19 @@ class Orchestrator(BuildHandlers):
         return cur.lastrowid
 
     def handoff(self, key: str, by: str = "operator") -> Path:
-        """Hand the ticket to a person in its worktree: write the handoff files, park it in `handed-off`."""
+        """Hand the ticket to a person in its worktree: write the handoff files, park it in `handed-off`. Only once
+        there is a plan (there is nothing to build before it), and under the tick lease so the runner isn't mid-step
+        on this ticket."""
         t = self.ticket(key)
+        if not t.plan_json or t.state in HUMAN_WAIT_STATES or self.bp.states[t.state].terminal:
+            raise ValueError(f"{key} is at {t.state}: hand off once it has an approved plan and is building")
+        with self.lease(wait_s=60) as holder:
+            if holder:
+                raise ValueError(f"the runner ({holder}) is working on the line; try again in a moment")
+            return self._handoff(self.ticket(key), by)
+
+    def _handoff(self, t: Ticket, by: str) -> Path:
+        key = t.key
         path, _ = self.ensure_workspace(t)
         self.runner.release(t.key)
         d = path / HANDOFF_DIR
@@ -380,6 +440,12 @@ class Orchestrator(BuildHandlers):
 
     def resume_handoff(self, key: str) -> str:
         """Back from a person: their notes become operator notes; their changes go to verify as the change."""
+        with self.lease(wait_s=60) as holder:
+            if holder:
+                raise ValueError(f"the runner ({holder}) is working on the line; try again in a moment")
+            return self._resume_handoff(key)
+
+    def _resume_handoff(self, key: str) -> str:
         t = self.ticket(key)
         if t.state != "handed-off":
             raise ValueError(f"{key} is {t.state}, not handed-off")

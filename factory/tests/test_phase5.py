@@ -226,3 +226,67 @@ def test_operator_start_by_key_and_by_title(line):
     line.tick()
     sources = {r["key"]: json.loads(r["flags_json"])["source"] for r in line.con.execute("SELECT * FROM tickets")}
     assert sources == {"FACT-1": "console", "FACT-2": "cli"}
+
+
+def test_a_ticket_key_cannot_climb_out_of_runs(build_line):
+    line = build_line({("dev", "implement"): [dev(SUB)]})
+    key = drive(line, answer="1. a\n2. b")
+    path = line.f.path(line.f.spec.paths.state_db)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    line.con.execute(f"VACUUM INTO '{path}'")
+    api = TestClient(create_app(line.f.root))
+    for bad in ("..", "%2E%2E", "..%2F", "NOPE-1"):
+        r = api.get(f"/api/tickets/{bad}/artifact", params={"path": "factory.yaml"})
+        assert "self_improvement" not in r.text, bad  # never the definition, however the key is spelled
+        assert r.status_code == 404 or r.headers["content-type"].startswith("text/html"), bad  # 404 or the UI shell
+        assert "self_improvement" not in api.get(f"/api/tickets/{bad}/runs/x/1").text, bad
+    assert api.get(f"/api/tickets/{key}/runs/../../1").status_code == 404
+    assert api.get(f"/api/tickets/{key}/artifact", params={"path": "report.md"}).status_code == 200
+
+
+def test_a_long_tick_keeps_its_lease_and_the_runner_looks_alive(line):
+    key = line.ticket()
+    real_step = line.orch.step
+
+    def slow_step(k):  # 10 minutes a step: three steps outlast the 15-minute lease within one tick
+        line.clock.advance(10 / 60)
+        real_step(k)
+
+    line.orch.step = slow_step
+    seen = {}
+
+    def spy(*a, **kw):
+        seen["holder"] = db.acquire_lease(line.con, "tick", "intruder:9", line.clock())
+
+    line.orch.h_awaiting_creator = lambda t: spy()
+    db.set_control(line.con, "runner_heartbeat", "0")
+    line.tick()
+    assert seen["holder"] == line.orch.owner  # still ours after 18+ minutes: a stray `factory tick` can't take over
+    assert float(db.get_control(line.con, "runner_heartbeat")) > 0
+    assert line.state(key) == "awaiting-creator"
+
+
+def test_handoff_is_refused_before_there_is_a_plan(line):
+    key = line.ticket()
+    line.tick()
+    import pytest
+
+    with pytest.raises(ValueError, match="approved plan"):
+        line.orch.handoff(key)
+    assert line.state(key) == "awaiting-creator"
+
+
+def test_demo_pacing_never_sticks(factory_root):
+    from swfactory.cli import main
+    from swfactory.config import load_factory
+
+    f = load_factory(factory_root)
+    con = db.connect(f.path(f.spec.paths.state_db))
+    db.set_control(con, "step_delay", "1.2")  # left behind by a demo run
+    db.set_control(con, "stop", "1")
+    con.execute("UPDATE control SET value = '1' WHERE key = 'stop'")
+    import swfactory.cli as cli
+
+    cli.run_loop = lambda *a, **k: None  # don't actually loop
+    assert main(["--root", str(factory_root), "run"]) == 0
+    assert db.get_control(con, "step_delay") == "0"

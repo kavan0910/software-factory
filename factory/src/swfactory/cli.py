@@ -139,8 +139,7 @@ def run_loop(orch: Orchestrator, interval_s: float, stopping: dict, log=print) -
 def cmd_run(args) -> int:
     orch = _orch(args)
     interval = (args.interval or orch.f.spec.tracker.poll_minutes) * 60
-    if args.step_delay is not None:
-        db.set_control(orch.con, "step_delay", str(args.step_delay))
+    db.set_control(orch.con, "step_delay", str(args.step_delay or 0))  # every start sets it: pacing never sticks
     stopping = {"now": False}
     signal.signal(signal.SIGINT, lambda *_: stopping.update(now=True))
     signal.signal(signal.SIGTERM, lambda *_: stopping.update(now=True))
@@ -503,7 +502,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("tick").set_defaults(fn=cmd_tick)
     r = sub.add_parser("run")
     r.add_argument("--interval", type=float, help="minutes between polls")
-    r.add_argument("--step-delay", type=float, help="seconds between state changes (demo pacing; 0 = off)")
+    r.add_argument("--step-delay", type=float, default=0, help="seconds between state changes (demo pacing; 0 = off)")
     r.set_defaults(fn=cmd_run)
     st = sub.add_parser("status")
     st.add_argument("key", nargs="?")
@@ -599,7 +598,7 @@ def main(argv: list[str] | None = None) -> int:
     co = sub.add_parser("console", help="the local console at http://127.0.0.1:8787")
     co.add_argument("--port", type=int, default=8787)
     co.add_argument("--run", action="store_true", help="also run the line (the one runner) in this process")
-    co.add_argument("--step-delay", type=float, default=None, help="seconds between state changes (demo pacing)")
+    co.add_argument("--step-delay", type=float, default=0, help="seconds between state changes (demo pacing)")
     co.set_defaults(fn=cmd_console)
 
     args = p.parse_args(argv)

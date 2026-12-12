@@ -274,10 +274,20 @@ def create_app(root: str | Path = ".", port: int = 8787) -> FastAPI:
             "artifacts": artifacts,
         }
 
+    def ticket_dir(key: str) -> Path:
+        """runs/<key>, only for a ticket the factory knows, and only when it really sits under runs/."""
+        if not con.execute("SELECT 1 FROM tickets WHERE key = ?", (key,)).fetchone():
+            raise HTTPException(404, "not found")
+        d = (runs_root / key).resolve()
+        if d.parent != runs_root.resolve():
+            raise HTTPException(404, "not found")
+        return d
+
     @app.get("/api/tickets/{key}/runs/{agent}/{attempt}")
     def run_record(key: str, agent: str, attempt: int):
-        d = runs_root / key / agent / str(attempt)
-        if not d.resolve().is_relative_to(runs_root.resolve()) or not d.is_dir():
+        base = ticket_dir(key)
+        d = (base / agent / str(attempt)).resolve()
+        if base not in d.parents or not d.is_dir():
             raise HTTPException(404, "no such run")
         out = {}
         for name in ("input.json", "output.json", "output.invalid.json", "usage.json", "error.txt"):
@@ -292,7 +302,7 @@ def create_app(root: str | Path = ".", port: int = 8787) -> FastAPI:
 
     @app.get("/api/tickets/{key}/artifact")
     def artifact(key: str, path: str):
-        return {"path": path, "text": _text(_guard(runs_root / key, path))}
+        return {"path": path, "text": _text(_guard(ticket_dir(key), path))}
 
     # ------------------------------------------------------------------ the line
 
@@ -546,8 +556,7 @@ def serve(root: str | Path = ".", port: int = 8787, run: bool = False, step_dela
 
         f = load_factory(root)
         rcon = db.connect(f.path(f.spec.paths.state_db))  # the runner's own connection
-        if step_delay is not None:
-            db.set_control(rcon, "step_delay", str(step_delay))
+        db.set_control(rcon, "step_delay", str(step_delay or 0))  # every start sets it: demo pacing never sticks
         orch = Orchestrator(f, rcon, make_tracker(f), make_harness(f), notify=notify_macos)
         stopping = {"now": False}
 
