@@ -230,7 +230,7 @@ def rehearse(root: Path, inst: Path, source_url: str, log=print) -> dict:
     mark("ticket created", key=key)
     d.to(key, ("awaiting-creator",), answer=False)
     q = [c.body for c in orch.tracker.comments(key) if c.author == f.spec.tracker.bot]
-    mark("questions posted", questions=len(re.findall(r"(?m)^\\s*\\d+\\.", q[-1])) if q else 0)
+    mark("questions posted", questions=len(re.findall(r"(?m)^\s*\d+\.", q[-1])) if q else 0)
     d.to(key, ("awaiting-approval",))
     mark("spec posted")
     d.to(key, ("awaiting-plan-approval",))
