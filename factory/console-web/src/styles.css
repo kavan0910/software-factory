@@ -78,7 +78,8 @@ button, input, textarea, select { font: inherit; color: inherit; }
   padding: 12px var(--page); border-bottom: 1px solid var(--hair);
   background: rgba(11, 14, 14, 0.82); backdrop-filter: blur(10px);
 }
-.topbar .spacer { flex: 1; }
+.topbar .status { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0; }
+.topbar .actions { margin-left: auto; display: flex; gap: 8px; }
 .content { width: 100%; max-width: 1480px; margin: 0 auto; padding: 28px var(--page) 64px; }
 @media (min-width: 1900px) { .content { max-width: 1760px; } body { font-size: 15px; } }
 @media (min-width: 2300px) { .content { max-width: 2080px; } }
@@ -148,7 +149,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
 @media (max-width: 1100px) { .span-8, .span-7, .span-6, .span-5, .span-4 { grid-column: span 12; } .span-3 { grid-column: span 6; } }
 @media (max-width: 560px) { .span-3 { grid-column: span 12; } }
 
-.stat .v { font-family: var(--mono); font-size: clamp(24px, 2vw, 32px); letter-spacing: -0.03em; line-height: 1.1; }
+.stat .v { font-family: var(--sans); font-variant-numeric: tabular-nums; font-weight: 500; font-size: clamp(26px, 2vw, 34px); letter-spacing: -0.02em; line-height: 1.1; }
 .stat .k { color: var(--text-2); font-size: 13px; margin-top: 4px; }
 .stat .s { color: var(--text-3); font-size: 12px; margin-top: 2px; }
 .muted { color: var(--text-2); } .faint { color: var(--text-3); }
@@ -230,7 +231,7 @@ pre.block {
 .legend { display: flex; gap: 18px; flex-wrap: wrap; color: var(--text-2); font-size: 12.5px; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .legend i { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--line); }
-.legend i.person { border-color: var(--person); } .legend i.unbuilt { border-color: var(--hair-strong); }
+.legend i.person { border-color: var(--person); border-style: dashed; } .legend i.unbuilt { border-color: var(--hair-strong); }
 
 /* ---------------------------------------------------------------- runs */
 
@@ -343,10 +344,20 @@ pre.block.code { white-space: pre; overflow-wrap: normal; }
 @media (max-width: 860px) {
   .scroll-hint { display: block; }
   .map-card { -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); }
-  .topbar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 8px; }
-  .topbar .spacer { display: none; }
+  .topbar { flex-direction: column; align-items: stretch; gap: 10px; }
+  .topbar .status { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent); mask-image: linear-gradient(90deg, #000 88%, transparent); }
+  .topbar .actions { margin-left: 0; } .topbar .actions .btn { flex: 1; }
+  .chip { min-height: 32px; }
   .nav { -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); }
   .btn, .btn.small, .tabs button { min-height: 44px; }
   .grid.stats .span-3 { grid-column: span 6; }
   .head { margin-bottom: 16px; }
 }
+
+/* ---------------------------------------------------------------- round-3 review fixes */
+.run-title { text-wrap: pretty; }
+.card .viz-root { background: transparent; padding: 0; }
+pre.block.code { background: transparent; border: 0; border-top: 1px solid var(--hair); border-radius: 0; padding: 14px 0;
+  -webkit-mask-image: linear-gradient(90deg, #000 94%, transparent); mask-image: linear-gradient(90deg, #000 94%, transparent); }
+.banner { margin: 0; padding: 10px var(--page); background: var(--person-soft); border-bottom: 1px solid rgba(242, 183, 74, 0.35); color: var(--text); font-size: 13.5px; }
+.banner b { color: var(--person); font-weight: 600; }

@@ -101,7 +101,7 @@ function Productivity({ m }: { m: Metrics }) {
           <table>
             <thead><tr><th>Ticket</th><th>Station</th><th className="num">Questions</th><th className="num">Rework loops</th><th className="num">Cost</th><th>Merged</th></tr></thead>
             <tbody>{m.by_ticket.map((t) => (
-              <tr key={t.key}><td className="mono">{t.key}</td><td>{t.state.replace(/-/g, " ")}</td><td className="num">{t.questions}</td><td className="num">{t.rework}</td><td className="num">{usd(t.cost, 3)}</td><td>{t.merged ? <span className="chip pass">✓ merged</span> : <span className="faint">no</span>}</td></tr>
+              <tr key={t.key}><td className="mono">{t.key}</td><td>{t.state.replace(/-/g, " ")}</td><td className="num">{t.questions}</td><td className="num">{t.rework}</td><td className="num">{usd(t.cost, 3)}</td><td>{t.merged ? <span className="chip pass">✓ merged</span> : <span className="faint" aria-label="not merged">–</span>}</td></tr>
             ))}</tbody>
           </table>
         </div>

@@ -353,7 +353,7 @@ class FakeHarness:
             if q and ans:
                 lessons.append(
                     {
-                        "text": f"{creator} answered '{q.rstrip('?')}?' with: {ans}"[:240],
+                        "text": f"{creator} answered “{q.rstrip('?')}?”: {ans}"[:240],
                         "kind": "clarify",
                         "scope": "creator",
                         "question": q,

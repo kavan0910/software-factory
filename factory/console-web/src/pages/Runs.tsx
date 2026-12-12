@@ -51,7 +51,7 @@ export function Runs({ version, go, selected, toast, now }: { version?: string; 
                     >
                       <td>
                         <div><span className="mono" style={{ fontWeight: 500 }}>{r.key}</span> <span className="faint" style={{ fontSize: 12.5 }}>via {r.source}</span></div>
-                        <div className="muted" style={{ fontSize: 13, overflowWrap: "anywhere" }}>{r.title}</div>
+                        <div className="muted run-title" style={{ fontSize: 13, overflowWrap: "anywhere" }}>{r.title}</div>
                       </td>
                       <td><StateChip state={r.state} human={r.human} terminal={r.terminal} paused={r.paused} />
                         {r.pr && <div style={{ marginTop: 6, fontSize: 12.5 }}><a href={r.pr.url} target="_blank" rel="noreferrer">PR #{r.pr.number}{r.draft ? " (draft)" : ""}</a></div>}
@@ -111,7 +111,7 @@ function TicketDetail({ ticketKey, version, toast, now }: { ticketKey: string; v
         <dt>Creator</dt><dd>{d.creator}</dd>
         <dt>Spent</dt><dd className="mono">{usd(d.cost_usd, 3)}</dd>
         {pr && (<><dt>Pull request</dt><dd><a href={pr.url} target="_blank" rel="noreferrer">#{pr.number}</a>{d.flags.draft ? " (draft)" : ""}</dd></>)}
-        {d.flags.clarify_level && (<><dt>Clarification</dt><dd><span className="mono">{d.flags.clarify_level}</span> · {d.flags.clarify_reason}</dd></>)}
+        {d.flags.clarify_level && (<><dt>Clarification</dt><dd><span className="mono">{d.flags.clarify_level}</span> · {tidy(d.flags.clarify_reason)}</dd></>)}
       </dl>
 
       <Actions d={d} toast={toast} reload={reload} />

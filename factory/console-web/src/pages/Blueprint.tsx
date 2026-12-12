@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ago, clock, label, tidy, useLive, usd, type TicketRow } from "../api";
 import type { Go } from "../App";
 
@@ -16,8 +16,8 @@ const MIN_W = 900;
 const PADX = 64;
 const PADR = 150; // room for the U-turn between the rows
 const ROW1 = 196; // headroom for 3 tokens and a "+n more" above a station (62 + 3 x 34 + margin)
-const ROW2 = 406;
-const GLOBAL_Y = 566;
+const ROW2 = 376;
+const GLOBAL_Y = 526;
 const TOKEN_W = 92;
 const STACK = 3; // tokens shown per station; more collapse into "+n"
 
@@ -39,24 +39,37 @@ function place(bp: BP, W: number) {
   return { pos, perRow };
 }
 
-function useWidth<T extends HTMLElement>() {
-  const ref = useRef<T>(null);
+/** A callback ref: the card mounts only after the blueprint has loaded, so an effect on mount would miss it. */
+function useWidth() {
   const [w, setW] = useState(0);
-  useEffect(() => {
-    if (!ref.current) return;
-    const ro = new ResizeObserver(([e]) => setW(Math.round(e.contentRect.width)));
-    ro.observe(ref.current);
-    return () => ro.disconnect();
+  const ro = useRef<ResizeObserver | null>(null);
+  const ref = useCallback((el: HTMLElement | null) => {
+    ro.current?.disconnect();
+    if (!el) return;
+    ro.current = new ResizeObserver(([e]) => setW(Math.round(e.contentRect.width)));
+    ro.current.observe(el);
   }, []);
   return { ref, w };
 }
+
+/** The line draws itself once per browser session; after that it is simply there (no repeat motion). */
+function drawOnce(): boolean {
+  try {
+    if (sessionStorage.getItem("line-drawn")) return false;
+    sessionStorage.setItem("line-drawn", "1");
+  } catch {
+    /* private mode: draw */
+  }
+  return true;
+}
+const DRAW = drawOnce();
 
 export function Blueprint({ version, go, now }: { version?: string; go: Go; now?: number }) {
   const { data: bp, error } = useLive<BP>("/api/blueprint", version);
   const { data: tickets } = useLive<TicketRow[]>("/api/tickets", version);
   const seen = useRef<Set<number>>(new Set());
   const [fresh, setFresh] = useState<Set<number>>(new Set());
-  const { ref, w } = useWidth<HTMLDivElement>();
+  const { ref, w } = useWidth();
 
   useEffect(() => {
     if (!bp) return;
@@ -71,7 +84,7 @@ export function Blueprint({ version, go, now }: { version?: string; go: Go; now?
   if (!bp || !geo) return <div className="empty">Reading stages/blueprint.yaml…</div>;
 
   const active = (tickets ?? []).filter((t) => !t.terminal);
-  const waiting = active.filter((t) => t.human).sort((a, b) => b.updated_at - a.updated_at);
+  const waiting = active.filter((t) => t.human).sort((a, b) => a.updated_at - b.updated_at); // longest wait first
   const lastMove = bp.recent[0];
   const spent = (tickets ?? []).reduce((a, t) => a + t.cost_usd, 0);
   const merged = (tickets ?? []).filter((t) => ["merged", "monitor", "done"].includes(t.state)).length;
@@ -170,28 +183,33 @@ function LineMap({ bp, geo, W, go, fresh }: { bp: BP; geo: ReturnType<typeof pla
 
   const tokens: { key: string; title: string; paused: boolean; state: string; x: number; y: number }[] = [];
   const more: { state: string; n: number; x: number; y: number; keys: string[] }[] = [];
-  let lowest = GLOBAL_Y + 40;
+  let lowest = GLOBAL_Y + 44;
   for (const [state, list] of Object.entries(bp.tickets)) {
     const p = pos[state];
     if (!p) continue;
-    // The global row sits under a divider, so its tickets hang below the station; on the line they ride above it.
-    const at = (i: number) => (p.row === 2 ? p.y + 46 + i * 34 : p.y - 62 - i * 34);
-    list.slice(0, STACK).forEach((t, i) => tokens.push({ ...t, state, x: p.x - TOKEN_W / 2, y: at(i) }));
+    // On the line, tickets ride above their station (newest arrival nearest the line, so a moving ticket stays in
+    // view); on the global row under the divider the first sits beside the station and the rest hang below it.
+    const g = p.row === 2;
+    const xy = (i: number) =>
+      g
+        ? { x: i === 0 ? p.x + 18 : p.x - TOKEN_W / 2, y: i === 0 ? p.y - 14 : p.y + 46 + (i - 1) * 34 }
+        : { x: p.x - TOKEN_W / 2, y: p.y - 62 - i * 34 };
+    list.slice(0, STACK).forEach((t, i) => tokens.push({ ...t, state, ...xy(i) }));
     if (list.length > STACK)
-      more.push({ state, n: list.length - STACK, x: p.x - TOKEN_W / 2, y: at(STACK), keys: list.slice(STACK).map((t) => t.key) });
-    if (p.row === 2) lowest = Math.max(lowest, at(Math.min(list.length, STACK + 1) - 1) + 40);
+      more.push({ state, n: list.length - STACK, ...xy(STACK), keys: list.slice(STACK).map((t) => t.key) });
+    if (g) lowest = Math.max(lowest, xy(Math.min(list.length, STACK + 1) - 1).y + 40);
   }
   const H = lowest + 12;
 
   return (
     <svg className="line-map" width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="group" aria-label="The blueprint as a line: stations and the tickets at them">
       <path d={track} className="track" />
-      <path d={track} className="track drawn" style={{ ["--len" as string]: len }} />
+      {DRAW && <path d={track} className="track drawn" style={{ ["--len" as string]: len }} />}
       {branches.map((t, i) => (
         <path key={i} className="branch" d={`M ${pos[t.from].x} ${pos[t.from].y + 46} L ${pos[t.to].x} ${pos[t.to].y - 12}`} />
       ))}
-      <text className="row-label" x={PADX - 20} y={GLOBAL_Y - 84}>From any station, when needed</text>
-      <line x1={PADX - 20} x2={W - PADR + 70} y1={GLOBAL_Y - 70} y2={GLOBAL_Y - 70} stroke="var(--hair)" />
+      <text className="row-label" x={PADX - 20} y={GLOBAL_Y - 62}>From any station, when needed</text>
+      <line x1={PADX - 20} x2={W - PADR + 70} y1={GLOBAL_Y - 50} y2={GLOBAL_Y - 50} stroke="var(--hair)" />
 
       {Object.entries(pos).map(([id, p]) => {
         const s = bp.states[id];

@@ -84,6 +84,7 @@ export default function App() {
       </aside>
       <div className="main">
         <header className="topbar">
+          <div className="status">
           <Runner state={state} error={error} />
           {state && <LineChip state={state} />}
           {state?.held.length ? <HoldChip held={state.held} onDone={setToast} /> : null}
@@ -92,14 +93,22 @@ export default function App() {
               Scripted model
             </span>
           )}
-          <span className="spacer" />
+          </div>
+          <div className="actions">
           <LineToggle state={state} onDone={setToast} />
           <button className={`btn${state?.waiting.length ? "" : " primary"}`} onClick={() => startRef.current?.showModal()}
             title={state?.waiting.length ? `${state.waiting.length} tickets wait on a person first` : undefined}>
             <Icon d="M12 5v14M5 12h14" size={16} />
             Start a ticket
           </button>
+          </div>
         </header>
+        {state && !state.runner.alive && (
+          <div className="banner" role="status">
+            <b>The runner is stopped</b>, so nothing on the line moves. Start it in a terminal with{" "}
+            <code>factory run</code>, or run the console with <code>factory console --run</code>.
+          </div>
+        )}
         <main className="content" id="main" aria-label={current.name}>
           {page === "blueprint" && <Blueprint version={v} go={go} now={state?.now} />}
           {page === "runs" && <Runs version={v} go={go} selected={ticket} toast={setToast} now={state?.now} />}

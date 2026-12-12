@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 /** Run-store notes are machine-written ("1 questions"); tidy them for people without rewriting the record. */
-export const tidy = (why: string) => why.replace(/\b1 questions\b/g, "1 question");
+export const tidy = (why: string) =>
+  why
+    .replace(/\b1 questions\b/g, "1 question")
+    .replace("fresh context or a hard trigger: ask", "asks everything: new to this creator, repo or work type, or a hard trigger")
+    .replace(/'([^']+?)' with: /g, "“$1”: ")
+    .replace(/'([^']+?)'/g, "“$1”");
 
 export type LineState = {
   version: string;

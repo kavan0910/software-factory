@@ -1,4 +1,4 @@
-import { ago, useLive } from "../api";
+import { ago, tidy, useLive } from "../api";
 import type { Go } from "../App";
 
 type Data = {
@@ -84,7 +84,7 @@ export function Scorers({ version, go }: { version?: string; go: Go }) {
               {data.lessons.slice(0, 8).map((l) => (
                 <li key={l.id}>
                   <span className="t">L{l.id}</span>
-                  <span>{l.text} <span className={`chip ${l.status === "live" ? "pass" : l.status === "retired" ? "quiet" : "person"}`}>{l.status}</span>
+                  <span>{tidy(l.text)} <span className={`chip ${l.status === "live" ? "pass" : l.status === "retired" ? "quiet" : "person"}`}>{l.status}</span>
                     <span className="why">{l.kind} · {l.creator ?? l.repo ?? "global"} · helped {l.helped}, served {l.used}</span></span>
                 </li>
               ))}

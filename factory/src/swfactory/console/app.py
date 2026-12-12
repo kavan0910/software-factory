@@ -317,7 +317,11 @@ def create_app(root: str | Path = ".", port: int = 8787) -> FastAPI:
         bp = f.blueprint
         lay = layout(f)
         counts: dict[str, list[dict]] = {}
-        for r in con.execute("SELECT key, title, state, paused FROM tickets"):
+        for r in con.execute(
+            "SELECT t.key, t.title, t.state, t.paused FROM tickets t LEFT JOIN"
+            " (SELECT ticket, MAX(at) AS moved FROM transitions GROUP BY ticket) m ON m.ticket = t.key"
+            " ORDER BY m.moved DESC"
+        ):
             counts.setdefault(r["state"], []).append(
                 {"key": r["key"], "title": r["title"], "paused": bool(r["paused"])}
             )
