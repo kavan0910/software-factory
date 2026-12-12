@@ -15,3 +15,8 @@ for the thread. Limits are enforced in code (`swfactory.brevity`), not just aske
 | Reminder | one line | 120 characters |
 
 Questions are neutral and open. Options, when offered, are shuffled and none is marked as recommended.
+
+## Learned rule (2026-12-12, improver)
+
+- Ask each question in one sentence of at most 20 words. Start with the question itself: no preamble such as 'Just to confirm' or 'I would love to understand', and no hint at the answer.
+  Evidence: 1 run(s) scored below 0.8 on Verbosity (FACT-3).
