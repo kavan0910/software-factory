@@ -1,0 +1,24 @@
+# CI-native mode (R6.9): run a factory station headless in GitHub Actions. Copy to .github/workflows/ in a repo the
+# factory builds. This template runs the verify station for a ticket whose branch is pushed; the run store
+# (transcripts, usage, verify-N.json) is uploaded as an artifact so it can be imported into the local store.
+# Limit (POC): the ticket's state lives on the operator's machine, so the job needs that state DB (ci-state.db) as an
+# input first; that hand-off is not built. The fake model needs no secret; a real one needs ANTHROPIC_API_KEY.
+name: factory-verify
+on:
+  workflow_dispatch:
+    inputs:
+      ticket: { description: "Ticket key (e.g. FACT-12)", required: true }
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: kavan0910/software-factory, path: software-factory }
+      - uses: astral-sh/setup-uv@v6
+      - name: factory exec verify
+        working-directory: software-factory/factory
+        run: |
+          uv sync
+          uv run factory exec verify --ticket "${{ inputs.ticket }}" --state ci-state.db --runs ci-runs
+      - uses: actions/upload-artifact@v4
+        with: { name: factory-runs, path: software-factory/factory/ci-runs }

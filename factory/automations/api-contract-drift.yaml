@@ -1,0 +1,11 @@
+# Nightly: the API the code serves (its OpenAPI document) must match the committed contract in docs/openapi.json.
+# A drift (or no committed contract) files a ticket with the differences.
+name: api-contract-drift
+title: API contract drift
+desc: The OpenAPI document the backend serves differs from the committed contract (docs/openapi.json).
+repo: pilot-tasktracker
+enabled: false
+kind: check
+every_h: 24
+run: ["cd backend && PYTHONPATH=. uv run python ../{scripts}/api_contract.py ../docs/openapi.json"]
+issue_type: Task

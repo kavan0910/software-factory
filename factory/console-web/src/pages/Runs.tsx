@@ -370,6 +370,53 @@ function Block({ title, text }: { title?: string; text?: string }) {
   );
 }
 
+type Version = { kind: string; version: number; owner: string; body: string; created_at: number;
+  comments: { id: number; line: number | null; type: string; body: string; by: string; read_at: number | null; read_by: string | null }[] };
+
+function Versioned({ d }: { d: Detail }) {
+  const [vs, setVs] = useState<Version[] | null>(null);
+  const [sel, setSel] = useState<string | null>(null);
+  const [line, setLine] = useState<number | null>(null);
+  const [type, setType] = useState("change");
+  const [text, setText] = useState("");
+  const [msg, setMsg] = useState<string | null>(null);
+  const load = () => get<Version[]>(`/api/tickets/${d.key}/versions`).then(setVs, () => setVs([]));
+  useEffect(() => { load(); }, [d.key, d.state]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!vs || !vs.length) return null;
+  const cur = vs.find((v) => `${v.kind} v${v.version}` === sel) ?? vs[vs.length - 1];
+  return (
+    <div className="card" aria-label="Versioned artifacts">
+      <div className="muted" style={{ fontSize: 13, marginBottom: 6 }}>Versioned artifacts. Pick a line to comment; the owning agent ({cur.owner}) reads it at its next turn, and a change or blocker on a waiting spec or plan revises it.</div>
+      <div className="tabs" role="tablist">
+        {vs.map((v) => { const id = `${v.kind} v${v.version}`; return <button key={id} role="tab" aria-selected={v === cur} onClick={() => { setSel(id); setLine(null); }}>{id}{v.comments.length ? ` · ${v.comments.length}` : ""}</button>; })}
+      </div>
+      <ol className="mono" style={{ fontSize: 12.5, paddingLeft: 36, margin: "8px 0" }}>
+        {cur.body.split("\n").map((ln, i) => (
+          <li key={i} onClick={() => setLine(i + 1)} style={{ cursor: "pointer", background: line === i + 1 ? "var(--line-soft, rgba(127,127,127,.15))" : undefined, whiteSpace: "pre-wrap" }}>
+            {ln || " "}
+            {cur.comments.filter((c) => c.line === i + 1).map((c) => <div key={c.id} className="muted" style={{ fontFamily: "inherit" }}>↳ {c.type} by {c.by}: {c.body}{c.read_by ? ` (read by ${c.read_by})` : ""}</div>)}
+          </li>
+        ))}
+      </ol>
+      <form style={{ display: "flex", gap: 8, flexWrap: "wrap" }} onSubmit={async (e) => {
+        e.preventDefault();
+        try {
+          await post(`/api/tickets/${d.key}/artifacts/${cur.kind}/${cur.version}/comments`, { line, type, body: text });
+          setText(""); setMsg("Comment sent"); load();
+        } catch (err) { setMsg(String(err).replace(/^Error: /, "")); }
+      }}>
+        <select aria-label="Comment type" value={type} onChange={(e) => setType(e.target.value)}>
+          <option value="change">change</option><option value="question">question</option><option value="blocker">blocker</option>
+        </select>
+        <input type="text" aria-label="Comment" value={text} onChange={(e) => setText(e.target.value)} style={{ flex: "1 1 280px" }}
+          placeholder={line ? `On line ${line}` : "On the whole artifact (or click a line)"} />
+        <button className="btn small" disabled={!text.trim()}>Comment</button>
+        {msg && <span className="muted" role="status">{msg}</span>}
+      </form>
+    </div>
+  );
+}
+
 function Artifacts({ d }: { d: Detail }) {
   const [path, setPath] = useState<string | null>(d.artifacts.includes("report.md") ? "report.md" : d.artifacts[0] ?? null);
   const [text, setText] = useState<string | null>(null);
@@ -381,6 +428,7 @@ function Artifacts({ d }: { d: Detail }) {
   if (!d.artifacts.length && !d.spec) return <p className="muted">No artifacts yet: the spec, plan, diff and report appear as the ticket moves.</p>;
   return (
     <div style={{ display: "grid", gap: 12 }}>
+      <Versioned d={d} />
       {d.spec && (
         <div>
           <div className="muted" style={{ fontSize: 13, marginBottom: 6 }}>Spec</div>

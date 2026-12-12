@@ -365,6 +365,46 @@ CREATE TABLE IF NOT EXISTS incidents (
   evidence_json TEXT NOT NULL DEFAULT '{}',
   postmortem TEXT
 );
+CREATE TABLE IF NOT EXISTS recipes (
+  name TEXT PRIMARY KEY,
+  status TEXT NOT NULL DEFAULT 'active',    -- active | retired
+  retired_reason TEXT,
+  last_run_at REAL,
+  runs INTEGER NOT NULL DEFAULT 0,
+  closed_streak INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS recipe_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  recipe TEXT NOT NULL,
+  at REAL NOT NULL,
+  outcome TEXT NOT NULL,          -- nothing | filed | check-failed | check-passed | skipped | error
+  ticket TEXT,
+  detail TEXT NOT NULL DEFAULT '',
+  settled TEXT                    -- merged | closed, for filed chores
+);
+CREATE INDEX IF NOT EXISTS recipe_runs_ticket ON recipe_runs(ticket);
+CREATE TABLE IF NOT EXISTS artifacts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ticket TEXT NOT NULL,
+  kind TEXT NOT NULL,             -- spec | plan | report | postmortem
+  version INTEGER NOT NULL,
+  body TEXT NOT NULL,
+  created_at REAL NOT NULL,
+  UNIQUE (ticket, kind, version)
+);
+CREATE TABLE IF NOT EXISTS artifact_comments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ticket TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  line INTEGER,
+  type TEXT NOT NULL,             -- question | change | blocker
+  body TEXT NOT NULL,
+  by TEXT NOT NULL,
+  at REAL NOT NULL,
+  read_at REAL,
+  read_by TEXT
+);
 """
 
 

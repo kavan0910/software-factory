@@ -213,6 +213,41 @@ class Operator:
             )
         return out
 
+    def recipes(self) -> list[dict]:
+        from . import recipes
+
+        return recipes.status(self.f, self.con)
+
+    def recipe_set(self, name: str, active: bool) -> dict:
+        if name not in self.f.recipes:
+            raise KeyError(f"no recipe {name} in {self.f.spec.automations_dir}/")
+        self.con.execute("INSERT OR IGNORE INTO recipes (name) VALUES (?)", (name,))
+        self.con.execute(
+            "UPDATE recipes SET status = ?, retired_reason = ? WHERE name = ?",
+            ("active" if active else "retired", None if active else "retired by a person", name),
+        )
+        if active:  # a fresh start: earlier closed PRs no longer count against it
+            self.con.execute(
+                "UPDATE recipe_runs SET settled = 'acknowledged' WHERE recipe = ? AND settled = 'closed'", (name,)
+            )
+        return {"ok": True, "recipe": name, "status": "active" if active else "retired"}
+
+    def artifacts(self, key: str) -> list[dict]:
+        from . import artifacts
+
+        self._ticket(key)
+        return artifacts.versions(self.con, key)
+
+    def comment_artifact(
+        self, key: str, kind: str, version: int, line: int | None, type_: str, body: str, by: str = "operator"
+    ) -> dict:
+        from . import artifacts
+
+        self._ticket(key)
+        r = artifacts.comment(self.con, key, kind, version, line, type_, body, by, self.clock())
+        self.wake()
+        return r
+
     def charters(self) -> list[dict]:
         from . import charters
 

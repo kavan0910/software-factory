@@ -114,6 +114,21 @@ def build_server(root: str | Path = ".") -> MCPServer:
             return out({"ok": False, "error": str(e)})
 
     @server.tool()
+    def recipes() -> str:
+        """Automation recipes (the chore lane): each recipe, its schedule, enabled or retired, and its last runs."""
+        return out(ops.recipes())
+
+    @server.tool()
+    def comment_artifact(key: str, kind: str, version: int, comment: str, type: str = "change", line: int = 0) -> str:
+        """Comment on a ticket's artifact (kind: spec, plan, report, postmortem; type: question, change, blocker),
+        optionally on a line. It reaches the owning agent at its next turn; a change or blocker on a spec or plan
+        that waits for approval revises it."""
+        try:
+            return out(ops.comment_artifact(key, kind, version, line or None, type, comment, by="mcp"))
+        except (KeyError, ValueError) as e:
+            return out({"ok": False, "error": str(e)})
+
+    @server.tool()
     def releases() -> str:
         """Releases on staging (canary results, rolled back or released) and incidents (open, mitigated, resolved,
         with MTTR, the failing requests and the hot-fix ticket)."""

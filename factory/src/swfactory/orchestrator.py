@@ -23,6 +23,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import artifacts as A
 from . import brevity, clarify, db, scoring, trust
 from . import hooks as H
 from .build import BuildHandlers
@@ -33,6 +34,7 @@ from .harness import HarnessContext, OverBudget, run_agent
 from .harness.base import Harness
 from .lessons import Lessons
 from .missions import MissionHandlers
+from .recipes import RecipeHandlers
 from .release import ReleaseHandlers
 from .runner import DockerRunner, LocalRunner, Runner
 from .schemas import Plan, Questions, Retro, Spec, TechReview
@@ -70,7 +72,7 @@ def notify_macos(title: str, message: str) -> None:  # pragma: no cover - side e
     subprocess.run(["osascript", "-e", script], capture_output=True, timeout=5, check=False)
 
 
-class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandlers):
+class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandlers, RecipeHandlers):
     def __init__(
         self,
         factory: Factory,
@@ -160,6 +162,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         delay = float(db.get_control(self.con, "step_delay", "0") or 0)  # demo pacing; 0 in normal runs
         new = self.intake()
         self.charters_tick()  # standing goals on their heartbeat; the tickets they file are picked up next intake
+        self.recipes_tick()  # chores on their schedule (the chore lane)
         advanced = 0
         rows = self.con.execute("SELECT * FROM tickets WHERE paused = 0 ORDER BY created_at").fetchall()
         for row in rows:
@@ -236,6 +239,14 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
                     clarify_override="no-questions",
                     preapproved=f"/approve-mission on {child['parent']}",
                     mission_context=self.mission_context(child["parent"], child["child_id"]),
+                )
+            rec = self.con.execute("SELECT recipe FROM recipe_runs WHERE ticket = ?", (issue.key,)).fetchone()
+            if rec and rec["recipe"] in self.f.recipes:  # the chore lane: no questions, pre-approved, own budget
+                flags.update(
+                    chore=rec["recipe"],
+                    clarify_override="no-questions",
+                    preapproved=f"the chore lane (recipe {rec['recipe']})",
+                    budget_hard=self.f.recipes[rec["recipe"]].budget_usd,
                 )
             inc = self.con.execute("SELECT id FROM incidents WHERE hotfix_ticket = ?", (issue.key,)).fetchone()
             if inc:  # the incident lane: no questions, pre-approved scope, smaller budget; the PR review stays
@@ -545,7 +556,15 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         ).fetchall()
         if notes:  # live steering: an operator's note reaches the agent's next turn (never the tracker)
             inputs = {**inputs, "operator_notes": [f"{n['by']}: {n['note']}" for n in notes]}
+        comments = A.unread(self.con, t.key, role, stage)
+        if comments:  # comments on this agent's artifacts (R6.5), typed and anchored to a line
+            inputs = {**inputs, "artifact_comments": comments}
         out, _ = run_agent(self.ctx, ticket=t.key, role=role, stage=stage, inputs=inputs)
+        if comments:
+            A.mark_read(self.con, [c["id"] for c in comments], f"{role}/{stage}", self.clock())
+            db.event(
+                self.con, t.key, "artifact_comments_read", self.clock(), agent=role, stage=stage, comments=len(comments)
+            )
         for n in notes:
             self.con.execute(
                 "UPDATE steer_notes SET read_at = ?, read_by = ? WHERE id = ?",
@@ -963,10 +982,17 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         rec = self.f.path(self.f.spec.paths.runs) / t.key
         rec.mkdir(parents=True, exist_ok=True)
         (rec / f"spec-v{version}.json").write_text(spec.model_dump_json(indent=2))
-        self.post(self.ticket(t.key), f"spec:{version}", brevity.spec_comment(spec))
+        body = brevity.spec_comment(spec)
+        A.save(self.con, t.key, "spec", body, self.clock())
+        self.post(self.ticket(t.key), f"spec:{version}", body)
         self.transition(self.ticket(t.key), "awaiting-approval", "spec_posted", why=f"spec v{version}")
 
     def h_awaiting_approval(self, t: Ticket) -> None:
+        revise = A.pending_revisions(self.con, t.key, "spec")
+        if revise:  # a change/blocker comment on the spec artifact revises the spec
+            fb = "; ".join(f"{c['type']} on line {c['line']}: {c['body']}" if c["line"] else c["body"] for c in revise)
+            self.set_flags(t, spec_feedback=fb)
+            return self.transition(self.ticket(t.key), "spec", "feedback", why="spec artifact comments")
         replies = self.replies(t)
         if not replies and t.flags.get("preapproved"):
             by = t.flags["preapproved"]
@@ -1054,6 +1080,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         version = flags.get("plan_version", 0) + 1
         self.con.execute("UPDATE tickets SET plan_json = ? WHERE key = ?", (plan.model_dump_json(), t.key))
         self.set_flags(t, plan_version=version, plan_feedback=None, plan_gate=kind, plan_level=level)
+        A.save(self.con, t.key, "plan", A.plan_md(plan.model_dump()), self.clock())
         self.post(
             self.ticket(t.key), f"plan:{version}", brevity.plan_comment(plan, level, hours if kind == "veto" else None)
         )
@@ -1062,6 +1089,11 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
             self.approve_plan(self.ticket(t.key), by="L2 (informational)")
 
     def h_awaiting_plan_approval(self, t: Ticket) -> None:
+        revise = A.pending_revisions(self.con, t.key, "plan")
+        if revise:  # a change/blocker comment on the plan artifact: the Lead revises it with the comment in hand
+            fb = "; ".join(f"{c['type']} on line {c['line']}: {c['body']}" if c["line"] else c["body"] for c in revise)
+            self.set_flags(t, plan_feedback=fb, plan_revisions=t.flags.get("plan_revisions", 0) + 1)
+            return self.transition(self.ticket(t.key), "plan", "plan_feedback", why="plan artifact comments")
         replies = self.replies(t)
         if not replies and t.flags.get("preapproved"):
             return self.approve_plan(t, by=t.flags["preapproved"], record_trust=False)

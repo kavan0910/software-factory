@@ -582,6 +582,9 @@ class ReleaseHandlers:
         out = self.f.path(self.f.spec.paths.runs) / "incidents" / str(iid)
         out.mkdir(parents=True, exist_ok=True)
         (out / "postmortem.md").write_text(md)
+        from . import artifacts as A
+
+        A.save(self.con, t.key, "postmortem", md, now)
         (self.run_dir(t) / "postmortem.md").write_text(md)
         self.con.execute("UPDATE incidents SET postmortem = ? WHERE id = ?", (str(out / "postmortem.md"), iid))
         self.post(

@@ -1,0 +1,16 @@
+# Weekly: the Dev brings the README's API section in line with the routers (an agent recipe: no fixed commands).
+name: docs-sync
+title: Sync the README's API section with the code
+desc: The README's API list should match backend/app/routers (paths, methods, who may call them).
+repo: pilot-tasktracker
+enabled: false
+kind: change
+every_h: 168
+agent: true
+prompt: >-
+  Compare README.md's API section with the routes in backend/app/routers. Add missing endpoints, remove ones that no
+  longer exist, and correct methods and access rules. Change README.md only; keep its style. If it already matches,
+  return no edits.
+paths: [README.md]
+issue_type: Task
+budget_usd: 3

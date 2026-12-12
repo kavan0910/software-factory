@@ -14,6 +14,7 @@ import posixpath
 import re
 from pathlib import Path
 
+from . import artifacts as A
 from . import clarify, db, trust
 from . import report as reports
 from . import sealed as S
@@ -238,6 +239,25 @@ class BuildHandlers:
         }
         if t.flags.get("evidence"):
             inputs["failing_evidence"] = t.flags["evidence"]  # only what failed, never the whole reports
+        recipe = self.f.recipes.get(t.flags.get("chore") or "")
+        if recipe and not recipe.agent and not t.flags.get("evidence") and not t.flags.get("recipe_applied"):
+            # The chore lane: the recipe's own commands make the change (deterministic), not the Dev.
+            changed = self.recipe_change(t, path, recipe)
+            self.set_flags(
+                t,
+                recipe_applied=True,
+                change_summary=f"{recipe.title} (recipe {recipe.name})",
+                tests_added=[],
+                changed=sorted(set(t.flags.get("changed", [])) | set(changed)),
+            )
+            return self.transition(self.ticket(t.key), "verify", why=f"recipe {recipe.name}: {len(changed)} files")
+        if recipe and recipe.agent:
+            inputs["recipe"] = {
+                "name": recipe.name,
+                "title": recipe.title,
+                "prompt": recipe.prompt,
+                "paths": recipe.paths,
+            }
         change: Change = self.agent(t, "dev", "implement", inputs)
         try:
             # .factory/ (profile, index) is the factory's view of the repo; the sealed dir holds the hidden scenarios.
@@ -430,6 +450,7 @@ class BuildHandlers:
         )
         d = self.run_dir(t)
         (d / "report.md").write_text(md)
+        A.save(self.con, t.key, "report", md, self.clock())
         (d / "report.json").write_text(json.dumps(data, indent=2))
         self.set_flags(t, report_summary=lead.summary)
         self.transition(self.ticket(t.key), "pr", why="report written")
@@ -463,12 +484,56 @@ class BuildHandlers:
             f"{'Draft pull request' if draft else 'Pull request'}: {pr.url}\n{lines}",
         )
         self.runner.release(t.key)
+        req = t.flags.get("fix_request")
+        if req and not req.get("replied") and sha:
+            self.githost.comment(
+                repo.url,
+                pr.number,
+                f"Fixed in {sha[:8]}: {t.flags.get('change_summary', '')}"
+                f"\n\n(Requested with /factory fix this; verified before pushing.)",
+            )
+            self.set_flags(self.ticket(t.key), fix_request={**req, "replied": sha})
         self.transition(self.ticket(t.key), "awaiting-review", why=f"PR #{pr.number}{' (draft)' if draft else ''}")
         self.score_safely(self.ticket(t.key))  # online evals on the finished build (Fig 7)
         if self.notify and not draft:
             self.notify(f"Factory: {t.key} PR ready", f"{t.title} · {pr.url}")
         if draft:
             self.transition(self.ticket(t.key), "escalated", why="verification failed after the rework limit")
+
+    FIX_TRIGGER = re.compile(r"^\s*/factory\s+fix\s+this\b[:.,]?\s*", re.I)
+
+    def fix_requests(self, t, number: int):
+        """R6.9: `/factory fix this` in the PR's thread (or on a review line) sends the comment back through
+        implement -> verify, and the fix is pushed to the same PR. (Not `@factory`: that is a real GitHub account.)"""
+        seen = set(t.flags.get("fix_seen", []))
+        try:
+            thread = self.githost.thread(self.repo_spec(t).url, number)
+        except Exception as e:  # the thread is extra; reading it must not hold the review
+            db.event(self.con, t.key, "thread_error", self.clock(), error=str(e)[:300])
+            return None
+        new = [c for c in thread if str(c["id"]) not in seen and self.FIX_TRIGGER.match(c.get("body") or "")]
+        if not new:
+            return None
+        ev = []
+        for c in new:
+            where = f" at {c['path']}:{c.get('line') or '?'}" if c.get("path") else ""
+            ask = self.FIX_TRIGGER.sub("", c["body"]).strip() or "Fix what this comment points at."
+            ev.append(
+                {
+                    "check": f"/factory fix this{where} (by {c.get('author', '?')})",
+                    "output_tail": ask + (f"\n\nCode:\n{c['diff_hunk'][-1500:]}" if c.get("diff_hunk") else ""),
+                }
+            )
+        self.set_flags(
+            t,
+            fix_seen=sorted(seen | {str(c["id"]) for c in new}),
+            evidence=ev,
+            fix_request={"ids": [str(c["id"]) for c in new], "at": self.clock()},
+            review_rounds=t.flags.get("review_rounds", 0) + 1,
+            recipe_applied=True,
+        )
+        db.event(self.con, t.key, "fix_requested", self.clock(), comments=len(new))
+        return self.transition(self.ticket(t.key), "implement", "changes_requested", why="/factory fix this")
 
     def h_awaiting_review(self, t) -> None:
         pr = t.flags.get("pr")
@@ -480,6 +545,9 @@ class BuildHandlers:
         ):
             self.set_flags(t, first_review_at=self.clock())
             t = self.ticket(t.key)
+        fix = self.fix_requests(t, pr["number"])
+        if fix and st.state == "OPEN":
+            return fix
         if st.state == "CLOSED" and not t.flags.get("pr_closed"):  # closed without merging: a person said no
             self.set_flags(t, pr_closed=self.clock())
             db.event(self.con, t.key, "pr_closed", self.clock(), pr=pr["number"])

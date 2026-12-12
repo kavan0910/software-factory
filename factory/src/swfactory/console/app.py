@@ -537,6 +537,23 @@ def create_app(root: str | Path = ".", port: int = 8787) -> FastAPI:
     def releases_view():
         return {"releases": ops.releases(), "incidents": ops.incidents()}
 
+    @app.get("/api/recipes")
+    def recipes_view():
+        return ops.recipes()
+
+    @app.get("/api/tickets/{key}/versions")
+    def artifact_versions(key: str):
+        return act(ops.artifacts, key)
+
+    class CommentBody(BaseModel):
+        line: int | None = None
+        type: str = "change"
+        body: str
+
+    @app.post("/api/tickets/{key}/artifacts/{kind}/{version}/comments")
+    def artifact_comment(key: str, kind: str, version: int, body: CommentBody):
+        return act(ops.comment_artifact, key, kind, version, body.line, body.type, body.body, by="console")
+
     @app.get("/api/charters")
     def charters_view():
         return ops.charters()

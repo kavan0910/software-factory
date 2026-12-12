@@ -1,0 +1,13 @@
+# Nightly: upgrade the backend's locked dependencies within their declared ranges. The commands run in the sandbox;
+# a chore (and then a PR through verify and review) is filed only when the lock file actually changes.
+name: dependency-bump
+title: Bump backend dependencies
+desc: Upgrade backend/uv.lock to the newest versions the declared ranges allow, so fixes and security patches land.
+repo: pilot-tasktracker
+enabled: false
+kind: change
+every_h: 24
+run: ["uv lock --upgrade --directory backend"]
+paths: [backend/uv.lock]
+issue_type: Task
+budget_usd: 5

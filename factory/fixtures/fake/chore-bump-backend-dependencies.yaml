@@ -1,0 +1,18 @@
+# Scripted Dev output for the live `/factory fix this` demo on the dependency-bump chore PR (Phase 11). The chore's
+# own change comes from the recipe's command (uv lock --upgrade), not from here; this is the Dev's answer to the
+# review comment "/factory fix this: add a CHANGELOG entry for this bump". The fake model can't write code.
+dev:
+  implement:
+    - summary: Add a CHANGELOG entry for the dependency bump.
+      self_review: One new file, CHANGELOG.md, with an Unreleased section naming the lock-file upgrade.
+      tests_added: []
+      edits:
+        - path: CHANGELOG.md
+          action: write
+          content: |
+            # Changelog
+
+            ## Unreleased
+
+            - Upgraded the backend's locked dependencies (backend/uv.lock) to the newest versions their declared
+              ranges allow, through the Software Factory's dependency-bump recipe.

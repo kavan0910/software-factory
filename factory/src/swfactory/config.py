@@ -202,6 +202,27 @@ class CharterSpec(Strict):
     scope: CharterScope = CharterScope()
 
 
+class RecipeSpec(Strict):
+    """R6.6: a chore on a schedule. `change`: the commands edit the repo (or, with `agent`, the Dev does, from
+    `prompt`) and the result runs the chore lane to a PR (no questions, pre-approved spec and plan, a smaller budget,
+    the PR review kept). `check`: the commands only check; a failure files a ticket with their output."""
+
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,39}$")
+    title: str
+    desc: str = ""
+    repo: str
+    enabled: bool = False
+    kind: Literal["change", "check"]
+    every_h: float = Field(24, ge=1, le=24 * 30)  # 24 = nightly
+    run: list[str] = []  # shell commands in the repo (the sandbox for changes; a fresh main checkout for checks)
+    agent: bool = False  # change by the Dev from `prompt` instead of commands
+    prompt: str = ""
+    paths: list[str] = []  # a change recipe may only touch these globs (anything else is reverted)
+    issue_type: str = "Task"
+    budget_usd: float = Field(5, gt=0, le=30)
+    retire_after_closed: int = Field(3, ge=1, le=10)  # PRs closed without merging in a row, then retired
+
+
 class SentrySpec(Strict):
     """Where `sentry` objectives read issues. `local` = the stand-in table (no Sentry account yet); `api` = Sentry's
     REST API with a token from the macOS Keychain."""
@@ -355,6 +376,7 @@ class FactorySpec(Strict):
     charters_dir: str = "charters"
     sentry: SentrySpec = SentrySpec()
     release: ReleaseSpec = ReleaseSpec()
+    automations_dir: str = "automations"
 
 
 # Stages an agent can declare that are not ticket states: they run beside the line (Phase 3).
@@ -375,6 +397,7 @@ class Factory(BaseModel):
     skills: set[str]
     scorers: dict[str, ScorerSpec] = {}
     charters: dict[str, CharterSpec] = {}
+    recipes: dict[str, RecipeSpec] = {}
 
     def path(self, rel: str) -> Path:
         return (self.root / rel).resolve()
@@ -540,6 +563,25 @@ def load_factory(root: str | Path = ".") -> Factory:
             if o.kind == "metric" and not o.metric.strip():
                 problems.append(f"{where}: objective '{o.id}' (metric) needs `metric`")
         charters[ch.name] = ch
+    recipes: dict[str, RecipeSpec] = {}
+    for f in sorted((root / spec.automations_dir).glob("*.yaml")):
+        rc = _load(f, RecipeSpec, problems)
+        if rc is None:
+            continue
+        where = f"{spec.automations_dir}/{f.name}"
+        if rc.name != f.stem:
+            problems.append(f"{where}: name '{rc.name}' must match the file name")
+        if rc.repo not in spec.repos:
+            problems.append(f"{where}: repo '{rc.repo}' is not in factory.yaml repos")
+        if rc.issue_type not in spec.tracker.issue_types:
+            problems.append(f"{where}: issue type '{rc.issue_type}' is not in tracker.issue_types")
+        if rc.agent and not rc.prompt.strip():
+            problems.append(f"{where}: an agent recipe needs a prompt")
+        if not rc.agent and not rc.run:
+            problems.append(f"{where}: a recipe needs `run` commands (or agent: true with a prompt)")
+        if rc.kind == "check" and rc.agent:
+            problems.append(f"{where}: a check recipe runs commands, not an agent")
+        recipes[rc.name] = rc
     if charters and "charter" not in agents:
         problems.append("agents: charters need agents/charter.yaml")
     for key in ("soft", "hard"):
@@ -559,6 +601,7 @@ def load_factory(root: str | Path = ".") -> Factory:
         skills=skills,
         scorers=scorers,
         charters=charters,
+        recipes=recipes,
     )
 
 

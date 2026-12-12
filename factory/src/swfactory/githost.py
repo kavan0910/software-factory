@@ -34,6 +34,10 @@ class GitHost(Protocol):
 
     def comment(self, repo_url: str, number: int, body: str) -> None: ...
 
+    def thread(self, repo_url: str, number: int) -> list[dict]:
+        """The PR's conversation and review-line comments: [{id, author, body, path, line, diff_hunk}]."""
+        ...
+
     def find_revert(self, repo_url: str, number: int, marker: str) -> dict | None:
         """A merged PR that reverts this one (GitHub's revert button titles it 'Revert "<title>"')."""
         ...
@@ -84,6 +88,23 @@ class GhCli:
 
     def comment(self, repo_url: str, number: int, body: str) -> None:
         self._gh("pr", "comment", str(number), "--repo", _repo(repo_url), "--body", body)
+
+    def thread(self, repo_url: str, number: int) -> list[dict]:
+        repo = _repo(repo_url)
+        out = []
+        for kind in ("issues", "pulls"):  # conversation comments, then comments on review lines
+            for c in json.loads(self._gh("api", f"repos/{repo}/{kind}/{number}/comments?per_page=100")):
+                out.append(
+                    {
+                        "id": f"{kind}-{c['id']}",
+                        "author": (c.get("user") or {}).get("login", ""),
+                        "body": c.get("body") or "",
+                        "path": c.get("path"),
+                        "line": c.get("line"),
+                        "diff_hunk": c.get("diff_hunk"),
+                    }
+                )
+        return out
 
     def find_revert(self, repo_url: str, number: int, marker: str) -> dict | None:
         items = json.loads(
@@ -144,3 +165,6 @@ class FakeGitHost:
 
     def comment(self, repo_url: str, number: int, body: str) -> None:
         self.prs[number].setdefault("posted", []).append(body)
+
+    def thread(self, repo_url: str, number: int) -> list[dict]:
+        return list(self.prs[number].get("thread", []))

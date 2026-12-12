@@ -26,6 +26,9 @@ factory redteam run [--plant P] [--no-file] | verify FINDING | status   red team
 factory mission KEY [--recheck | --refile CHILD]  a mission's milestones and children; re-run checks or refile a child
 factory charter [list] | beat NAME | pause NAME | resume NAME   charter managers (standing goals on a heartbeat)
 factory sentry add "TITLE" [--culprit C] | list    the local Sentry stand-in (no Sentry project yet)
+factory recipe [list] | run NAME | retire NAME | enable NAME   automation recipes (the chore lane)
+factory comment KEY KIND VERSION "text" [--line N] [--type change|question|blocker]   comment on an artifact
+factory exec STATION --ticket KEY [--state DB] [--runs DIR]   run one station headless (CI-native mode)
 factory release [list] | exercise [--plant P]      releases and incidents; a canary drill on staging
 factory hooks [list [KEY]] | retry KEY | note KEY "rollout, backfill, rollback"   policy hooks and blocked moves
 """
@@ -34,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import signal
 import sys
 import time
@@ -533,6 +537,76 @@ def cmd_sentry(args) -> int:
     return 0
 
 
+def cmd_recipe(args) -> int:
+    if args.rc in ("retire", "enable"):
+        print(json.dumps(_ops(args).recipe_set(args.name, args.rc == "enable"), indent=2))
+        return 0
+    if args.rc == "run":
+        orch = _orch(args)
+        with orch.lease() as holder:
+            if holder:
+                print(f"the line is busy ({holder}); try again in a moment")
+                return 1
+            print(json.dumps(orch.run_recipe(args.name), indent=2))
+        return 0
+    for r in _ops(args).recipes():
+        last = r["runs"][0] if r["runs"] else None
+        print(
+            f"{r['name']:<20} {r['kind']:<7} every {r['every_h']:g}h  {r['status']:<9} "
+            f"{(last['outcome'] + ' ' + (last['ticket'] or '')) if last else 'never run'}"
+        )
+    return 0
+
+
+def cmd_comment(args) -> int:
+    print(
+        json.dumps(
+            _ops(args).comment_artifact(args.key, args.kind, args.version, args.line, args.type, args.text, by=args.by),
+            indent=2,
+        )
+    )
+    return 0
+
+
+def cmd_exec(args) -> int:
+    """CI-native mode: run one station for one ticket, headless, recording to the given (or usual) run store."""
+    from .config import load_factory
+
+    f = load_factory(_root(args))
+    if args.state:
+        f.spec.paths.state_db = args.state
+    if args.runs:
+        f.spec.paths.runs = args.runs
+    con = db.connect(f.path(f.spec.paths.state_db))
+    orch = Orchestrator(f, con, make_tracker(f), make_harness(f))
+    t = orch.ticket(args.ticket)
+    if t.state != args.station:
+        print(json.dumps({"ok": False, "error": f"{args.ticket} is at {t.state}, not {args.station}"}))
+        return 2
+    with orch.lease() as holder:
+        if holder:
+            print(json.dumps({"ok": False, "error": f"the line is busy ({holder})"}))
+            return 1
+        db.event(
+            con, args.ticket, "exec", time.time(), station=args.station, source=os.environ.get("CI") and "ci" or "cli"
+        )
+        orch.step(args.ticket)
+    after = orch.ticket(args.ticket)
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "ticket": args.ticket,
+                "from": args.station,
+                "to": after.state,
+                "verify": after.flags.get("verify") if args.station == "verify" else None,
+            },
+            default=str,
+        )
+    )
+    return 0
+
+
 def cmd_release(args) -> int:
     if args.rcmd == "exercise":
         from .release import exercise
@@ -741,6 +815,25 @@ def main(argv: list[str] | None = None) -> int:
     rtsub.add_parser("verify").add_argument("finding", type=int)
     rtsub.add_parser("status")
     rt.set_defaults(fn=cmd_redteam)
+    rc = sub.add_parser("recipe", help="automation recipes (the chore lane)")
+    rc.add_argument("rc", nargs="?", default="list", choices=["list", "run", "retire", "enable"])
+    rc.add_argument("name", nargs="?")
+    rc.set_defaults(fn=cmd_recipe)
+    cm = sub.add_parser("comment", help="comment on a ticket's spec, plan, report or postmortem")
+    cm.add_argument("key")
+    cm.add_argument("kind", choices=["spec", "plan", "report", "postmortem"])
+    cm.add_argument("version", type=int)
+    cm.add_argument("text")
+    cm.add_argument("--line", type=int)
+    cm.add_argument("--type", default="change", choices=["question", "change", "blocker"])
+    cm.add_argument("--by", default="operator")
+    cm.set_defaults(fn=cmd_comment)
+    ex = sub.add_parser("exec", help="run one station for one ticket, headless (CI-native mode)")
+    ex.add_argument("station")
+    ex.add_argument("--ticket", required=True)
+    ex.add_argument("--state", help="state DB path (default: paths.state_db)")
+    ex.add_argument("--runs", help="run store path (default: paths.runs)")
+    ex.set_defaults(fn=cmd_exec)
     rl = sub.add_parser("release", help="releases on staging and incidents")
     rl.add_argument("rcmd", nargs="?", default="list", choices=["list", "exercise"])
     rl.add_argument("--plant", help="a planted defect from release/plants/ (exercise)")
