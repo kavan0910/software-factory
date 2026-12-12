@@ -511,7 +511,23 @@ class BuildHandlers:
         except Exception as e:  # the thread is extra; reading it must not hold the review
             db.event(self.con, t.key, "thread_error", self.clock(), error=str(e)[:300])
             return None
-        new = [c for c in thread if str(c["id"]) not in seen and self.FIX_TRIGGER.match(c.get("body") or "")]
+        asks = [c for c in thread if str(c["id"]) not in seen and self.FIX_TRIGGER.match(c.get("body") or "")]
+        new, ignored = [], []
+        for c in asks:  # the comment becomes the Dev's instructions: only the creator or a writer may ask
+            who = c.get("author") or ""
+            ok = who == t.creator or (who and self.githost.can_write(self.repo_spec(t).url, who))
+            (new if ok else ignored).append(c)
+        if ignored:
+            db.event(
+                self.con,
+                t.key,
+                "fix_request_ignored",
+                self.clock(),
+                authors=sorted({c.get("author") or "?" for c in ignored}),
+            )
+            self.set_flags(t, fix_seen=sorted(seen | {str(c["id"]) for c in ignored}))
+            t = self.ticket(t.key)
+            seen = set(t.flags.get("fix_seen", []))
         if not new:
             return None
         ev = []

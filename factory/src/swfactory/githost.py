@@ -38,6 +38,10 @@ class GitHost(Protocol):
         """The PR's conversation and review-line comments: [{id, author, body, path, line, diff_hunk}]."""
         ...
 
+    def can_write(self, repo_url: str, login: str) -> bool:
+        """Whether this GitHub user has write, maintain or admin access to the repo."""
+        ...
+
     def find_revert(self, repo_url: str, number: int, marker: str) -> dict | None:
         """A merged PR that reverts this one (GitHub's revert button titles it 'Revert "<title>"')."""
         ...
@@ -88,6 +92,13 @@ class GhCli:
 
     def comment(self, repo_url: str, number: int, body: str) -> None:
         self._gh("pr", "comment", str(number), "--repo", _repo(repo_url), "--body", body)
+
+    def can_write(self, repo_url: str, login: str) -> bool:
+        try:
+            d = json.loads(self._gh("api", f"repos/{_repo(repo_url)}/collaborators/{login}/permission"))
+        except RuntimeError:  # not a collaborator (404) or unknown user
+            return False
+        return d.get("permission") in ("admin", "maintain", "write")
 
     def thread(self, repo_url: str, number: int) -> list[dict]:
         repo = _repo(repo_url)
@@ -168,3 +179,8 @@ class FakeGitHost:
 
     def thread(self, repo_url: str, number: int) -> list[dict]:
         return list(self.prs[number].get("thread", []))
+
+    writers: set[str] = {"alice", "reviewer"}
+
+    def can_write(self, repo_url: str, login: str) -> bool:
+        return login in self.writers
