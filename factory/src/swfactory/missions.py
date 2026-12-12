@@ -127,6 +127,22 @@ def view(con, key: str) -> dict | None:
     }
 
 
+def refile(con, parent: str, cid: str, by: str, at: float) -> dict:
+    """A child that was rejected or whose PR was closed: forget its ticket, so the mission files it afresh."""
+    row = con.execute("SELECT * FROM mission_children WHERE parent = ? AND child_id = ?", (parent, cid)).fetchone()
+    if row is None:
+        raise KeyError(f"no child {cid} in mission {parent}")
+    if row["status"] == "landed":
+        return {"ok": False, "error": f"{cid} already landed"}
+    con.execute(
+        "UPDATE mission_children SET status = 'waiting', ticket = NULL, filed_at = NULL WHERE parent = ?"
+        " AND child_id = ?",
+        (parent, cid),
+    )
+    db.event(con, parent, "mission_child_refiled", at, child=cid, old=row["ticket"], by=by)
+    return {"ok": True, "child": cid, "old_ticket": row["ticket"], "next": "filed again on the next tick"}
+
+
 class MissionHandlers:
     """Mixed into the Orchestrator (needs: f, con, clock, tracker, workspace, runner, agent, post, transition,
     set_flags, ticket, ticket_input, run_dir, repo_spec)."""
@@ -170,6 +186,14 @@ class MissionHandlers:
     def h_awaiting_mission_approval(self, t) -> None:
         from . import brevity
 
+        if t.flags.get("mission_approved_by"):  # approved, but starting failed last time: finish it, don't re-ask
+            self.start_mission(t)
+            return self.transition(
+                self.ticket(t.key),
+                "mission",
+                "mission_approved",
+                why=f"/approve-mission by {t.flags['mission_approved_by']}",
+            )
         replies = self.replies(t)
         if not replies:
             return self.wait_timers(t)
@@ -318,10 +342,13 @@ class MissionHandlers:
                 "UPDATE mission_children SET status = 'filing' WHERE parent = ? AND child_id = ?",
                 (t.key, c["child_id"]),
             )
-            plan = t.flags.get("mission_plan", {})
+            # Only the child's own scope: the parent's text (often what made it oversized) stays on the parent and
+            # reaches the child's agents as background (mission_context), not as the ticket to size.
+            iface = self._child_plan(t, c["child_id"]).get("interface", "")
             desc = (
-                f"{marker}\n{c['description']}\n\nPart of {t.key} ({t.title}). Mission: {plan.get('summary', '')}\n"
-                f"The scope was approved with /approve-mission on {t.key}.\n\nOriginal ticket:\n{t.description[:1500]}"
+                f"{marker}\n{c['description']}"
+                + (f"\n\nInterface: {iface}" if iface else "")
+                + f"\n\nPart of mission {t.key}; its scope was approved there with /approve-mission."
             )
             issue = self.tracker.create(
                 t.key.split("-")[0],
@@ -338,7 +365,26 @@ class MissionHandlers:
             (key, self.clock(), t.key, c["child_id"]),
         )
         db.event(self.con, t.key, "mission_child_filed", self.clock(), child=c["child_id"], ticket=key)
-        self.post(t, f"filed:{c['child_id']}", f"Started {c['child_id']} as {key}: {c['title']}.", mention=False)
+        self.post(t, f"filed:{c['child_id']}:{key}", f"Started {c['child_id']} as {key}: {c['title']}.", mention=False)
+
+    @staticmethod
+    def _child_plan(t, cid: str) -> dict:
+        return next((c for c in t.flags.get("mission_plan", {}).get("children", []) if c["id"] == cid), {})
+
+    def mission_context(self, parent: str, cid: str) -> dict:
+        p = self.ticket(parent)
+        plan = p.flags.get("mission_plan", {})
+        return {
+            "parent": parent,
+            "parent_title": p.title,
+            "summary": plan.get("summary", ""),
+            "child": cid,
+            "interface": self._child_plan(p, cid).get("interface", ""),
+            "siblings": [f"{c['id']}: {c['title']}" for c in plan.get("children", []) if c["id"] != cid],
+        }
+
+    def refile_child(self, parent: str, cid: str, by: str = "operator") -> dict:
+        return refile(self.con, parent, cid, by, self.clock())
 
     def check_milestone(self, t, m, closed: list) -> None:
         """All of the milestone's children have landed: run its sealed scenarios (and every closed milestone's again)

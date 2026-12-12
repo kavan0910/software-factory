@@ -229,6 +229,9 @@ class MissionChild(Out):
     description: str = Field(default="", max_length=800)
     depends_on: list[str] = Field(default=[], max_length=7)
     milestone: str = Field(pattern=ID)
+    interface: str = Field(
+        default="", max_length=300, description="The public names this child adds, e.g. calc.mul(a, b) -> number."
+    )
 
 
 class Milestone(Out):

@@ -23,7 +23,7 @@ factory report KEY                                the ticket's final report
 factory console [--port 8787] [--run]             the local console (and, with --run, the runner)
 factory mcp                                       the MCP server over stdio (see ../.mcp.json)
 factory redteam run [--plant P] [--no-file] | verify FINDING | status   red team on an isolated staging replica
-factory mission KEY [--recheck]                   a mission's milestones and children (recheck: run open checks again)
+factory mission KEY [--recheck | --refile CHILD]  a mission's milestones and children; re-run checks or refile a child
 factory charter [list] | beat NAME | pause NAME | resume NAME   charter managers (standing goals on a heartbeat)
 factory sentry add "TITLE" [--culprit C] | list    the local Sentry stand-in (no Sentry project yet)
 factory hooks [list [KEY]] | retry KEY | note KEY "rollout, backfill, rollback"   policy hooks and blocked moves
@@ -474,6 +474,9 @@ def cmd_hooks(args) -> int:
 
 
 def cmd_mission(args) -> int:
+    if args.refile:
+        print(json.dumps(_ops(args).mission_refile(args.key, args.refile), indent=2))
+        return 0
     if args.recheck:
         print(_orch(args).recheck_mission(args.key))
         return 0
@@ -717,6 +720,7 @@ def main(argv: list[str] | None = None) -> int:
     mi = sub.add_parser("mission", help="a mission's milestones and child tickets")
     mi.add_argument("key")
     mi.add_argument("--recheck", action="store_true", help="run the open milestones' sealed checks again")
+    mi.add_argument("--refile", metavar="CHILD", help="file a rejected or closed child (e.g. C2) again")
     mi.set_defaults(fn=cmd_mission)
     ch = sub.add_parser("charter", help="charter managers: standing goals on a heartbeat")
     ch.set_defaults(fn=cmd_charter, ccmd="list")

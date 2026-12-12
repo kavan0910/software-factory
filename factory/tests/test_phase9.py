@@ -502,3 +502,58 @@ def test_operator_console_and_metrics_show_missions_and_charters(factory_root):
     assert api.post("/api/charters/nope/pause", headers={"X-Factory": "1"}).status_code == 404
     lay = api.get("/api/blueprint").json()
     assert all(f'"{s}"' in json.dumps(lay) for s in ("mission-plan", "awaiting-mission-approval", "mission"))
+
+
+def test_children_carry_only_their_own_scope_and_are_not_resized_as_the_parent(factory_root):
+    # The default (unscripted) TPM: the parent's description says "new service", which makes it XL. Children must
+    # not inherit that text, or every child would be rejected as oversized and the mission would hang.
+    line = Line(factory_root, {("dev", "implement"): lambda call: change("sub", CODE["sub"])}, hold=())
+    key = line.ticket("Add sub, mul and div to calc", "This is a new service for arithmetic: sub, mul and div.")
+    line.tick()
+    assert line.state(key) == "awaiting-mission-approval"
+    line.say(key, "/approve-mission")
+    ticks(line, 3)
+    c1 = child(line, key, "C1")
+    assert "new service" not in line.tracker.get_issue(c1).description
+    assert line.state(c1) not in ("rejected", "mission-plan")
+    assert line.orch.ticket(c1).flags["mission_context"]["parent"] == key
+
+
+def test_an_approval_survives_a_failure_while_starting_the_mission(factory_root):
+    line = mission_line(factory_root)
+    calls = {"n": 0}
+
+    def flaky(call):
+        if "milestones" in call.inputs:
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("network blip while sealing")
+            return SEAL
+        return {"scenarios": []}
+
+    line.harness.script[("qa", "seal")] = flaky
+    key = line.ticket(*PARENT)
+    line.tick()
+    line.say(key, "/approve-mission")
+    line.tick()
+    assert line.state(key) == "awaiting-mission-approval" and line.events("handler_error")
+    line.tick()  # no second /approve-mission needed
+    assert line.state(key) == "mission" and calls["n"] == 2
+
+
+def test_mission_children_are_not_trust_evidence_and_can_be_refiled(factory_root):
+    from swfactory.service import Operator
+
+    line = mission_line(factory_root)
+    parent = start_mission(line)
+    c1 = child(line, parent, "C1")
+    ticks(line)
+    row = line.con.execute("SELECT streak FROM trust WHERE user = 'alice'").fetchone()
+    assert row is None or row["streak"] == 0  # an auto-approved child plan is not a clean approval by a person
+    next(p for p in line.githost.prs.values() if p["branch"] == branch_for(c1))["state"] = "CLOSED"
+    ticks(line, 2)
+    ops = Operator(line.f, line.con, line.tracker, clock=line.clock)
+    r = ops.mission_refile(parent, "C1")
+    assert r["ok"] and r["old_ticket"] == c1
+    line.tick()
+    assert child(line, parent, "C1") not in (None, c1)

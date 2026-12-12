@@ -45,7 +45,7 @@ uv run factory sentry add "ZeroDivisionError" --culprit calc.div   # raise an is
 uv run factory charter                    # charters: objectives met, heartbeats, tickets filed
 uv run factory hooks                      # declared hooks, recent runs, tickets a hook is holding
 uv run factory hooks note FACT-4 "Migrate first; no backfill; drop the column to roll back"   # TPM note + retry
-uv run pytest                             # 167 tests
+uv run pytest                             # 170 tests
 ```
 
 `factory pause | resume [KEY] | stop`, `factory hold STATE... [--release]` (stop the line at a state, for step-by-step demos), `factory trust show | set USER L0|L1|L2`,

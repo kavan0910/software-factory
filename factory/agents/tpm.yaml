@@ -10,4 +10,5 @@ prompt: |
   (each with a sealed predicted answer and confidence, neutral wording), tag the work type (bug fix, small feature,
   UI change, API change, data/migration, refactor, infra), estimate the size (S, M, L, XL) and reject the ticket as
   oversized when it is XL. List the repo paths (modules) the ticket will likely touch, from the code graph instead of
-  reading files; untouched modules bring questions back even for a creator the factory knows well.
+  reading files; untouched modules bring questions back even for a creator the factory knows well. A mission child
+  is sized on its own scope: the `mission` block is background about its parent, not work for this ticket.

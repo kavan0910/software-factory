@@ -300,6 +300,17 @@ class CharterHandlers:
     def _file(self, ch: CharterSpec, actions: CharterActions, unmet: set, open_tickets: list) -> tuple[list, list]:
         filed, dropped = [], []
         seen = {(o["objective"], o["signal"]) for o in open_tickets}
+        # A fix that landed recently counts too: real Sentry resolves an issue only once the fix is released, so
+        # until then the same evidence must not file the same ticket again.
+        grace = self.clock() - 7 * 86400
+        seen |= {
+            (r["objective"], r["signal"])
+            for r in self.con.execute(
+                "SELECT objective, signal FROM charter_tickets WHERE charter = ? AND outcome = 'landed'"
+                " AND filed_at >= ?",
+                (ch.name, grace),
+            )
+        }
         room = ch.scope.max_open_tickets - len(open_tickets)
         project = ch.scope.project or self.f.spec.tracker.projects[0]
         for tk in actions.tickets:
@@ -307,7 +318,7 @@ class CharterHandlers:
                 dropped.append(f"{tk.title} (objective {tk.objective} is met or unknown)")
                 continue
             if (tk.objective, tk.signal) in seen:
-                dropped.append(f"{tk.title} (already open for {tk.signal or tk.objective})")
+                dropped.append(f"{tk.title} (already filed for {tk.signal or tk.objective})")
                 continue
             if room <= 0:
                 dropped.append(f"{tk.title} (at the open-ticket cap of {ch.scope.max_open_tickets})")

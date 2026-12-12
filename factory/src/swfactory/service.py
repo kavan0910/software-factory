@@ -180,6 +180,15 @@ class Operator:
         v = missions.view(self.con, key)
         return v or {"ok": False, "error": f"{key} is not a mission"}
 
+    def mission_refile(self, key: str, child: str, by: str = "operator") -> dict:
+        from . import missions
+
+        self._ticket(key)
+        r = missions.refile(self.con, key, child, by, self.clock())
+        if r["ok"]:
+            self.wake()
+        return r
+
     def charters(self) -> list[dict]:
         from . import charters
 

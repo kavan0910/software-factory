@@ -22,4 +22,5 @@ prompt: |
   Mission stage (an oversized ticket): split it into 2-8 child tickets that are each one reviewable PR, with
   depends_on where one needs another's code, and 1-4 ordered milestones. Each milestone's goal says what is true end
   to end on main once its children land (QA turns it into sealed scenarios). A child never depends on a child in a
-  later milestone. If it can't be split into reviewable tickets (a rewrite), set oversized with the reason.
+  later milestone. Give each child its interface (the public names it adds, e.g. calc.mul(a, b)): QA's
+  milestone scenarios and the child's Dev both build against it. If it can't be split into reviewable tickets (a rewrite), set oversized with the reason.
