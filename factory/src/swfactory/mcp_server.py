@@ -113,6 +113,24 @@ def build_server(root: str | Path = ".") -> MCPServer:
         except (FileNotFoundError, ValueError) as e:
             return out({"ok": False, "error": str(e)})
 
+    @server.tool()
+    def hooks(key: str = "") -> str:
+        """Hooks (R6.7): the declared policy hooks, recent runs (pass and fail) and any ticket a hook is holding.
+        With `key`: only that ticket's runs."""
+        try:
+            return out(ops.hooks(key or None))
+        except KeyError as e:
+            return out({"ok": False, "error": str(e)})
+
+    @server.tool()
+    def retry_hooks(key: str, tpm_note: str = "") -> str:
+        """Retry the move a hook blocked, after fixing the cause. Give `tpm_note` (rollout, backfill, rollback) when
+        the block was a migration without one; it is recorded and the move is retried."""
+        try:
+            return out(ops.tpm_note(key, tpm_note, by="mcp") if tpm_note.strip() else ops.retry_hooks(key, by="mcp"))
+        except KeyError as e:
+            return out({"ok": False, "error": str(e)})
+
     return server
 
 

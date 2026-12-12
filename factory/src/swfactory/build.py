@@ -15,9 +15,10 @@ from pathlib import Path
 
 from . import clarify, db, trust
 from . import report as reports
+from . import sealed as S
 from . import verify as V
 from .profile import RepoProfile, load_profile
-from .schemas import Change, Plan, QAReport, ReportSummary, SecurityReport
+from .schemas import Change, Plan, QAReport, ReportSummary, SealedScenarios, SecurityReport
 from .workspace import Workspace, WorkspaceError, branch_for
 
 MAX_FILE_CHARS = 12_000
@@ -70,6 +71,8 @@ class BuildHandlers:
         path = self.workspace.checkout(t.key, repo.url, repo.default_branch)
         self.runner.prepare(t.key, path)
         profile = load_profile(path, repo.profile, sandbox=self.f.spec.runner.kind == "docker")
+        if profile.sealed:  # staged sealed scenarios never reach a diff, a commit or the PR
+            Workspace.exclude(path, [profile.sealed.dir.rstrip("/") + "/"])
         if not t.flags.get("installed"):
             runs = V.install(self.runner, t.key, profile, self.f.spec.runner.timeout_s)
             failed = [r for r in runs if not r.result.ok]
@@ -102,12 +105,117 @@ class BuildHandlers:
             return self.transition(self.ticket(t.key), "report", "rework_exhausted", why=f"{why}; {loops} loops")
         return self.transition(t, "implement", "verify_failed", why=f"{why} (loop {loops})")
 
+    # ------------------------------------------------------------------ sealed scenarios (Phase 8, R6.4)
+
+    def sealed_store(self, t) -> Path:
+        return self.run_dir(t) / "sealed"
+
+    def seal_scenarios(self, t, path: Path, profile: RepoProfile, plan: Plan, spec: dict) -> None:
+        """QA writes acceptance scenarios from the approved spec and they are hashed, before the Dev's first call."""
+        now = self.clock()
+        if not profile.sealed:
+            self.set_flags(t, sealed={"status": "not-configured", "at": now})
+            db.event(self.con, t.key, "sealed", now, status="not-configured")
+            return
+        patterns, files = context_files(path, plan, f"{t.title} {t.description} {json.dumps(spec)}")
+        qa: SealedScenarios = self.agent(
+            t,
+            "qa",
+            "seal",
+            {
+                "ticket": self.ticket_input(t),
+                "spec": spec,
+                "patterns": patterns,
+                "files": files,
+                "sealed_dir": profile.sealed.dir,
+                "run_with": profile.sealed.command,
+            },
+        )
+        n = len(spec["criteria"])
+        kept = [s for s in qa.scenarios if 1 <= s.criterion <= n]
+        if not kept:
+            self.set_flags(t, sealed={"status": "none", "at": now})
+            db.event(self.con, t.key, "sealed", now, status="none")
+            return
+        manifest = S.seal(self.sealed_store(t), kept, now)
+        covered = sorted({f["criterion"] for f in manifest["files"]})
+        self.set_flags(
+            t,
+            sealed={
+                "status": "sealed",
+                "digest": manifest["digest"],
+                "count": len(manifest["files"]),
+                "criteria": covered,
+                "at": now,
+            },
+        )
+        db.event(
+            self.con,
+            t.key,
+            "sealed",
+            now,
+            status="sealed",
+            digest=manifest["digest"],
+            count=len(manifest["files"]),
+            criteria=covered,
+        )
+
+    def run_sealed(self, t, path: Path, profile: RepoProfile, loop: int) -> dict:
+        """Run the sealed scenarios on the branch. Returns pass/fail per scenario and criterion, never content."""
+        info = t.flags.get("sealed") or {}
+        if info.get("status") != "sealed":
+            return {"status": info.get("status", "not-run"), "results": []}
+        if not profile.sealed:
+            return {"status": "not-configured", "results": []}
+        store = self.sealed_store(t)
+        manifest, problem = S.check(store, info["digest"])
+        if manifest is None:
+            db.event(self.con, t.key, "sealed_tampered", self.clock(), problem=problem)
+            return {"status": "tampered", "problem": problem, "results": []}
+        cmd, rel_dir = profile.sealed.command, profile.sealed.dir.rstrip("/")
+        timeout = self.f.spec.runner.timeout_s
+        results, private = [], []
+        with S.Staged(path, rel_dir, store, manifest):
+            if "{path}" in cmd or "{name}" in cmd:
+                for f in manifest["files"]:
+                    one = cmd.replace("{path}", f"{rel_dir}/{f['name']}").replace("{name}", f["name"])
+                    r = self.runner.run(t.key, one.replace("{dir}", rel_dir), timeout)
+                    results.append({"name": f["name"], "criterion": f["criterion"], "ok": r.ok})
+                    private.append({"name": f["name"], "exit_code": r.exit_code, "tail": r.tail(40)})
+            else:
+                r = self.runner.run(t.key, cmd.replace("{dir}", rel_dir), timeout)
+                results = [{"name": f["name"], "criterion": f["criterion"], "ok": r.ok} for f in manifest["files"]]
+                private.append({"name": "*", "exit_code": r.exit_code, "tail": r.tail(40)})
+        (store / f"results-{loop + 1}.json").write_text(json.dumps(private, indent=2))  # for people only
+        passed = sum(r["ok"] for r in results)
+        db.event(self.con, t.key, "sealed_run", self.clock(), loop=loop + 1, passed=passed, total=len(results))
+        return {"status": "ran", "passed": passed, "total": len(results), "results": results}
+
+    @staticmethod
+    def sealed_evidence(sealed: dict, spec: dict) -> list[dict]:
+        """What the Dev may learn from a failed sealed scenario: which criterion, and the criterion's own words."""
+        out = []
+        for n in sorted({r["criterion"] for r in sealed.get("results", []) if not r["ok"]}):
+            c = spec["criteria"][n - 1]
+            out.append(
+                {
+                    "check": f"sealed scenario (criterion {n})",
+                    "output_tail": f"A sealed acceptance scenario for criterion {n} failed. The scenario stays hidden; "
+                    f"re-read the criterion and cover the cases it implies: given {c['given']}, when {c['when']}, "
+                    f"then {c['then']}.",
+                }
+            )
+        return out
+
     # ------------------------------------------------------------------ handlers
 
     def h_implement(self, t) -> None:
         path, profile = self.ensure_workspace(t)
         plan = Plan.model_validate_json(t.plan_json)
         spec = json.loads(t.spec_json)
+        if not t.flags.get("sealed"):  # QA seals the acceptance scenarios before the Dev starts (once per ticket)
+            self.seal_scenarios(t, path, profile, plan, spec)
+            t = self.ticket(t.key)
         patterns, files = context_files(path, plan, f"{t.title} {t.description} {json.dumps(spec)}")
         inputs = {
             "ticket": self.ticket_input(t),
@@ -122,6 +230,12 @@ class BuildHandlers:
             inputs["failing_evidence"] = t.flags["evidence"]  # only what failed, never the whole reports
         change: Change = self.agent(t, "dev", "implement", inputs)
         try:
+            if profile.sealed:
+                reserved = profile.sealed.dir.rstrip("/") + "/"
+                bad = [e.path for e in change.edits if (e.path.rstrip("/") + "/").startswith(reserved)]
+                if bad:
+                    raise WorkspaceError(f"{bad[0]} is under {reserved}, which is reserved for sealed scenarios")
+            self.edit_hooks(t, path, change.edits, "dev")
             changed = Workspace.apply(
                 path, change.edits, profile.sensitive_paths, allow_sensitive=plan.touches_sensitive
             )
@@ -162,12 +276,18 @@ class BuildHandlers:
             )
             e2e_edits = [e for e in e2e.edits if e.path.startswith("e2e/")]
             if e2e_edits:
-                Workspace.apply(path, e2e_edits, profile.sensitive_paths, allow_sensitive=False)
+                try:
+                    self.edit_hooks(t, path, e2e_edits, "e2e")
+                    Workspace.apply(path, e2e_edits, profile.sensitive_paths, allow_sensitive=False)
+                except WorkspaceError as e:  # the E2E specs are extra evidence; a rejected edit drops them
+                    db.event(self.con, t.key, "edit_rejected", self.clock(), agent="e2e", error=str(e))
         out.suites = V.run_suites(self.runner, t.key, profile, timeout)
         if self.f.spec.verify.e2e and profile.commands.e2e:
             out.e2e = self.runner.run(t.key, profile.commands.e2e, timeout)
         if self.f.spec.verify.perf and profile.commands.perf:
             out.perf = self.perf_vs_main(t, path, profile)
+        loop = t.flags.get("rework", 0)
+        sealed = self.run_sealed(t, path, profile, loop)
 
         suites = [
             {"name": s.name, "ok": s.result.ok, "seconds": s.result.duration_s, "tail": s.result.tail(15)}
@@ -188,8 +308,8 @@ class BuildHandlers:
             "perf": out.perf.__dict__ if out.perf else None,
             "security": sec.model_dump(),
             "changed_files": changed,
+            "sealed": {k: sealed[k] for k in ("status", "passed", "total", "results", "problem") if k in sealed},
         }
-        loop = t.flags.get("rework", 0)
         (self.run_dir(t) / f"verify-{loop + 1}.json").write_text(json.dumps(summary, indent=2, default=str))
         self.set_flags(t, verify=summary)
 
@@ -204,7 +324,17 @@ class BuildHandlers:
                 mention=False,
             )
             return self.transition(self.ticket(t.key), "escalated", why="perf infrastructure error")
+        if sealed["status"] == "tampered":
+            self.post(
+                t,
+                f"escalated:sealed:{loop + 1}",
+                f"Escalated: the sealed acceptance scenarios failed their integrity check ({sealed['problem']}). "
+                "A person needs to look before this ticket goes on.",
+                mention=False,
+            )
+            return self.transition(self.ticket(t.key), "escalated", why="sealed scenarios tampered")
         evidence = out.failing_evidence()
+        evidence += self.sealed_evidence(sealed, spec)
         evidence += [
             {"check": f"criterion {c.index}", "output_tail": c.evidence} for c in qa.criteria if c.status == "fail"
         ]

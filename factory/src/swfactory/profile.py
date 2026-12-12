@@ -21,10 +21,19 @@ class Commands(BaseModel):
     perf: str | None = None
 
 
+class SealedSpec(BaseModel):
+    """Where sealed acceptance scenarios run (R6.4). `command` runs once per scenario when it contains {path}
+    (the scenario's repo-relative path) or {name} (its file name), otherwise once for the whole {dir}."""
+
+    dir: str
+    command: str
+
+
 class RepoProfile(BaseModel):
     model_config = ConfigDict(extra="allow")
     name: str
     commands: Commands
+    sealed: SealedSpec | None = None
     sensitive_paths: list[str] = []
     perf_results: str = "perf/results/locust_stats.csv"
 

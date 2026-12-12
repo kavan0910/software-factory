@@ -14,6 +14,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import socket
 import sqlite3
 import subprocess
@@ -23,6 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import brevity, clarify, db, scoring, trust
+from . import hooks as H
 from .build import BuildHandlers
 from .config import Factory
 from .githost import GhCli, GitHost
@@ -42,6 +44,10 @@ MAX_STEPS_PER_TICK = 8
 
 class IllegalTransition(RuntimeError):
     pass
+
+
+class HookBlocked(RuntimeError):
+    """A blocking hook failed: the transition did not happen. The pending move is kept in flags['hook_block']."""
 
 
 @dataclass
@@ -162,6 +168,8 @@ class Orchestrator(BuildHandlers):
                     self.step(row["key"])
                 except OverBudget as e:
                     self.over_budget(row["key"], e)
+                except HookBlocked:
+                    break  # recorded by the hook gate; the ticket waits for a person
                 except Exception as e:  # recorded; the ticket stays where it was and is retried next tick
                     db.event(
                         self.con,
@@ -229,6 +237,18 @@ class Orchestrator(BuildHandlers):
             return self.unblock(t)
         if t.state in self.held_states():
             return None  # the operator holds the line at this state (`factory hold <state>`)
+        block = t.flags.get("hook_block")
+        if block:
+            if block["from"] != t.state:  # a person moved the ticket (handoff, escalation): the block is moot
+                self.set_flags(t, hook_block=None, hook_retry=None)
+                t = self.ticket(key)
+            elif not t.flags.get("hook_retry"):
+                return None  # waiting for a person to fix the cause and retry (`factory hooks retry`, /tpm-note)
+            else:
+                # Retry only the blocked move (its hooks run again), never the handler: the Dev is not re-billed.
+                self.set_flags(t, hook_retry=None)
+                self.transition(self.ticket(key), block["to"], block.get("when"), why=block.get("why", ""))
+                return None
         if handler is None:
             if not t.flags.get(f"held:{t.state}"):
                 self.set_flags(t, **{f"held:{t.state}": True})
@@ -263,8 +283,12 @@ class Orchestrator(BuildHandlers):
         if not (declared or global_ok):
             db.event(self.con, t.key, "illegal_transition", self.clock(), src=src, dst=to, when=when)
             raise IllegalTransition(f"{t.key}: {src} -> {to} ({when}) is not declared in the blueprint")
+        if not target.global_:  # moves into a global state are safety exits: hooks never block them
+            self.hook_gate(t, src, to, when, why)
         now = self.clock()
         extra = {}
+        if t.flags.get("hook_block"):
+            extra["hook_block"] = None
         if target is not None and target.global_:
             extra["blocked_from"] = src
         self.con.execute(
@@ -285,6 +309,127 @@ class Orchestrator(BuildHandlers):
                 db.event(self.con, t.key, "status_failed", now, status=status, error=str(e))
         if to in ("blocked", "escalated", "over-budget") and self.notify:
             self.notify(f"Factory: {t.key} {to}", t.title)
+
+    # ------------------------------------------------------------------ hooks (Phase 8, R6.7)
+
+    def worktree_if_any(self, t: Ticket) -> Path | None:
+        path = self.workspace.worktree(t.key)
+        return path if (path / ".git").exists() else None
+
+    def hook_context(self, t: Ticket, changed: list[str]) -> dict:
+        flags = t.flags
+        plan = json.loads(t.plan_json) if t.plan_json else {}
+        return {
+            "ticket": {
+                "key": t.key,
+                "title": t.title,
+                "repo": t.repo,
+                "state": t.state,
+                "creator": t.creator,
+                "work_type": t.work_type,
+                "size": t.size,
+            },
+            "tpm_note": flags.get("tpm_note", ""),
+            "plan": {k: plan.get(k) for k in ("size", "touches_schema", "touches_sensitive")} if plan else {},
+            "changed_files": changed,
+        }
+
+    def hook_gate(self, t: Ticket, src: str, to: str, when: str | None, why: str) -> None:
+        """Run the transition hooks for src -> to. A failing blocking hook raises HookBlocked and keeps the move."""
+        candidates = list(H.for_transition(self.f, t.repo, src, to, when, None))
+        if not candidates:
+            return
+        tree = self.worktree_if_any(t)
+        changed = Workspace.changed_files(tree) if tree and any(h.paths for _, h in candidates) else []
+        matched = list(H.for_transition(self.f, t.repo, src, to, when, changed))
+        if not matched:
+            return
+        ctx = {**self.hook_context(t, changed), "event": "transition", "from": src, "to": to, "when": when}
+        env = {
+            "FACTORY_TICKET": t.key,
+            "FACTORY_EVENT": "transition",
+            "FACTORY_FROM": src,
+            "FACTORY_TO": to,
+            "FACTORY_WHEN": when or "",
+        }
+        detail = {"from": src, "to": to, "when": when}
+        out = H.HookOutcome()
+        for scope, h in matched:
+            r = H.run_hook(self.f, scope, h, ctx, tree, env)
+            H.record(self.con, t.key, "transition", detail, r, self.clock())
+            out.results.append(r)
+        if not out.blocked:
+            return
+        now = self.clock()
+        names = [r.hook for r in out.blocked]
+        self.set_flags(
+            t,
+            hook_block={
+                "from": src,
+                "to": to,
+                "when": when,
+                "why": why,
+                "hooks": names,
+                "reason": out.reason(),
+                "at": now,
+            },
+            hook_retry=None,
+        )
+        db.event(self.con, t.key, "hook_blocked", now, src=src, dst=to, when=when, hooks=names, reason=out.reason())
+        n = self.con.execute("SELECT COUNT(*) FROM events WHERE ticket = ? AND kind = 'hook_blocked'", (t.key,))
+        self.post(
+            t,
+            f"hook-blocked:{n.fetchone()[0]}",
+            f"Held at {src}: the {', '.join(names)} check blocked the move to {to}. {out.reason()}",
+            mention=False,
+        )
+        if self.notify:
+            self.notify(f"Factory: {t.key} held by a hook", out.reason()[:200])
+        raise HookBlocked(f"{t.key}: {src} -> {to} blocked by {', '.join(names)}: {out.reason()}")
+
+    def retry_hooks(self, key: str, by: str = "operator") -> str:
+        r = H.request_retry(self.con, key, by, self.clock())
+        return f"retry queued: {r['retry']} runs its hooks again on the next tick" if r["ok"] else r["error"]
+
+    def edit_hooks(self, t: Ticket, path: Path, edits, who: str) -> None:
+        """Tool-call hooks: every agent write is an edit the orchestrator applies. A blocking failure rejects the
+        whole change (raised as WorkspaceError, so it goes back to the agent as failing evidence)."""
+        from .workspace import WorkspaceError
+
+        for e in edits:
+            matched = list(H.for_tool(self.f, t.repo, "edit", e.path))
+            if not matched:
+                continue
+            ctx = {
+                **self.hook_context(t, []),
+                "event": "tool",
+                "tool": "edit",
+                "agent": who,
+                "edit": {
+                    "path": e.path,
+                    "action": e.action,
+                    "content": (e.content or "")[:20000],
+                    "find": (e.find or "")[:4000],
+                },
+            }
+            env = {"FACTORY_TICKET": t.key, "FACTORY_EVENT": "tool", "FACTORY_TOOL": "edit", "FACTORY_PATH": e.path}
+            detail = {"tool": "edit", "path": e.path, "action": e.action, "agent": who}
+            for scope, h in matched:
+                r = H.run_hook(self.f, scope, h, ctx, path, env)
+                H.record(self.con, t.key, "tool", detail, r, self.clock())
+                if r.blocks:
+                    last = r.output.strip().splitlines()[-1] if r.output.strip() else "failed"
+                    db.event(
+                        self.con,
+                        t.key,
+                        "hook_blocked",
+                        self.clock(),
+                        tool="edit",
+                        path=e.path,
+                        hooks=[r.hook],
+                        reason=last,
+                    )
+                    raise WorkspaceError(f"the {r.hook} hook rejected the edit to {e.path}: {last}")
 
     def post(self, t: Ticket, idem: str, body: str, mention: bool = True) -> None:
         key = f"{t.key}:{idem}"
@@ -336,6 +481,18 @@ class Orchestrator(BuildHandlers):
                 db.event(self.con, t.key, "trust_override", self.clock(), level=cmd.split()[1], refused=refusal)
             elif cmd in ("ask-me", "no-questions"):
                 self.set_flags(t, clarify_override=cmd)
+                t = self.ticket(t.key)
+            elif cmd == "tpm-note" and c.author != self.f.spec.tracker.bot:
+                m = re.search(r"^\s*/tpm-note\s+(.+)$", c.body, re.I | re.M)
+                if not m:
+                    continue
+                self.set_flags(
+                    t,
+                    tpm_note=m.group(1).strip(),
+                    tpm_note_by=c.author,
+                    hook_retry=True if t.flags.get("hook_block") else None,
+                )
+                db.event(self.con, t.key, "tpm_note", self.clock(), by=c.author, chars=len(m.group(1)))
                 t = self.ticket(t.key)
             else:
                 continue
@@ -572,6 +729,8 @@ class Orchestrator(BuildHandlers):
                 "UPDATE tickets SET work_type = ?, size = ? WHERE key = ?", (tpm.work_type, tpm.size, t.key)
             )
             self.set_flags(t, sensitive=tpm.sensitive, modules=tpm.modules)
+            if tpm.migration_note.strip() and not t.flags.get("tpm_note"):
+                self.set_flags(t, tpm_note=tpm.migration_note.strip(), tpm_note_by="tpm")
             t = self.ticket(t.key)
             if tpm.oversized:
                 self.post(

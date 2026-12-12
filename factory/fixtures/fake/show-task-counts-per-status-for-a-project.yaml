@@ -35,6 +35,23 @@ lead:
     pattern_breaks: []
     risks:
     - New read endpoint; must keep the 404-for-non-members rule (hide-nonmembers pattern)
+# Phase 8: QA's sealed acceptance scenarios (the Dev never sees them; they run at verify).
+qa:
+  seal:
+  - scenarios:
+    - criterion: 1
+      name: test_sealed_counts.py
+      content: "\"\"\"Sealed scenario for criterion 1: counts cover every status, only this project's tasks, members\
+        \ only.\"\"\"\n\nfrom fastapi.testclient import TestClient\n\n\ndef test_sealed_counts_every_status_of_this_project_only(client:\
+        \ TestClient, alice, create_task) -> None:\n    mine = client.post(\"/api/projects\", json={\"name\": \"\
+        Mine\"}, headers=alice).json()\n    other = client.post(\"/api/projects\", json={\"name\": \"Other\"}, headers=alice).json()\n\
+        \    create_task(mine[\"id\"], alice, status=\"done\")\n    create_task(mine[\"id\"], alice, status=\"todo\"\
+        )\n    create_task(other[\"id\"], alice, status=\"doing\")\n    response = client.get(f\"/api/projects/{mine['id']}/tasks/summary\"\
+        , headers=alice)\n    assert response.status_code == 200\n    assert response.json() == {\"todo\": 1, \"\
+        doing\": 0, \"done\": 1, \"total\": 2}\n\n\ndef test_sealed_summary_of_a_missing_project_is_404(client:\
+        \ TestClient, alice) -> None:\n    assert client.get(\"/api/projects/999999/tasks/summary\", headers=alice).status_code\
+        \ == 404\n\n\ndef test_sealed_non_member_cannot_read_the_summary(client: TestClient, project, bob) -> None:\n\
+        \    assert client.get(f\"/api/projects/{project['id']}/tasks/summary\", headers=bob).status_code == 404\n"
 dev:
   implement:
   - summary: GET /api/projects/{id}/tasks/summary returns counts per status and a total, members only.

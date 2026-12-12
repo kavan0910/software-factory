@@ -111,6 +111,22 @@ def compute(con: sqlite3.Connection, since: float | None = None) -> dict:
             "mean_score": round(r["mean"], 3),
             "cost_usd": round(r["cost"], 4),
         }
+    # Sealed scenarios (R6.4): a first verify that passes every sealed scenario is the strongest trust evidence.
+    firsts, caught = {}, set()
+    for r in con.execute("SELECT ticket, detail FROM events WHERE kind = 'sealed_run' ORDER BY id"):
+        d = json.loads(r["detail"])
+        firsts.setdefault(r["ticket"], d["passed"] == d["total"])
+        if d["passed"] < d["total"]:
+            caught.add(r["ticket"])
+    out["sealed"] = {
+        "tickets": len(firsts),
+        "first_try_pass_rate": round(sum(firsts.values()) / len(firsts), 3) if firsts else None,
+        "tickets_caught": len(caught),  # a sealed scenario failed at least once (the change was sent back)
+    }
+    hooks = con.execute(
+        "SELECT hook, COUNT(*) AS n, SUM(ok = 0 AND blocking = 1) AS blocked FROM hook_runs GROUP BY hook ORDER BY hook"
+    ).fetchall()
+    out["hooks"] = {h["hook"]: {"runs": h["n"], "blocked": h["blocked"] or 0} for h in hooks}
     out["scorer_cost_usd"] = round(sum(s["cost_usd"] for s in out["scorers"].values()), 4)
     out["per_ticket"] = per
     return out

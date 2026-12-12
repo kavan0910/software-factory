@@ -23,6 +23,7 @@ factory report KEY                                the ticket's final report
 factory console [--port 8787] [--run]             the local console (and, with --run, the runner)
 factory mcp                                       the MCP server over stdio (see ../.mcp.json)
 factory redteam run [--plant P] [--no-file] | verify FINDING | status   red team on an isolated staging replica
+factory hooks [list [KEY]] | retry KEY | note KEY "rollout, backfill, rollback"   policy hooks and blocked moves
 """
 
 from __future__ import annotations
@@ -449,6 +450,26 @@ def cmd_steer(args) -> int:
     return 0
 
 
+def cmd_hooks(args) -> int:
+    ops = _ops(args)
+    if args.hcmd == "retry":
+        print(json.dumps(ops.retry_hooks(args.key, by=args.by), indent=2))
+        return 0
+    if args.hcmd == "note":
+        print(json.dumps(ops.tpm_note(args.key, args.note, by=args.by), indent=2))
+        return 0
+    view = ops.hooks(getattr(args, "key", None))
+    for h in view["declared"]:
+        mode = "blocking" if h["blocking"] else "advisory"
+        print(f"{h['scope']:<26} {h['name']:<28} {mode:<9} {json.dumps(h['trigger'])} {','.join(h['paths'])}")
+    for b in view["held"]:
+        print(f"HELD {b['key']} at {b['from']} -> {b['to']}: {b['reason']}")
+    for r in view["runs"][:20]:
+        where = r["detail"].get("path") or f"{r['detail'].get('from')} -> {r['detail'].get('to')}"
+        print(f"  {r['ticket']:<9} {r['hook']:<28} {'pass' if r['ok'] else 'FAIL'}  {where}")
+    return 0
+
+
 def cmd_report(args) -> int:
     r = _ops(args).report(args.key)
     print(r["report"] or json.dumps(r, indent=2, default=str))
@@ -634,6 +655,17 @@ def main(argv: list[str] | None = None) -> int:
     rtsub.add_parser("verify").add_argument("finding", type=int)
     rtsub.add_parser("status")
     rt.set_defaults(fn=cmd_redteam)
+    hk = sub.add_parser("hooks", help="policy hooks: declared, recent runs, blocked moves")
+    hk.set_defaults(fn=cmd_hooks, hcmd="list")
+    hsub = hk.add_subparsers(dest="hcmd")
+    hsub.add_parser("list").add_argument("key", nargs="?")
+    hr = hsub.add_parser("retry")
+    hr.add_argument("key")
+    hr.add_argument("--by", default="operator")
+    hn = hsub.add_parser("note", help="add a TPM note and retry the blocked move")
+    hn.add_argument("key")
+    hn.add_argument("note")
+    hn.add_argument("--by", default="operator")
     co = sub.add_parser("console", help="the local console at http://127.0.0.1:8787")
     co.add_argument("--port", type=int, default=8787)
     co.add_argument("--run", action="store_true", help="also run the line (the one runner) in this process")

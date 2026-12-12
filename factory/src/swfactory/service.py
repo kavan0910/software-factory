@@ -118,10 +118,59 @@ class Operator:
             "pr": (flags.get("pr") or {}).get("url"),
             "recent": [f"{r['from_state'] or '·'} -> {r['to_state']} ({r['why']})" for r in trans][::-1],
             "last_factory_comment": bot_comments[0] if bot_comments else None,
+            "held_by_hook": flags.get("hook_block")
+            if (flags.get("hook_block") or {}).get("from") == t["state"]
+            else None,
+            "sealed": {k: v for k, v in (flags.get("sealed") or {}).items() if k != "digest"} or None,
             "unread_notes": self.con.execute(
                 "SELECT COUNT(*) FROM steer_notes WHERE ticket = ? AND read_at IS NULL", (key,)
             ).fetchone()[0],
         }
+
+    def hooks(self, key: str | None = None, limit: int = 100) -> dict:
+        """Declared hooks and recent runs (pass and fail), plus any ticket a hook is holding."""
+        from . import hooks as H
+
+        if key:
+            self._ticket(key)
+        held = []
+        for r in self.con.execute("SELECT key, state, flags_json FROM tickets").fetchall():
+            b = json.loads(r["flags_json"] or "{}").get("hook_block")
+            if b and b["from"] == r["state"]:
+                held.append({"key": r["key"], **b})
+        declared = [
+            {
+                "scope": scope,
+                "name": h.name,
+                "desc": h.desc,
+                "blocking": h.blocking,
+                "paths": h.paths,
+                "trigger": h.trigger.model_dump(by_alias=True, exclude_none=True, exclude_defaults=True),
+                "run": h.run,
+            }
+            for repo in [None, *self.f.spec.repos]
+            for scope, h in H.declared(self.f, repo)
+            if repo is None or scope != "factory"
+        ]
+        return {"declared": declared, "held": held, "runs": H.runs(self.con, key, limit)}
+
+    def retry_hooks(self, key: str, by: str = "operator") -> dict:
+        from . import hooks as H
+
+        self._ticket(key)
+        r = H.request_retry(self.con, key, by, self.clock())
+        if r["ok"]:
+            self.wake()
+        return r
+
+    def tpm_note(self, key: str, note: str, by: str = "operator") -> dict:
+        from . import hooks as H
+
+        self._ticket(key)
+        r = H.add_tpm_note(self.con, key, note, by, self.clock())
+        if r["ok"]:
+            self.wake()
+        return r
 
     def runner_status(self) -> dict:
         beat = float(db.get_control(self.con, "runner_heartbeat", "0") or 0)

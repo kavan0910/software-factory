@@ -58,11 +58,28 @@ paths:
   runs: runs.nosync                # runs.nosync/<ticket>/<agent>/<attempt>/, kept 90 days (outside iCloud sync)
   runs_retention_days: 90
 
+# Hooks and policy (R6.7): deterministic commands on blueprint transitions and tool calls. Exit 0 passes; a failing
+# blocking hook stops the move (the ticket waits where it is until a person fixes the cause and retries:
+# `factory hooks retry KEY`) or rejects the edit (back to the agent as failing evidence). Every run is recorded.
+# Context: $FACTORY_HOOK_CONTEXT (JSON) and FACTORY_* env vars; {factory} is this directory. Repo-level hooks go
+# under repos.<name>.hooks. Moves into escalated, blocked, over-budget or handed-off are never blocked.
+hooks:
+  - name: no-secrets
+    desc: No agent edit may write a private key or access token into the repo.
+    trigger: { tool: edit }
+    run: python3 {factory}/hooks/no_secrets.py
+
 repos:
   pilot-tasktracker:
     url: https://github.com/kavan0910/pilot-tasktracker
     profile: .factory/profile.yaml   # read from the repo itself
     default_branch: main
+    hooks:
+      - name: migration-needs-tpm-note
+        desc: A change that touches a database migration needs a TPM note (rollout, backfill, rollback).
+        trigger: { transition: true, to: verify }
+        paths: ["*migrations/*", "*alembic/versions/*"]
+        run: python3 {factory}/hooks/require_tpm_note.py
 
 trust:
   default_level: L0

@@ -143,10 +143,34 @@ class PathsSpec(Strict):
     work: str = ".factory-state.nosync/work"  # clones and per-ticket worktrees
 
 
+class HookTrigger(Strict):
+    """What fires a hook: a blueprint transition (any of from/to/when that is set must match) or a tool call."""
+
+    transition: bool = False
+    from_: str | None = Field(None, alias="from")
+    to: str | None = None
+    when: str | None = None
+    tool: str | None = None  # "edit" (every agent write goes through the orchestrator as an edit)
+
+
+class HookSpec(Strict):
+    """R6.7: a deterministic command on a transition or a tool call. Exit 0 passes; anything else fails, and a
+    blocking hook then stops the transition (or rejects the edit) and records why."""
+
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$")
+    desc: str = ""
+    trigger: HookTrigger  # (not `on`: YAML 1.1 reads a bare `on` key as true)
+    paths: list[str] = []  # fire only when a changed file (or the edited path) matches one of these globs
+    run: str  # shell command; {factory} is the factory root. Context: $FACTORY_HOOK_CONTEXT (a JSON file)
+    blocking: bool = True
+    timeout_s: int = Field(60, ge=1, le=900)
+
+
 class RepoSpec(Strict):
     url: str
     profile: str = ".factory/profile.yaml"
     default_branch: str = "main"
+    hooks: list[HookSpec] = []
 
 
 class TrustSpec(Strict):
@@ -269,10 +293,14 @@ class FactorySpec(Strict):
     self_improvement: SelfImprovementSpec = SelfImprovementSpec()
     monitor: MonitorSpec = MonitorSpec()
     benchmarks: BenchmarksSpec = BenchmarksSpec()
+    hooks: list[HookSpec] = []
 
 
 # Stages an agent can declare that are not ticket states: they run beside the line (Phase 3).
 OFFLINE_STAGES = {"score", "retro", "improve", "recon", "exploit", "triage"}
+# Stages that run inside a blueprint state and are charged to the ticket: QA seals scenarios at the top of implement.
+INLINE_STAGES = {"seal": "implement"}
+HOOK_TOOLS = {"edit"}
 
 
 class Factory(BaseModel):
@@ -346,6 +374,26 @@ def _check_blueprint(bp: Blueprint, problems: list[str]) -> None:
                 problems.append(f"blueprint: state '{name}' is unreachable from '{bp.start}'")
 
 
+def _check_hooks(spec: FactorySpec, bp: Blueprint | None, problems: list[str]) -> None:
+    scopes = [("hooks", spec.hooks)] + [(f"repos.{n}.hooks", r.hooks) for n, r in spec.repos.items()]
+    for where, hooks in scopes:
+        seen: set[str] = set()
+        for h in hooks:
+            label = f"factory.yaml {where}: '{h.name}'"
+            if h.name in seen:
+                problems.append(f"{label} is declared twice")
+            seen.add(h.name)
+            if h.trigger.transition == bool(h.trigger.tool):
+                problems.append(f"{label} needs exactly one of trigger.transition: true or trigger.tool")
+            if h.trigger.tool and h.trigger.tool not in HOOK_TOOLS:
+                problems.append(f"{label}: tool '{h.trigger.tool}' is not one of {sorted(HOOK_TOOLS)}")
+            for st in (h.trigger.from_, h.trigger.to):
+                if st and bp is not None and st not in bp.states:
+                    problems.append(f"{label}: state '{st}' is not in the blueprint")
+            if h.trigger.when and bp is not None and h.trigger.when not in {t.when for t in bp.transitions}:
+                problems.append(f"{label}: no blueprint transition has when '{h.trigger.when}'")
+
+
 def load_factory(root: str | Path = ".") -> Factory:
     root = Path(root).resolve()
     problems: list[str] = []
@@ -381,7 +429,7 @@ def load_factory(root: str | Path = ".") -> Factory:
         if a.model not in spec.models:
             problems.append(f"agents/{a.role}.yaml: model '{a.model}' is not in factory.yaml models")
         for st in a.stages:
-            if bp is not None and st not in bp.states and st not in OFFLINE_STAGES:
+            if bp is not None and st not in bp.states and st not in OFFLINE_STAGES and st not in INLINE_STAGES:
                 problems.append(f"agents/{a.role}.yaml: stage '{st}' is not a blueprint state")
         for t in a.tools:
             if t not in tools:
@@ -407,6 +455,7 @@ def load_factory(root: str | Path = ".") -> Factory:
         scorers[sc.name] = sc
     if any(sc.kind != "code" for sc in scorers.values()) and "scorer" not in agents:
         problems.append("agents: judged scorers need agents/scorer.yaml")
+    _check_hooks(spec, bp, problems)
     for key in ("soft", "hard"):
         if key not in spec.budget_usd:
             problems.append(f"factory.yaml: budget_usd.{key} is required")

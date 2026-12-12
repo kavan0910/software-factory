@@ -15,7 +15,10 @@ type Detail = {
   scores: { scorer: string; score: number; threshold: number; passed: number; reason: string; evidence: string[] }[];
   notes: { id: number; note: string; by: string; at: number; read_at: number | null; read_by: string | null }[];
   artifacts: string[];
+  hook_runs: { id: number; hook: string; scope: string; event: string; ok: boolean; blocking: boolean; output: string; at: number; detail: Record<string, string> }[];
 };
+
+type HookBlock = { from: string; to: string; hooks: string[]; reason: string; at: number };
 
 export function Runs({ version, go, selected, toast, now }: { version?: string; go: Go; selected?: string; toast: (m: string) => void; now?: number }) {
   const { data: rows, error } = useLive<TicketRow[]>("/api/tickets", version);
@@ -119,8 +122,11 @@ function TicketDetail({ ticketKey, version, toast, now }: { ticketKey: string; v
         <dt>Spent</dt><dd className="mono">{usd(d.cost_usd, 3)}</dd>
         {pr && (<><dt>Pull request</dt><dd><a href={pr.url} target="_blank" rel="noreferrer">#{pr.number}</a>{d.flags.draft ? " (draft)" : ""}</dd></>)}
         {d.flags.clarify_level && (<><dt>Clarification</dt><dd><span className="mono">{d.flags.clarify_level}</span> · {tidy(d.flags.clarify_reason)}</dd></>)}
+        {d.flags.sealed && (<><dt>Sealed scenarios</dt><dd>{sealedLine(d.flags.sealed, d.flags.verify?.sealed)}</dd></>)}
+        {d.hook_runs.length > 0 && (<><dt>Hooks</dt><dd>{d.hook_runs.filter((r) => r.ok).length} passed · {d.hook_runs.filter((r) => !r.ok).length} failed</dd></>)}
       </dl>
 
+      {d.flags.hook_block && d.flags.hook_block.from === d.state && <HookHold d={d} block={d.flags.hook_block} toast={toast} reload={reload} />}
       <Actions d={d} toast={toast} reload={reload} />
 
       <div className="tabs" role="tablist" style={{ marginTop: 18 }}>
@@ -137,6 +143,49 @@ function TicketDetail({ ticketKey, version, toast, now }: { ticketKey: string; v
       {tab === "Artifacts" && <Artifacts d={d} />}
       {tab === "Scores" && <ScoresTab d={d} />}
       {tab === "Predictions" && <Predictions d={d} />}
+    </div>
+  );
+}
+
+function sealedLine(s: { status: string; count?: number; criteria?: number[] }, run?: { status: string; passed?: number; total?: number }) {
+  if (s.status === "not-configured") return "Not set up for this repo (no sealed command in its profile)";
+  if (s.status === "none") return "QA wrote none";
+  const covered = `${s.count} sealed before the Dev started, covering criteria ${(s.criteria ?? []).join(", ")}`;
+  if (!run || run.status !== "ran") return covered;
+  return `${covered} · last verify: ${run.passed}/${run.total} passed`;
+}
+
+function HookHold({ d, block, toast, reload }: { d: Detail; block: HookBlock; toast: (m: string) => void; reload: () => void }) {
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const act = async (path: string, body: unknown, msg: string) => {
+    setBusy(true);
+    try {
+      await post(path, body);
+      toast(msg);
+      reload();
+    } catch (e) {
+      toast(String(e).replace(/^Error: /, ""));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const tpm = block.hooks.some((h) => h.includes("tpm-note"));
+  return (
+    <div className="banner" role="status" style={{ margin: "0 0 14px" }}>
+      <b>Held at {label(block.from)} by {block.hooks.join(", ")}.</b> The move to {label(block.to)} waits for a person. {block.reason}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+        {tpm && (
+          <input type="text" aria-label="TPM note" value={note} onChange={(e) => setNote(e.target.value)} style={{ flex: "1 1 320px" }}
+            placeholder="Rollout order, backfill, and how to roll the migration back" />
+        )}
+        {tpm && (
+          <button className="btn small primary" disabled={busy || note.trim().length < 20}
+            onClick={() => act(`/api/tickets/${d.key}/tpm-note`, { note }, `TPM note added; ${d.key} retries the move`)}>Add TPM note and retry</button>
+        )}
+        <button className="btn small" disabled={busy}
+          onClick={() => act(`/api/tickets/${d.key}/hooks/retry`, {}, `${d.key} retries the move on the next tick`)}>Retry</button>
+      </div>
     </div>
   );
 }

@@ -41,6 +41,11 @@ class TechReview(Out):
     reason: str = ""
     sensitive: bool = False
     modules: list[str] = Field(default=[], max_length=8, description="Repo paths the ticket will likely touch.")
+    migration_note: str = Field(
+        default="",
+        max_length=600,
+        description="Data/migration work only: rollout order, backfill and how to roll the migration back.",
+    )
 
 
 class Criterion(Out):
@@ -201,6 +206,20 @@ class TriageReport(Out):
     fix: str = Field(max_length=600)
 
 
+class SealedScenario(Out):
+    """One hidden acceptance scenario: a test file QA writes from one spec criterion. The Dev never sees it."""
+
+    criterion: int = Field(ge=1, description="1-based index into spec.criteria")
+    name: str = Field(pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}$", description="File name, e.g. test_sealed_1.py")
+    content: str = Field(min_length=1, max_length=8000)
+
+
+class SealedScenarios(Out):
+    """QA, seal stage: acceptance scenarios written from the approved spec before the Dev starts (R6.4)."""
+
+    scenarios: list[SealedScenario] = Field(default=[], max_length=8)
+
+
 SCHEMAS: dict[str, type[Out]] = {
     c.__name__: c
     for c in (
@@ -218,5 +237,6 @@ SCHEMAS: dict[str, type[Out]] = {
         ReconReport,
         ExploitPlan,
         TriageReport,
+        SealedScenarios,
     )
 }

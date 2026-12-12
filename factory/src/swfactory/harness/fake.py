@@ -286,6 +286,10 @@ class FakeHarness:
     def _e2e_verify(self, inputs: dict) -> dict:
         return {"edits": [], "tests_added": [], "summary": "Existing specs cover the change.", "self_review": ""}
 
+    def _qa_seal(self, inputs: dict) -> dict:
+        # The fake model can't write tests for an arbitrary repo: demo scripts (fixtures/fake) supply real ones.
+        return {"scenarios": []}
+
     def _qa_verify(self, inputs: dict) -> dict:
         suites = inputs.get("suites", [])
         all_ok = bool(suites) and all(s["ok"] for s in suites)

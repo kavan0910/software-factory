@@ -263,6 +263,21 @@ CREATE TABLE IF NOT EXISTS control (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS hook_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ticket TEXT NOT NULL,
+  hook TEXT NOT NULL,
+  scope TEXT NOT NULL,            -- factory | repo:<name>
+  event TEXT NOT NULL,            -- transition | tool
+  detail_json TEXT NOT NULL,      -- {from, to, when} or {tool, path, action}
+  ok INTEGER NOT NULL,
+  blocking INTEGER NOT NULL,
+  exit_code INTEGER,
+  output TEXT NOT NULL DEFAULT '',
+  seconds REAL NOT NULL DEFAULT 0,
+  at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS hook_runs_ticket ON hook_runs(ticket, id);
 """
 
 

@@ -23,6 +23,7 @@ from pydantic import BaseModel
 from .. import bench, benchviz, db
 from .. import metrics as M
 from ..config import Factory, load_factory
+from ..hooks import runs as hook_runs
 from ..service import Operator
 
 STATIC = Path(__file__).parent / "static"
@@ -278,6 +279,7 @@ def create_app(root: str | Path = ".", port: int = 8787) -> FastAPI:
                 )
             ],
             "artifacts": artifacts,
+            "hook_runs": hook_runs(con, key, 50),
         }
 
     def ticket_dir(key: str) -> Path:
@@ -528,6 +530,27 @@ def create_app(root: str | Path = ".", port: int = 8787) -> FastAPI:
     @app.post("/api/tickets/{key}/resume")
     def resume(key: str):
         return act(ops.resume, key)
+
+    @app.get("/api/hooks")
+    def hooks_view(ticket: str | None = None):
+        try:
+            return ops.hooks(ticket)
+        except KeyError as e:
+            raise HTTPException(404, str(e)) from e
+
+    @app.post("/api/tickets/{key}/hooks/retry")
+    def hooks_retry(key: str):
+        r = act(ops.retry_hooks, key, by="console")
+        if not r["ok"]:
+            raise HTTPException(400, r["error"])
+        return r
+
+    @app.post("/api/tickets/{key}/tpm-note")
+    def tpm_note(key: str, body: NoteBody):
+        r = act(ops.tpm_note, key, body.note, by="console")
+        if not r["ok"]:
+            raise HTTPException(400, r["error"])
+        return r
 
     @app.post("/api/hold/release")
     def release_hold():

@@ -42,6 +42,7 @@ FIXTURE_FILES = {
         "name: calc\ncommands:\n  install: {}\n  test:\n    unit: python3 -m unittest discover -s tests -q\n"
         "  perf: 'true'\n"
         "sensitive_paths: [calc/secret.py]\n"
+        "sealed:\n  dir: tests/sealed\n  command: python3 -m unittest -q {path}\n"
     ),
     ".factory/index/INDEX.toon": (
         "# INDEX · calc\ntopics[1]{id,summary,entry,symbols,files}:\n"

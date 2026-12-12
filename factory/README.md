@@ -1,7 +1,7 @@
 # The factory
 
 The Software Factory engine: a ticket-to-pull-request line defined as code (layer 00), built and tested through
-the plan's Phase 7 (Phase 6, demo readiness, runs last by the plan's own note). Plan: [`../docs/software-factory-plan.html`](../docs/software-factory-plan.html).
+the plan's Phase 8 (Phase 6, demo readiness, runs last by the plan's own note). Plan: [`../docs/software-factory-plan.html`](../docs/software-factory-plan.html).
 
 ## Status
 
@@ -15,7 +15,8 @@ the plan's Phase 7 (Phase 6, demo readiness, runs last by the plan's own note). 
 | 5 · Access & console | Local console (FastAPI + React, 127.0.0.1 only): the line (live blueprint), Runs (thread, agents, artifacts, steering), Dashboard, Scorers, Benchmarks, read-only Definition; factory MCP server (`../.mcp.json`); steering notes injected at the next agent turn; pause/resume; handoff to your own Claude Code session and back; one runner (tick lease) that wakes on new work; PR-ready notifications | Saying it live from a Claude Code session (tested through the MCP client, not a live session); Jira start-by-key goes through Jira assignment |
 | 6 · Demo readiness | (the plan runs it last, after Phase 11) | Seed tickets, golden demo, rehearsals, fallback recording |
 | 7 · Red team | Staging replica (Docker, internal network, no internet); rules of engagement in `security/scope.yaml`; recon, exploit and triage agents; HTTP access-control probes; kill chains recorded as re-runnable scripts; re-verify on a fresh target and an unplanted control; auto-filed bugs (Critical) with a notification; `redteam verify` for fixes and regressions; metrics ([security/](security/README.md)) | semgrep, trivy, gitleaks, nuclei, ZAP in the toolbox; console view of findings |
-| 8+ | States are declared in the blueprint and hold the ticket | Sealed scenarios, hooks, missions, release lane, … |
+| 8 · Verification & policy | Sealed acceptance scenarios: QA writes them from the approved spec at the top of implement, before the Dev's first call; stored in `runs/<ticket>/sealed/` with a sha256 manifest; re-hashed at verify (fail closed), staged into the repo's sealed dir (git-excluded), run beside the visible suites, removed; the Dev learns only which criterion failed, never the scenario or its output; first-try sealed pass rate in metrics. Hooks: commands in `factory.yaml` (factory level and `repos.<name>.hooks`) on transitions and on agent edits; a blocking failure keeps the ticket where it is with the pending move (no re-run of the agent) until `/tpm-note`, `factory hooks retry` or the console clears it; every run recorded; moves into global states never blocked. Shipped hooks: `no-secrets` (edits), `migration-needs-tpm-note` (into verify) | Sealed scenarios written by a real QA model (scripted for the demo ticket); trust levels using the sealed pass rate; hooks on runner commands (agents have no shell today) |
+| 9+ | States are declared in the blueprint and hold the ticket | Missions, charters, release lane, … |
 
 ## Run it
 
@@ -38,7 +39,9 @@ uv run factory start --title "Export tasks as CSV" --reporter alice
 uv run factory steer FACT-4 "Keep the columns in list order"
 uv run factory handoff FACT-4             # then: factory resume FACT-4 --handoff
 uv run factory redteam run --plant idor-tasks   # a red-team exercise on an isolated staging replica
-uv run pytest                             # 134 tests
+uv run factory hooks                      # declared hooks, recent runs, tickets a hook is holding
+uv run factory hooks note FACT-4 "Migrate first; no backfill; drop the column to roll back"   # TPM note + retry
+uv run pytest                             # 148 tests
 ```
 
 `factory pause | resume [KEY] | stop`, `factory hold STATE... [--release]` (stop the line at a state, for step-by-step demos), `factory trust show | set USER L0|L1|L2`,
