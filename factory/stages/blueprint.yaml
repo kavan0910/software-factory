@@ -56,6 +56,7 @@ transitions:
   - { from: awaiting-plan-approval, to: plan, when: plan_feedback }
   - { from: awaiting-plan-approval, to: implement, when: plan_approved }
   - { from: implement, to: verify }
+  - { from: implement, to: plan, when: needs_sensitive }   # the Dev needs a sensitive file the plan missed
   - { from: verify, to: implement, when: verify_failed }       # failing evidence only, at most 3 loops
   - { from: verify, to: report, when: verify_passed }
   - { from: verify, to: report, when: rework_exhausted }      # draft PR + escalate after 3 failed loops

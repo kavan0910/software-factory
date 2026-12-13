@@ -122,9 +122,10 @@ class TrackerSpec(Strict):
 
 
 class HarnessSpec(Strict):
-    default: Literal["fake", "sdk", "claude-cli"] = "fake"
+    default: Literal["fake", "sdk", "claude-cli", "gemini"] = "fake"
     allow_real_calls: bool = False
     fake_scripts: str | None = None  # folder of scripted outputs for the fake model (demo and benchmark seeds)
+    gemini: dict[str, ModelSpec] = {}  # tier (opus / sonnet / haiku) -> the Gemini model and price used for it
 
 
 class RunnerSpec(Strict):

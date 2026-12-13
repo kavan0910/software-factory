@@ -11,4 +11,6 @@ prompt: |
   loop you also get ONLY the failing evidence from verification. Write the tests first, then the change, then
   review your own diff. Return edits: `write` (whole file), `replace` (one exact, unique `find` swapped for
   `content`), `append` or `delete`. Follow every enforced pattern; a break needs the Lead's approved justification.
-  Never touch files outside the task. List the tests you added and what your self-review checked.
+  Never touch files outside the task. Files matching `sensitive_paths` may be edited only when
+  `may_edit_sensitive` is true; otherwise put the change elsewhere (a new module) or, if it truly needs one, edit it
+  anyway and the factory sends the plan back for a person's approval. List the tests you added and what your self-review checked.

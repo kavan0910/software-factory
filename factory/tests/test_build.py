@@ -129,15 +129,24 @@ def test_rework_limit_opens_a_draft_pr_and_escalates(build_line):
     assert line.orch.ticket(key).flags["rework"] == 3 and line.notes
 
 
-def test_edit_to_a_sensitive_path_is_refused(build_line):
+def test_edit_to_a_sensitive_path_goes_back_to_the_plan_and_a_person(build_line):
+    """Seen on a real Gemini run: the plan missed a sensitive file, and the Dev retried it until escalation. Now the
+    refusal sends the plan back to the Lead with the file, code flags it, and a person approves before it is edited."""
     bad = {"edits": [{"path": "calc/secret.py", "action": "write", "content": "TOKEN = 'x'\n"}]}
     line = build_line({("dev", "implement"): lambda call: bad})
     key = drive_to_implement(line)
-    for _ in range(3):
-        line.tick()
+    line.tick()
     assert line.events("edit_rejected")
-    assert line.state(key) == "escalated"
-    assert not (line.workspace.worktree(key) / "calc" / "secret.py").exists()
+    assert not (line.workspace.worktree(key) / "calc" / "secret.py").exists()  # nothing written
+    assert line.state(key) == "awaiting-plan-approval"
+    t = line.orch.ticket(key)
+    assert json.loads(t.plan_json)["touches_sensitive"] and not t.flags.get("rework")  # no rework loop spent
+    lead = [c for c in line.harness.calls if c.role == "lead" and c.stage == "plan"][-1]
+    assert "calc/secret.py" in lead.inputs["feedback"] and lead.inputs["sensitive_paths"]
+    line.say(key, "/approve-plan")
+    line.tick()
+    dev_in = [c for c in line.harness.calls if c.role == "dev"][-1].inputs
+    assert dev_in["may_edit_sensitive"] and (line.workspace.worktree(key) / "calc" / "secret.py").exists()
 
 
 def test_review_changes_go_back_to_implement_with_the_comments(build_line):

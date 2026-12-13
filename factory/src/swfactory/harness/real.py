@@ -137,3 +137,92 @@ class ClaudeCliHarness:
             {"role": "assistant", "content": res.get("result", "")},
         ]
         return RawResult(output=parse_json_object(res.get("result", "")), usage=usage, transcript=transcript)
+
+
+class GeminiHarness:
+    """Google Gemini (REST generateContent), API key from Keychain service factory/gemini.
+
+    The agents keep their Claude tiers (opus / sonnet / haiku) in agents/*.yaml; `harness.gemini` maps each tier to
+    a Gemini model and its price, so switching providers never edits an agent. One call per agent, JSON out, like
+    the other real harnesses. Thinking tokens are billed as output.
+    """
+
+    name = "gemini"
+    URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+
+    def __init__(
+        self,
+        allow_real_calls: bool,
+        models: dict[str, ModelSpec],
+        keychain_service: str = "factory/gemini",
+        timeout_s: float = 600,
+        retries: int = 4,
+        client=None,
+    ):
+        self.allow, self.models, self.service = allow_real_calls, models, keychain_service
+        self.timeout, self.retries, self._client = timeout_s, retries, client
+
+    def _key(self) -> str:
+        import keyring
+
+        key = keyring.get_password(self.service, "api-key")
+        if not key:
+            raise RealCallsDisabled(f"no Gemini API key in Keychain service {self.service!r} (account 'api-key')")
+        return key
+
+    def run(self, call: AgentCall, agent: AgentSpec, model: ModelSpec, system_prompt: str) -> RawResult:
+        if not self.allow:
+            raise RealCallsDisabled("harness.allow_real_calls is false in factory.yaml")
+        gm = self.models.get(model.id)
+        if gm is None:
+            raise RealCallsDisabled(f"harness.gemini maps no Gemini model for {model.id!r}")
+        import httpx
+
+        prompt = task_prompt(call)
+        body = {
+            "systemInstruction": {"parts": [{"text": system_prompt}]},
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 65536},
+        }
+        client = self._client or httpx.Client(timeout=self.timeout)
+        t0, res, last = time.time(), None, ""
+        try:
+            for i in range(self.retries + 1):
+                r = client.post(self.URL.format(model=gm.id), headers={"x-goog-api-key": self._key()}, json=body)
+                if r.status_code == 200:
+                    res = r.json()
+                    break
+                last = f"{r.status_code}: {r.text[:1500]}"
+                if r.status_code == 429 and "spending cap" in r.text.lower():
+                    # Waiting will not help: the account's monthly cap is spent until someone raises it.
+                    raise RealCallsDisabled(f"Gemini spending cap reached ({gm.id}); raise it at ai.studio/spend")
+                if r.status_code not in (429, 500, 502, 503, 504) or i == self.retries:
+                    break
+                time.sleep(min(60, 4 * 2**i))
+        finally:
+            if self._client is None:
+                client.close()
+        if res is None:
+            raise RuntimeError(f"Gemini {gm.id} failed: {last}")
+        u = res.get("usageMetadata", {})
+        cached = u.get("cachedContentTokenCount", 0)
+        usage = Usage(
+            model=gm.id,
+            tokens_in=u.get("promptTokenCount", 0) - cached,
+            tokens_out=u.get("candidatesTokenCount", 0) + u.get("thoughtsTokenCount", 0),
+            tokens_cached=cached,
+            duration_s=round(time.time() - t0, 2),
+        )
+        usage.cost_usd = price(gm, usage.tokens_in, usage.tokens_out, usage.tokens_cached)
+        cand = (res.get("candidates") or [{}])[0]
+        text = "".join(p.get("text", "") for p in cand.get("content", {}).get("parts", []) if not p.get("thought"))
+        transcript = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": prompt},
+            {"role": "assistant", "content": text, "finish": cand.get("finishReason"), "usage": u},
+        ]
+        try:
+            output = parse_json_object(text)
+        except ValueError:  # an unparseable reply fails the schema check (one retry), and its cost is still recorded
+            output = {"_unparseable": text[:4000], "_finish": cand.get("finishReason")}
+        return RawResult(output=output, usage=usage, transcript=transcript)

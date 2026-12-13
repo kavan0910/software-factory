@@ -776,7 +776,9 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         pm: Questions = self.agent(t, "pm", "clarify", inputs)
         questions = list(pm.questions)
         if round_no == 1:
-            tpm: TechReview = self.agent(t, "tpm", "clarify", {"ticket": self.ticket_input(t)})
+            tpm: TechReview = self.agent(
+                t, "tpm", "clarify", {"ticket": self.ticket_input(t), "pm_questions": [q.text for q in pm.questions]}
+            )
             self.con.execute(
                 "UPDATE tickets SET work_type = ?, size = ? WHERE key = ?", (tpm.work_type, tpm.size, t.key)
             )
@@ -794,7 +796,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
                 return self.transition(t, "rejected", "oversized", why=tpm.reason)
             if tpm.oversized:  # R6.2: no longer a rejection; the Lead proposes a mission
                 return self.transition(t, "mission-plan", "oversized_mission", why=tpm.reason or tpm.size)
-            questions += tpm.questions
+            questions += clarify.new_questions(questions, tpm.questions)  # the TPM must not re-ask what PM asks
             if flags.get("clarify_override") != "no-questions":
                 # Learned clarification (R5.2): the creator x repo x work type profile decides how much to ask.
                 d = clarify.decide(
@@ -1066,10 +1068,18 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
             "size": t.size,
             "lessons": self.lessons_for(t, "lead", kinds=("plan", "implement", "verify", "review")),
         }
+        globs = self.sensitive_globs(t)
+        if globs:
+            inputs["sensitive_paths"] = globs
         if flags.get("plan_feedback"):
             inputs["feedback"] = flags["plan_feedback"]
             inputs["previous_plan"] = json.loads(t.plan_json) if t.plan_json else None
         plan: Plan = self.agent(t, "lead", "plan", inputs)
+        import fnmatch
+
+        planned = [f for s in plan.subtasks for f in s.files] + list(flags.get("needs_sensitive") or [])
+        if not plan.touches_sensitive and any(fnmatch.fnmatch(f, g) for f in planned for g in globs):
+            plan = plan.model_copy(update={"touches_sensitive": True})  # decided in code, never left to the model
         level = trust.get(self.con, t.creator, t.repo, self.f.spec.trust, self.clock())["level"]
         if t.flags.get("charter"):
             level = "L0"  # R6.1: a charter's tickets start at L0, whatever the owner's own trust

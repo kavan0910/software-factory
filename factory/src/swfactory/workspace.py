@@ -46,6 +46,15 @@ class WorkspaceError(RuntimeError):
     pass
 
 
+class SensitivePathError(WorkspaceError):
+    """An edit to a path the repo profile marks sensitive, on a plan that did not flag it: a plan question, not a
+    Dev mistake, so it goes back to the Lead and a person instead of burning rework loops."""
+
+    def __init__(self, paths: list[str]):
+        super().__init__(f"edit to sensitive path {', '.join(paths)} without a flagged plan")
+        self.paths = paths
+
+
 def branch_for(ticket: str) -> str:
     return "factory/" + re.sub(r"[^a-z0-9-]+", "-", ticket.lower())
 
@@ -162,8 +171,8 @@ class Workspace:
         """Apply Dev's edits. Refuses paths outside the worktree, inside .git, or on a sensitive path the plan did not
         flag. Returns the changed paths."""
         root = path.resolve()
-        changed = []
-        for e in edits:
+        changed, blocked = [], []
+        for e in edits:  # check every edit before writing any, so a refused change leaves the worktree untouched
             target = (root / e.path).resolve()
             if root not in target.parents:
                 raise WorkspaceError(f"edit outside the worktree: {e.path}")
@@ -171,7 +180,12 @@ class Workspace:
             if rel.split("/")[0] == ".git":
                 raise WorkspaceError(f"edit outside the worktree (inside .git): {e.path}")
             if not allow_sensitive and any(fnmatch.fnmatch(rel, pat) for pat in sensitive):
-                raise WorkspaceError(f"edit to sensitive path {e.path} without a flagged plan")
+                blocked.append(rel)
+        if blocked:
+            raise SensitivePathError(sorted(set(blocked)))
+        for e in edits:
+            target = (root / e.path).resolve()
+            rel = target.relative_to(root).as_posix()
             if e.action == "delete":
                 target.unlink(missing_ok=True)
             elif e.action == "write":

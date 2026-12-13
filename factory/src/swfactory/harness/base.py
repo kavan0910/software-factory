@@ -1,5 +1,6 @@
 """Harness interface (layer 03): run one agent on typed inputs and get a typed output plus usage. Implementations:
-FakeHarness (scripted, no spend), SdkHarness (Claude Agent SDK) and ClaudeCliHarness (claude -p).
+FakeHarness (scripted, no spend), SdkHarness (Claude Agent SDK), ClaudeCliHarness (claude -p) and GeminiHarness
+(Google Gemini REST).
 """
 
 from __future__ import annotations

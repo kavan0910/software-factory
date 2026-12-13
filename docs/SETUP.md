@@ -1,0 +1,385 @@
+# Setting up the Software Factory on a new machine
+
+This guide takes a fresh machine to a working factory: tickets in, agents at work in Docker sandboxes, pull requests out. It also covers running it day to day, turning on the optional lanes, and moving an existing factory from one machine to another.
+
+All commands run from the `factory/` folder of this repo unless a step says otherwise.
+
+---
+
+## 1. What you are setting up
+
+```
+ your machine
+ ├─ factory runner (Python)      the orchestrator: ticks the blueprint, calls agents, owns every credential
+ │   ├─ state DB (SQLite)        tickets, runs, scores, lessons, trust, releases (.factory-state.nosync/)
+ │   ├─ runs/                    every agent call: input, prompt, transcript, output, usage (runs.nosync/)
+ │   └─ console                  http://127.0.0.1:8787 (Runs, Blueprint, Dashboard, Scorers, Benchmarks)
+ ├─ Docker
+ │   ├─ factory-sbx-<ticket>     one sandbox per ticket: the worktree mounted in, no credentials
+ │   ├─ factory-egress-proxy     the only way out of a sandbox, allowlisted hosts only
+ │   └─ staging / red team       release canaries and red-team targets, on internal networks
+ └─ outside
+     ├─ model API                Gemini or Anthropic (the key never enters a container)
+     ├─ GitHub (gh)              branches and PRs on the target repo
+     └─ tracker                  the local stand-in, or Jira Cloud
+```
+
+Agents never talk to GitHub, Jira or the network directly. They return typed JSON, the orchestrator applies it, and every command they need runs inside the ticket's sandbox.
+
+---
+
+## 2. Requirements
+
+| | Minimum | Notes |
+|---|---|---|
+| OS | macOS 14+ (Apple silicon or Intel) | Linux works too; see [Linux notes](#linux-notes). Windows: use WSL2 and follow the Linux notes. |
+| Memory | 16 GB | Set `concurrency: 1` in `factory.yaml` while perf checks run. 32 GB lets you keep 2. |
+| Disk | 20 GB free | The sandbox image is about 3 GB; each ticket's worktree and dependencies add a few hundred MB. |
+| Network | Outbound HTTPS | Model API, GitHub, PyPI, npm. |
+
+### Tools
+
+| Tool | Why | macOS install |
+|---|---|---|
+| Docker (OrbStack or Docker Desktop) | sandboxes, staging, red team | `brew install --cask orbstack` (lighter on 16 GB) |
+| uv + Python 3.12 | the factory itself | `brew install uv` then `uv python install 3.12` |
+| git 2.40+ | worktrees | `brew install git` |
+| gh | branches, PRs, CI status | `brew install gh` |
+| Node 22 + npm | only to rebuild the console UI or run the pilot locally | `brew install node@22` |
+| graphify (optional) | code graph for the TPM and Lead | `uv tool install graphifyy && graphify install` |
+
+Check them:
+
+```bash
+docker info >/dev/null && echo docker ok
+uv --version && git --version && gh --version
+```
+
+---
+
+## 3. Get the code and install
+
+```bash
+mkdir -p ~/code && cd ~/code
+gh auth login                                   # pick GitHub.com, HTTPS, and let gh be your git credential helper
+gh auth refresh -s repo,workflow                # the factory pushes branches and reads CI status
+gh repo clone kavan0910/software-factory
+cd software-factory/factory
+uv sync                                         # creates .venv with Python 3.12 and every dependency
+uv run factory validate                         # -> factory validate: OK (26 states, 45 transitions, ...)
+uv run pytest -q                                # optional: the whole suite, about 90 s
+```
+
+> Keep the repo **outside** iCloud Drive, Dropbox or OneDrive folders. Sync tools corrupt live SQLite files and hide virtualenv files. If it has to live in a synced folder, the state folders already end in `.nosync` (iCloud skips those).
+
+---
+
+## 4. Build the sandbox
+
+Every command an agent runs happens inside a per-ticket container that can reach only the hosts in `sandbox/proxy/allowlist.txt`.
+
+```bash
+cd sandbox
+python3 sandbox.py build        # factory-sandbox:0.1.0 and factory-egress-proxy:0.1.0 (first build: 5-10 min)
+python3 sandbox.py up           # the two networks + the egress proxy
+python3 sandbox.py selftest     # expect 13/13: no credentials inside, allowlisted egress only, timeouts kill
+cd ..
+```
+
+If your agents need another host (a private package index, say), add it to `sandbox/proxy/allowlist.txt` and run `python3 sandbox/sandbox.py reload`. Details: [`factory/sandbox/README.md`](../factory/sandbox/README.md).
+
+---
+
+## 5. Pick the repo the factory works on
+
+The factory works on the repos listed under `repos:` in `factory.yaml`. Out of the box that is the pilot app, `kavan0910/pilot-tasktracker` (private: you need access, or use your own repo).
+
+### Using the pilot
+
+```bash
+gh repo clone kavan0910/pilot-tasktracker ~/code/pilot-tasktracker   # only needed to look at it or run it yourself
+```
+
+Nothing else is needed: the factory clones it into its own work folder.
+
+### Using your own repo
+
+1. **Add a repo profile** at `.factory/profile.yaml` in that repo. It tells the factory how to install, lint, test, run E2E and perf, which paths are sensitive, where sealed scenarios go, and how a release runs. Start from the pilot's profile (`pilot-tasktracker/.factory/profile.yaml`) and change the commands. The sections that matter most:
+
+   ```yaml
+   name: my-service
+   commands:
+     install: { backend: uv sync --directory backend }
+     lint: uv run --directory backend ruff check .
+     test: { backend: uv run --directory backend pytest }
+     e2e: npm --prefix e2e test            # optional
+     perf: perf/run.sh                     # optional; compared branch vs main
+   sensitive_paths:                        # edits here need a flagged plan and a person's approval
+     - backend/app/auth/**
+     - backend/app/models.py
+   sealed:                                 # where QA's hidden acceptance scenarios are staged at verify
+     dir: backend/tests/sealed
+     command: uv run --directory backend pytest -q tests/sealed/{name}
+   ```
+
+   The commands run **inside the sandbox**, so they may only use what the image has (Python 3.12 + uv, Node 22 + npm, Playwright with Chromium, Locust, lhci, git, ripgrep, jq).
+
+2. **Index it for agents** (recommended). Copy the skill and run it once from a Claude Code session in that repo:
+
+   ```bash
+   cp -R ~/code/software-factory/skills/agent-ready ~/.claude/skills/
+   # then, in Claude Code inside the repo:  /agent-ready
+   ```
+
+   That writes `.factory/index/` (topics, symbols, `patterns.toon`). Commit it: the Dev reads it before any file.
+
+3. **Point the factory at it** in `factory.yaml`:
+
+   ```yaml
+   repos:
+     my-service:
+       url: https://github.com/you/my-service
+       profile: .factory/profile.yaml
+       default_branch: main
+   ```
+
+4. Run `uv run factory validate` again.
+
+---
+
+## 6. Credentials
+
+Keys live in the OS keychain, read only by the factory process on the host. They are never written to disk in the repo and never enter a container.
+
+| What | Keychain service / account | When you need it |
+|---|---|---|
+| **Gemini** API key | `factory/gemini` / `api-key` | harness `gemini` |
+| **Anthropic** API key | `factory/anthropic` / `api-key` | harness `sdk` |
+| Jira bot API token | `factory/jira` / *bot email* | tracker `jira` |
+| Sentry token | `factory/sentry` / *org slug* | sentry `api` |
+| Firecrawl key | `factory/firecrawl` / `api-key` | optional |
+| GitHub | `gh auth login` (step 3) | always, for real PRs |
+
+Store a key without it landing in your shell history (macOS prompts for the value):
+
+```bash
+security add-generic-password -s factory/gemini -a api-key -w
+security add-generic-password -s factory/anthropic -a api-key -w
+```
+
+Check it is readable by the factory:
+
+```bash
+uv run python -c "import keyring; print(bool(keyring.get_password('factory/gemini', 'api-key')))"
+```
+
+**Set a spend limit at the provider** (Google AI Studio or the Anthropic Console) before turning on real calls. The factory's own guards are per ticket (below); the provider limit is the backstop.
+
+---
+
+## 7. Choose how agents think (the harness)
+
+In `factory.yaml`:
+
+```yaml
+harness:
+  default: fake            # fake | gemini | sdk | claude-cli
+  allow_real_calls: false  # real harnesses refuse to run while this is false
+```
+
+| Harness | What it is | Needs |
+|---|---|---|
+| `fake` | Scripted outputs from `fixtures/fake/`, priced at real rates. No spend, deterministic, only knows the demo tickets. | nothing |
+| `gemini` | Google Gemini over REST. Each Claude tier maps to a Gemini model under `harness.gemini` (opus → `gemini-3.1-pro-preview`, sonnet → `gemini-3.8-flash`, haiku → `gemini-3.1-flash-lite`). | `factory/gemini` key |
+| `sdk` | Claude Agent SDK. | `uv add claude-agent-sdk` and the `factory/anthropic` key |
+| `claude-cli` | Claude Code headless (`claude -p`) on your own Claude login. | Claude Code installed and logged in |
+
+To go live:
+
+```yaml
+harness:
+  default: gemini
+  allow_real_calls: true
+budget_usd: { soft: 15, hard: 30 }   # per ticket: a soft warning, then the ticket stops (over-budget)
+```
+
+For a first run, lower the hard budget (for example `{ soft: 2, hard: 5 }`). A full small ticket on Gemini costs well under a dollar.
+
+Model tiers per agent are in `agents/*.yaml` (`model: opus | sonnet | haiku`); prices per tier are under `models:` (Claude) and `harness.gemini` (Gemini). Benchmarks (`factory bench`) are how you change them with evidence.
+
+---
+
+## 8. First run
+
+### Option A: try it safely in a demo instance (recommended first)
+
+A demo instance has its own state, tracker and worktrees, uses a bare local copy of the repo as its origin, and keeps PRs in a local file. Nothing reaches GitHub. Everything else is real: the sandbox, the repo's suites, E2E, perf, sealed scenarios and the release canary.
+
+```bash
+export FACTORY_INSTANCE=$PWD/.factory-demo-1.nosync
+uv run factory demo init                       # bare copy of the pilot + overlay.yaml
+uv run factory console --run --port 8788       # the console + runner for this instance
+```
+
+To run real models only inside the instance, add to `.factory-demo-1.nosync/overlay.yaml`:
+
+```yaml
+harness: { default: gemini, allow_real_calls: true }
+budget_usd: { soft: 2, hard: 5 }
+```
+
+In a second terminal (same `FACTORY_INSTANCE`):
+
+```bash
+uv run factory start --title "Export a project's tasks as CSV" --reporter alice
+uv run factory tracker show FACT-1                               # the questions, as the creator sees them
+uv run factory tracker comment FACT-1 --author alice "1. ... 2. ..."
+uv run factory tracker comment FACT-1 --author alice "/approve"        # the spec
+uv run factory tracker comment FACT-1 --author alice "/approve-plan"   # the plan
+uv run factory demo merge FACT-1                                 # you, the reviewer, merge the local PR
+```
+
+Watch it move on http://127.0.0.1:8788. `factory demo seed` fills the dashboards with ten days of history (on the fake model), and `factory demo rehearse --runs 2` runs the golden ticket twice end to end, timed. Unset `FACTORY_INSTANCE` to go back to the real line.
+
+### Option B: the real line
+
+```bash
+unset FACTORY_INSTANCE
+uv run factory console --run          # http://127.0.0.1:8787; this process is also the runner
+uv run factory start --title "Filter tasks by status" --reporter alice
+```
+
+The line then waits on people at exactly these points:
+
+| Gate | Who | How |
+|---|---|---|
+| Questions | the ticket's creator | reply with numbered answers |
+| Spec | the creator | `/approve`, or reply with changes |
+| Plan | the creator (until trusted) | `/approve-plan`, or reply with changes |
+| Mission | the creator | `/approve-mission` for a split oversized ticket |
+| PR | a reviewer | review and merge on GitHub; the factory never merges |
+
+Only one runner may tick a state DB at a time (a lease enforces it). The CLI, MCP and console never tick: they write and wake the runner.
+
+---
+
+## 9. Everyday use
+
+```bash
+uv run factory status FACT-4                 # transitions, every agent run with cost, sealed predictions
+uv run factory steer FACT-4 "Keep the columns in list order"   # read by the ticket's next agent
+uv run factory pause FACT-4 | resume FACT-4 | stop
+uv run factory hold implement                # stop the whole line before implement (release: --release)
+uv run factory handoff FACT-4                # take over in your own Claude Code session in its worktree
+uv run factory resume FACT-4 --handoff       # hand it back: your changes go to verify
+uv run factory comment FACT-4 plan 1 "Split the tests out" --line 3   # a typed comment on an artifact
+uv run factory metrics                       # cost per merged PR, revert rate, cycle times, outcomes
+uv run factory score FACT-4                  # the 8 scorers on one run
+uv run factory improve --dry-run             # what the improver would change in the factory definition
+uv run factory trust show | set alice L1     # plan approval levels per user x repo
+```
+
+Notifications for blocked, escalated, over-budget and PR-ready tickets arrive as macOS notifications.
+
+### Drive it from Claude Code (MCP)
+
+The repo root has `.mcp.json`, so a Claude Code session opened in `software-factory/` sees the `software-factory` MCP server (start_ticket, status, steer, pause, resume, report, answer, metrics, run_benchmark). For use from any folder:
+
+```bash
+claude mcp add software-factory -s user -- uv run --directory ~/code/software-factory/factory factory --root . mcp
+```
+
+Then: "start a ticket to filter tasks by status" in any Claude Code session.
+
+### In PR threads
+
+A comment that starts with `/factory fix this` on the factory's PR (from the ticket's creator or a repo writer) sends that comment back through implement → verify and pushes to the same PR.
+
+---
+
+## 10. Optional lanes
+
+All are off or on a stand-in by default. Turn them on in `factory.yaml`.
+
+| Lane | Turn on | Needs |
+|---|---|---|
+| **Jira** intake | `tracker.kind: jira`, fill `tracker.jira.site` and `email` | a FACT project, a Factory Bot account, its token in `factory/jira` |
+| **Release** (deploy → canary → released / rollback) | `release.enabled: true` (on by default) | a `release:` section in the repo profile (Dockerfile, health path, canary journeys). Staging is Docker on 127.0.0.1. Drill: `factory release exercise --plant bad-summary` |
+| **Sentry** signals | `sentry.kind: api`, fill `url`, `org`, `project` | a Sentry token in `factory/sentry` |
+| **Charters** (standing goals on a heartbeat) | `enabled: true` in `charters/<name>.yaml` | its objectives' signals (e.g. Sentry) |
+| **Recipes** (chores: dependency bump, lint autofix, docs sync, secret scan, API drift) | `enabled: true` in `automations/<name>.yaml`; run now with `factory recipe run <name>` | nothing extra |
+| **Hooks** (policy on transitions and edits) | `hooks:` in `factory.yaml` or `repos.<name>.hooks` | the hook scripts in `hooks/` |
+| **Red team** | `factory redteam run --plant idor-tasks` | Docker; staging runs on an internal network with no internet |
+| **Benchmarks** | `factory bench case FACT-2`, then `factory bench run implement-models` | merged tickets; real calls for real quality numbers |
+
+---
+
+## 11. Moving an existing factory to another machine
+
+The definition is in git; the history is in two folders.
+
+| Folder | Holds | Move it? |
+|---|---|---|
+| `factory/.factory-state.nosync/` | `factory.db` (tickets, runs, scores, lessons, trust, releases) and `tracker.db` (the local tracker) | yes, to keep history |
+| `factory/runs.nosync/` | transcripts and artifacts, kept 90 days | yes, if you want transcripts and reports |
+| `factory/.factory-state.nosync/work/` | clones and worktrees | no: delete it, the factory re-clones |
+| `.factory-demo-*.nosync/` | demo instances | optional |
+
+On the old machine:
+
+```bash
+uv run factory stop                      # or stop the console/runner process
+cd ~/code/software-factory/factory
+tar czf ~/factory-state.tgz --exclude='.factory-state.nosync/work' .factory-state.nosync runs.nosync
+python3 sandbox/sandbox.py cleanup       # remove its sandboxes
+```
+
+On the new machine, after steps 2–7:
+
+```bash
+cd ~/code/software-factory/factory
+tar xzf ~/factory-state.tgz
+uv run factory validate && uv run factory status
+uv run factory console --run
+```
+
+Tickets resume where they were: every comment is posted idempotently, so nothing is posted twice. Keys don't travel with the archive: store them again (step 6). Never run two runners against copies of the same state that both talk to the same GitHub repo and tracker.
+
+---
+
+## 12. Rebuilding the console UI
+
+The built console is checked in (`src/swfactory/console/static`), so running it needs no Node. To change it:
+
+```bash
+cd console-web
+npm ci
+npm run dev        # http://127.0.0.1:5173, proxies the API to 8787
+npm run build      # writes into ../src/swfactory/console/static
+```
+
+---
+
+## 13. Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `RealCallsDisabled: harness.allow_real_calls is false` | Set it to `true` (in `factory.yaml` or the instance overlay). |
+| `no Gemini API key in Keychain service 'factory/gemini'` | Store it (step 6) under account `api-key`. |
+| `docker: ... bind source path does not exist` | Docker Desktop lost a file share after a folder was recreated. The factory retries once; if it persists, restart Docker or use a new instance folder name. On Docker Desktop, the repo must sit under a shared path (`/Users` is shared by default). |
+| Sandbox can't reach a package host | Add it to `sandbox/proxy/allowlist.txt`, then `python3 sandbox/sandbox.py reload`. |
+| Port 8787 in use | `factory console --run --port 8790`. |
+| A ticket says `escalated` | `factory status KEY` shows why, and the thread has the last failing evidence. Fix the cause, then `factory resume KEY` (it restarts from clarify), or take it over with `factory handoff KEY`. |
+| A ticket sits at a hook | `factory hooks` shows the block; `factory hooks note KEY "..."` adds a TPM note and retries. |
+| Perf fails on a change that shouldn't affect speed | Perf fails only above +10% **and** +25 ms p95 after a re-measure; on a busy machine set `concurrency: 1`. |
+| `gh` push or PR fails | `gh auth status`; it needs `repo` and `workflow` scopes (`gh auth refresh -s repo,workflow`). |
+| Stray containers after a crash | `python3 sandbox/sandbox.py cleanup` and `docker ps -a --filter name=factory-release -q \| xargs -r docker rm -f`. |
+
+---
+
+## Linux notes
+
+- **Keychain:** `keyring` uses the Secret Service (GNOME Keyring or KWallet). On a headless server install `keyrings.alt` (`uv add keyrings.alt`) and set `PYTHON_KEYRING_BACKEND=keyrings.alt.file.PlaintextKeyring`, or use a proper secret store; store keys with `uv run keyring set factory/gemini api-key`.
+- **Notifications** use `osascript` and are skipped silently on Linux.
+- **Docker:** add your user to the `docker` group. No file-sharing setup is needed.
+- Everything else (uv, gh, the sandbox, the console) works the same.

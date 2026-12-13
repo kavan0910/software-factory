@@ -51,7 +51,7 @@ uv run factory release exercise --plant bad-summary   # a canary drill on Docker
 uv run factory release                    # releases (canary results) and incidents (MTTR)
 uv run factory hooks                      # declared hooks, recent runs, tickets a hook is holding
 uv run factory hooks note FACT-4 "Migrate first; no backfill; drop the column to roll back"   # TPM note + retry
-uv run pytest                             # 188 tests
+uv run pytest                             # 191 tests
 ```
 
 `factory pause | resume [KEY] | stop`, `factory hold STATE... [--release]` (stop the line at a state, for step-by-step demos), `factory trust show | set USER L0|L1|L2`,
@@ -92,9 +92,10 @@ uv run pytest                             # 188 tests
   budget and stops the ticket at $30 (`over-budget`).
 - **Resumable.** All state is in SQLite and every comment is posted idempotently, so a crash, sleep or restart
   picks up where it left off without double-posting.
-- **Real model calls are off.** `harness.default: fake` runs a scripted model priced at real rates. The Agent SDK
-  and `claude -p` harnesses exist but refuse to run until `harness.allow_real_calls: true` and a key is in the
-  Keychain (`security add-generic-password -s factory/anthropic -a api-key -w`).
+- **Real model calls are opt-in.** `harness.default: fake` runs a scripted model priced at real rates. The Gemini
+  harness (`gemini`: each Claude tier mapped to a Gemini model under `harness.gemini`, key in Keychain
+  `factory/gemini`), the Agent SDK and `claude -p` refuse to run until `harness.allow_real_calls: true`. Full setup:
+  [`../docs/SETUP.md`](../docs/SETUP.md).
 - **Going live on Jira.** Set `tracker.kind: jira`, fill `tracker.jira.site` and `email`, and store the bot's token:
   `security add-generic-password -s factory/jira -a <bot email> -w`.
 

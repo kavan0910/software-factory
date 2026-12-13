@@ -12,5 +12,6 @@ console-web/*.tsbuildinfo
 
 # demo and rehearsal instances (Phase 6)
 .factory-demo*.nosync/
+.factory-gemini*.nosync/
 .factory-rehearsal-*.nosync/
 demo/recording/*.webm

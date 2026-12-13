@@ -20,7 +20,7 @@ from ..config import Factory
 from ..schemas import SCHEMAS
 from .base import AgentCall, AgentOutputInvalid, Harness, OverBudget, RealCallsDisabled, Usage
 from .fake import FakeHarness
-from .real import ClaudeCliHarness, SdkHarness
+from .real import ClaudeCliHarness, GeminiHarness, SdkHarness
 
 __all__ = ["AgentOutputInvalid", "HarnessContext", "OverBudget", "RealCallsDisabled", "make_harness", "run_agent"]
 
@@ -43,6 +43,9 @@ def make_harness(factory: Factory, kind: str | None = None) -> Harness:
         return SdkHarness(allow)
     if kind == "claude-cli":
         return ClaudeCliHarness(allow)
+    if kind == "gemini":  # keyed by the tier's Claude model id, which is what run_agent passes in
+        tiers = factory.spec.models
+        return GeminiHarness(allow, {tiers[t].id: m for t, m in factory.spec.harness.gemini.items() if t in tiers})
     raise ValueError(f"unknown harness {kind!r}")
 
 

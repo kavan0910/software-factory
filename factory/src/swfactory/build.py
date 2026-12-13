@@ -21,7 +21,7 @@ from . import sealed as S
 from . import verify as V
 from .profile import RepoProfile, load_profile
 from .schemas import Change, Plan, QAReport, ReportSummary, SealedScenarios, SecurityReport
-from .workspace import Workspace, WorkspaceError, branch_for
+from .workspace import SensitivePathError, Workspace, WorkspaceError, _git, branch_for
 
 MAX_FILE_CHARS = 12_000
 MAX_CONTEXT_CHARS = 60_000
@@ -67,6 +67,18 @@ class BuildHandlers:
 
     def repo_spec(self, t):
         return self.f.spec.repos[t.repo]
+
+    def sensitive_globs(self, t) -> list[str]:
+        """The repo profile's sensitive paths as main has them (for the Lead, before any worktree exists)."""
+        import yaml
+
+        repo = self.repo_spec(t)
+        try:
+            clone = self.workspace.fetched_clone(repo.url, repo.default_branch)
+            data = yaml.safe_load(_git(clone, "show", f"origin/{repo.default_branch}:{repo.profile}")) or {}
+            return [str(g) for g in data.get("sensitive_paths") or []]
+        except Exception:  # no profile yet: nothing is sensitive, and verify still runs every check
+            return []
 
     def ensure_workspace(self, t) -> tuple[Path, RepoProfile]:
         repo = self.repo_spec(t)
@@ -236,6 +248,8 @@ class BuildHandlers:
             "patterns": patterns,
             "files": files,
             "loop": t.flags.get("rework", 0),
+            "sensitive_paths": profile.sensitive_paths,
+            "may_edit_sensitive": plan.touches_sensitive,
         }
         if t.flags.get("evidence"):
             inputs["failing_evidence"] = t.flags["evidence"]  # only what failed, never the whole reports
@@ -275,6 +289,16 @@ class BuildHandlers:
             changed = Workspace.apply(
                 path, change.edits, profile.sensitive_paths, allow_sensitive=plan.touches_sensitive
             )
+        except SensitivePathError as e:
+            # Not a Dev mistake: the plan missed a sensitive file. Back to the Lead with it, then a person approves.
+            db.event(self.con, t.key, "edit_rejected", self.clock(), error=str(e), sensitive=e.paths)
+            self.set_flags(
+                t,
+                plan_feedback=f"The Dev needs to edit {', '.join(e.paths)}, which the repo profile marks sensitive. "
+                "List them in the subtasks' files and set touches_sensitive.",
+                needs_sensitive=e.paths,
+            )
+            return self.transition(self.ticket(t.key), "plan", "needs_sensitive", why=str(e))
         except WorkspaceError as e:
             db.event(self.con, t.key, "edit_rejected", self.clock(), error=str(e))
             loops = t.flags.get("rework", 0) + 1

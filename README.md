@@ -6,6 +6,7 @@ A ticket-to-pull-request factory: Jira tickets go in, specialist agents work alo
 
 | Path | What it is |
 |---|---|
+| `docs/SETUP.md` | **Start here:** set up and run the factory on a new machine, day-to-day use, optional lanes, moving it between machines. |
 | `docs/software-factory-plan.html` | The POC plan (Rounds 1–6, 12 phases, decision log). Open it in a browser. |
 | `docs/software-factory-competitive.html` | Competitive review and the gaps adopted into Round 6. |
 | `docs/software-factory-grill.html` | The original grilling session that shaped the plan. |
@@ -13,7 +14,7 @@ A ticket-to-pull-request factory: Jira tickets go in, specialist agents work alo
 | `site/` | The landing page (Vite, React 18, TypeScript, three.js, GSAP). |
 | `video/` | The demo film (Remotion). Rendered cuts are in `video/out/`. |
 | `skills/agent-ready/` | A Claude Code skill that indexes a repo for agents (TOON index under `.factory/index/`). |
-| `factory/` | The factory engine (Python 3.12): factory-as-code definition, blueprint engine, tracker, harness, clarify loop, trust gate, sandbox. Phases 0–1 built; see `factory/README.md`. The pilot app lives in the private `kavan0910/pilot-tasktracker` repo. |
+| `factory/` | The factory engine (Python 3.12): factory-as-code definition, blueprint engine, tracker, harness, clarify loop, trust gate, sandbox. All phases built (0–11); see `factory/README.md`, and `docs/SETUP.md` to run it. The pilot app lives in the private `kavan0910/pilot-tasktracker` repo. |
 
 ## Landing page
 

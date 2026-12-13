@@ -30,6 +30,13 @@ harness:
   default: fake
   allow_real_calls: false          # a guard: real harnesses refuse to run while this is false
   fake_scripts: fixtures/fake       # scripted outputs for known demo tickets (the fake model can't write code)
+  # harness `gemini`: each Claude tier runs on a Gemini model (key in Keychain factory/gemini). USD per 1M tokens,
+  # paid tier, prompts <= 200k (aistudio.google.com/docs/pricing, 2026-12-12). 3.8 Flash is priced at its 2027 rate
+  # ($0.75 / $3.75 until 2026-12-31) so the budget guard errs high.
+  gemini:
+    opus:   { id: gemini-3.1-pro-preview, input: 2.0,  output: 12.0, cache_read: 0.2 }
+    sonnet: { id: gemini-3.8-flash,       input: 1.5,  output: 7.5,  cache_read: 0.15 }
+    haiku:  { id: gemini-3.1-flash-lite,  input: 0.25, output: 1.5,  cache_read: 0.025 }
 
 models:
   # USD per million tokens. Benchmarks (Phase 4) may move any stage to another tier through a PR.
