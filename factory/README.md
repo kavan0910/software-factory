@@ -1,5 +1,7 @@
 # The factory
 
+Overview and quick start: the [repo README](../README.md).
+
 The Software Factory engine: a ticket-to-pull-request line defined as code (layer 00), built and tested through
 the plan's Phase 11, with Phase 6 (demo readiness) done last, as the plan says. Plan: [`../docs/software-factory-plan.html`](../docs/software-factory-plan.html).
 
