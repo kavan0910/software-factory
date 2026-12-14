@@ -19,7 +19,7 @@ states:
   pr:                { handler: pr, desc: "The orchestrator pushes the branch and opens the PR with the report attached." }
   awaiting-review:   { handler: awaiting_review, human: true, desc: "A person reviews and merges; the factory never merges." }
   merged:            { handler: merged, desc: "Merged by a person: score the run, Lead retro, then monitor." }
-  deploy:            { handler: deploy, desc: "Main at the merge is built and started on staging beside the stable release." }
+  deploy:            { handler: deploy, desc: "The merged commit is built and started on staging beside the stable release." }
   canary:            { handler: canary, desc: "Canary journeys against the error budget; a breach rolls back and opens an incident." }
   released:          { handler: released, desc: "Promoted to stable with a release note; an incident's hot-fix resolves it here." }
   monitor:           { handler: monitor, desc: "14 days of revert and linked-bug tracking (Phase 3)." }
@@ -66,6 +66,7 @@ transitions:
   - { from: awaiting-review, to: merged, when: merged }
   - { from: merged, to: deploy, when: release_lane }
   - { from: deploy, to: monitor, when: no_release_config }    # the repo declares no release (profile `release:`)
+  - { from: deploy, to: monitor, when: included }             # a later merge's release already contains this change
   - { from: merged, to: monitor, when: no_release_lane }      # until the release lane (Phase 10)
   - { from: deploy, to: canary }
   - { from: canary, to: released, when: healthy }
@@ -79,6 +80,9 @@ transitions:
   - { from: blocked, to: awaiting-plan-approval, when: creator_replied }
   - { from: blocked, to: awaiting-mission-approval, when: creator_replied }
   - { from: escalated, to: clarify, when: operator_resumed }
+  - { from: escalated, to: plan, when: operator_resumed_here }        # `factory resume KEY --here`: where it stopped
+  - { from: escalated, to: implement, when: operator_resumed_here }
+  - { from: escalated, to: verify, when: operator_resumed_here }
   - { from: over-budget, to: plan, when: budget_raised }
   - { from: handed-off, to: verify, when: handed_back }               # the person's changes are the change
   - { from: handed-off, to: implement, when: handed_back_no_change }

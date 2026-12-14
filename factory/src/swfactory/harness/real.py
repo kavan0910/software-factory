@@ -41,7 +41,8 @@ def parse_json_object(text: str) -> dict:
 class SdkHarness:
     name = "sdk"
 
-    def __init__(self, allow_real_calls: bool, keychain_service: str = "factory/anthropic"):
+    def __init__(self, allow_real_calls: bool, keychain_service: str = "factory/anthropic", max_call_usd: float = 2.0):
+        self.max_call_usd = max_call_usd  # the SDK stops a call that would cost more (COST-1)
         self.allow = allow_real_calls
         self.service = keychain_service
 
@@ -64,6 +65,7 @@ class SdkHarness:
                 model=model.id,
                 max_turns=1,
                 allowed_tools=[],
+                max_budget_usd=self.max_call_usd,
                 env={"ANTHROPIC_API_KEY": key},
             )
             text, usage, cost, transcript = "", {}, 0.0, []
@@ -158,9 +160,11 @@ class GeminiHarness:
         timeout_s: float = 600,
         retries: int = 4,
         client=None,
+        max_output_tokens: int = 16384,
     ):
         self.allow, self.models, self.service = allow_real_calls, models, keychain_service
         self.timeout, self.retries, self._client = timeout_s, retries, client
+        self.max_output_tokens = max_output_tokens
 
     def _key(self) -> str:
         import keyring
@@ -182,7 +186,7 @@ class GeminiHarness:
         body = {
             "systemInstruction": {"parts": [{"text": system_prompt}]},
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-            "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 65536},
+            "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": self.max_output_tokens},
         }
         client = self._client or httpx.Client(timeout=self.timeout)
         t0, res, last = time.time(), None, ""

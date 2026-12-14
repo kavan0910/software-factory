@@ -48,7 +48,7 @@ from . import bench, clarify, db, improver, scoring, trust
 from . import metrics as M
 from .config import FactoryConfigError, load_factory, validate
 from .githost import GhCli
-from .harness import HarnessContext, make_harness
+from .harness import DailyBudgetExceeded, HarnessContext, make_harness
 from .lessons import Lessons
 from .orchestrator import Orchestrator, notify_macos
 from .tracker import LocalTracker, make_tracker
@@ -67,6 +67,22 @@ def _setup(args):
 def _orch(args) -> Orchestrator:
     f, con = _setup(args)
     return Orchestrator(f, con, make_tracker(f), make_harness(f), notify=notify_macos)
+
+
+def _runner_orch(args) -> Orchestrator:
+    return with_workers(_orch(args))
+
+
+def with_workers(orch: Orchestrator) -> Orchestrator:
+    """Let the runner spawn worker Orchestrators (own DB connection and tracker, shared model harness) when
+    `concurrency` > 1 (SCL-1)."""
+    f, harness = orch.f, orch.ctx.harness
+
+    def spawn() -> Orchestrator:
+        return Orchestrator(f, db.connect(f.path(f.spec.paths.state_db)), make_tracker(f), harness, notify=notify_macos)
+
+    orch.spawn = spawn
+    return orch
 
 
 def cmd_validate(args) -> int:
@@ -127,7 +143,7 @@ def cmd_tracker(args) -> int:
 
 
 def cmd_tick(args) -> int:
-    print(json.dumps(_orch(args).tick()))
+    print(json.dumps(_runner_orch(args).tick()))
     return 0
 
 
@@ -148,7 +164,7 @@ def run_loop(orch: Orchestrator, interval_s: float, stopping: dict, log=print) -
 
 
 def cmd_run(args) -> int:
-    orch = _orch(args)
+    orch = _runner_orch(args)
     interval = (args.interval or orch.f.spec.tracker.poll_minutes) * 60
     db.set_control(orch.con, "step_delay", str(args.step_delay or 0))  # every start sets it: pacing never sticks
     stopping = {"now": False}
@@ -215,11 +231,71 @@ def cmd_control(args) -> int:
         print(f"{args.key} back from the handoff, now in {_orch(args).resume_handoff(args.key)}")
         db.set_control(con, "wake", "1")
     elif args.key and args.cmd == "resume":
-        print(f"{args.key} resumed in state {_orch(args).resume(args.key)}")
+        print(f"{args.key} resumed in state {_orch(args).resume(args.key, here=getattr(args, 'here', False))}")
         db.set_control(con, "wake", "1")
     else:
         db.set_control(con, "paused", "1" if args.cmd == "pause" else "0")
         print(f"line {'paused' if args.cmd == 'pause' else 'resumed'}")
+    return 0
+
+
+def cmd_budget(args) -> int:
+    """Raise a ticket's hard budget (then `factory resume KEY`), or set the daily cap over every agent call."""
+    f, con = _setup(args)
+    if args.daily is not None:
+        db.set_control(con, "budget_daily", str(args.daily))
+        db.event(con, None, "budget_daily_set", time.time(), daily=args.daily)
+        print(f"daily cap set to ${args.daily:g} (factory.yaml says ${f.spec.budget_usd.get('daily', 0):g})")
+    if args.key:
+        orch = _orch(args)
+        t = orch.ticket(args.key)
+        hard = float(t.flags.get("budget_hard") or f.spec.budget_usd["hard"]) + (args.add or 0)
+        orch.set_flags(t, budget_hard=hard)
+        db.event(con, args.key, "budget_raised", time.time(), hard=hard)
+        print(f"{args.key}: hard budget ${hard:g}, spent ${db.spent_usd(con, args.key):.2f}")
+    if args.daily is None and not args.key:
+        spent = con.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM runs WHERE started_at >= ?", (time.time() - 86400,))
+        cap = db.get_control(con, "budget_daily") or f.spec.budget_usd.get("daily")
+        print(f"last 24h: ${spent.fetchone()[0]:.2f} of a ${float(cap or 0):g} daily cap")
+    return 0
+
+
+def cmd_runs(args) -> int:
+    """`factory runs prune`: old run folders, as a dry run unless --apply (OPS-1)."""
+    from .retention import prune
+
+    f, con = _setup(args)
+    days = args.days if args.days is not None else f.spec.runs_retention_days
+    out = prune(con, f.path(f.spec.paths.runs), f.root, days, time.time(), apply=args.apply)
+    verb = "removed" if out["applied"] else "would remove (dry run; --apply to delete)"
+    print(
+        f"{verb}: {out['runs']} run folders older than {days:g} days, {out['bytes'] / 1e6:.1f} MB;"
+        f" kept {out['protected']} that benchmark cases or open improver PRs use"
+    )
+    return 0
+
+
+def cmd_backup(args) -> int:
+    """Copy the state and tracker databases with SQLite's online backup (safe while the runner writes) (OPS-2)."""
+    import sqlite3
+
+    f, _ = _setup(args)
+    dest = Path(args.to or f.path(".factory-backups.nosync")) / time.strftime("%Y%m%d-%H%M%S")
+    dest.mkdir(parents=True, exist_ok=True)
+    for name in ("state_db", "tracker_db"):
+        src = f.path(getattr(f.spec.paths, name))
+        if not src.exists():
+            continue
+        with sqlite3.connect(str(src)) as a, sqlite3.connect(str(dest / src.name)) as b:
+            a.backup(b)
+        print(f"{name}: {dest / src.name}")
+    if args.keep:
+        old = sorted((p for p in dest.parent.iterdir() if p.is_dir()), reverse=True)[args.keep :]
+        for p in old:
+            for x in p.iterdir():
+                x.unlink()
+            p.rmdir()
+    print(f"run records are files: copy {f.path(f.spec.paths.runs)} with your usual backup tool")
     return 0
 
 
@@ -319,7 +395,10 @@ def cmd_lessons(args) -> int:
         if not con.execute("SELECT 1 FROM lessons WHERE id = ?", (args.id,)).fetchone():
             print(f"no lesson {args.id}")
             return 1
-        ls.set_status(args.id, status, f"{args.lcmd}d by the operator", time.time())
+        if args.lcmd == "approve":
+            ls.approve(args.id, "operator", time.time())
+        else:
+            ls.set_status(args.id, status, "retired by the operator", time.time())
         print(f"lesson L{args.id}: {status}")
         return 0
     q = "SELECT * FROM lessons" + (" WHERE status = ?" if args.status else "") + " ORDER BY id"
@@ -771,6 +850,7 @@ def main(argv: list[str] | None = None) -> int:
             x.add_argument(
                 "--handoff", action="store_true", help="resume from the handoff files (after factory handoff)"
             )
+            x.add_argument("--here", action="store_true", help="resume an escalated ticket where it stopped")
         x.set_defaults(fn=cmd_control)
     sub.add_parser("stop").set_defaults(fn=cmd_control, key=None)
 
@@ -919,6 +999,21 @@ def main(argv: list[str] | None = None) -> int:
     hn.add_argument("key")
     hn.add_argument("note")
     hn.add_argument("--by", default="operator")
+    ru = sub.add_parser("runs", help="run records: prune old ones (a dry run unless --apply)")
+    rusub = ru.add_subparsers(dest="rcmd", required=True)
+    rp2 = rusub.add_parser("prune")
+    rp2.add_argument("--days", type=float, help="older than this (default: runs_retention_days in factory.yaml)")
+    rp2.add_argument("--apply", action="store_true", help="really delete; without it, only report")
+    ru.set_defaults(fn=cmd_runs)
+    bk = sub.add_parser("backup", help="copy the state and tracker databases (safe while the runner writes)")
+    bk.add_argument("--to", help="folder for dated backups (default .factory-backups.nosync/)")
+    bk.add_argument("--keep", type=int, default=0, help="keep only the newest N backups in that folder")
+    bk.set_defaults(fn=cmd_backup)
+    bu = sub.add_parser("budget", help="show spend, raise a ticket's budget (KEY --add N) or set --daily N")
+    bu.add_argument("key", nargs="?")
+    bu.add_argument("--add", type=float, help="dollars to add to the ticket's hard budget")
+    bu.add_argument("--daily", type=float, help="the cap over every agent call in 24h (overrides factory.yaml)")
+    bu.set_defaults(fn=cmd_budget)
     co = sub.add_parser("console", help="the local console at http://127.0.0.1:8787")
     co.add_argument("--port", type=int, default=8787)
     co.add_argument("--run", action="store_true", help="also run the line (the one runner) in this process")
@@ -931,6 +1026,9 @@ def main(argv: list[str] | None = None) -> int:
     except FactoryConfigError as e:
         print("factory: invalid factory definition (run `factory validate`)\n" + str(e), file=sys.stderr)
         return 2
+    except DailyBudgetExceeded as e:  # improve, score --backfill, bench run call agents outside the tick
+        print(f"factory: stopped at the daily cap: {e}. Raise it with `factory budget --daily N`.", file=sys.stderr)
+        return 3
 
 
 if __name__ == "__main__":

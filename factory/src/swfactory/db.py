@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 
 SCHEMA = """
@@ -408,6 +409,39 @@ CREATE TABLE IF NOT EXISTS artifact_comments (
 """
 
 
+# Schema changes after the baseline (REL-4). SCHEMA above is version BASELINE; each later change is one function
+# here, applied once, in order, inside a transaction, and recorded in PRAGMA user_version. An existing database with
+# user_version 0 was made by SCHEMA before migrations existed, so it is taken as BASELINE.
+BASELINE = 1
+
+
+def _m2_lesson_approval(con: sqlite3.Connection) -> None:
+    """SEC-6: who approved a factory-wide lesson for every creator's tickets (NULL: not yet)."""
+    cols = {r[1] for r in con.execute("PRAGMA table_info(lessons)")}
+    if "approved_by" not in cols:
+        con.execute("ALTER TABLE lessons ADD COLUMN approved_by TEXT")
+
+
+MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {2: _m2_lesson_approval}
+
+
+def migrate(con: sqlite3.Connection) -> int:
+    version = con.execute("PRAGMA user_version").fetchone()[0] or BASELINE
+    for v in sorted(k for k in MIGRATIONS if k > version):
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            MIGRATIONS[v](con)
+            con.execute(f"PRAGMA user_version = {int(v)}")
+            con.execute("COMMIT")
+        except BaseException:
+            con.execute("ROLLBACK")
+            raise
+        version = v
+    if con.execute("PRAGMA user_version").fetchone()[0] != version:
+        con.execute(f"PRAGMA user_version = {int(version)}")
+    return version
+
+
 def connect(path: str | Path) -> sqlite3.Connection:
     path = Path(path)
     if str(path) != ":memory:":
@@ -418,6 +452,7 @@ def connect(path: str | Path) -> sqlite3.Connection:
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA foreign_keys=ON")
     con.executescript(SCHEMA)
+    migrate(con)
     return con
 
 

@@ -22,6 +22,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, TypedDict
 
 from . import artifacts as A
 from . import brevity, clarify, db, scoring, trust
@@ -30,7 +31,7 @@ from .build import BuildHandlers
 from .charters import CharterHandlers
 from .config import Factory
 from .githost import GitHost, make_githost
-from .harness import HarnessContext, OverBudget, run_agent
+from .harness import DailyBudgetExceeded, HarnessContext, OverBudget, run_agent
 from .harness.base import Harness
 from .lessons import Lessons
 from .missions import MissionHandlers
@@ -44,6 +45,7 @@ from .workspace import Workspace, branch_for
 HANDOFF_DIR = ".factory-handoff"
 
 HUMAN_WAIT_STATES = ("awaiting-creator", "awaiting-approval", "awaiting-plan-approval", "awaiting-mission-approval")
+CLAIM_TTL_S = 1800  # a worker's claim on a ticket; a crashed worker's claim lapses after this
 MAX_STEPS_PER_TICK = 8
 
 
@@ -55,6 +57,85 @@ class HookBlocked(RuntimeError):
     """A blocking hook failed: the transition did not happen. The pending move is kept in flags['hook_block']."""
 
 
+class TicketFlags(TypedDict, total=False):
+    """Every per-ticket flag the line reads or writes (MNT-1). Stored as JSON in tickets.flags_json, so this is a
+    description for readers and type checkers, not a schema: unknown keys still load. Add a key here when you add
+    one to the code."""
+
+    answers: Any
+    approved_by: str
+    assumptions_corrected: list
+    assumptions_posted: list
+    assumptions_review_traced: list
+    blocked_from: str
+    budget_hard: float
+    change_summary: str
+    changed: list[str]
+    charter: str
+    chore: bool
+    clarify_level: str
+    clarify_override: str
+    clarify_profile_level: str
+    clarify_reason: str
+    clarify_triggers: list[str]
+    draft: bool
+    evidence: list[dict]
+    failed_checks: list
+    first_review_at: float
+    fix_request: Any
+    fix_seen: list[str]
+    handoff: Any
+    hook_block: Any
+    hook_retry: Any
+    human_edited: bool
+    incident: Any
+    installed: bool
+    merge_sha: str | None
+    merged_at: float
+    mission: Any
+    mission_approved_by: str | None
+    mission_context: Any
+    mission_feedback: str
+    mission_plan: Any
+    mission_sealed: bool
+    mission_version: int
+    modules: list[str]
+    monitor_checked_at: float
+    needs_sensitive: list[str]
+    plan_feedback: str | None
+    plan_gate: str
+    plan_level: str
+    plan_revisions: int
+    plan_trusted: str
+    plan_version: int
+    pr: Any
+    pr_closed: float
+    preapproved: str
+    profile_base: str
+    profile_sha: str
+    recipe_applied: Any
+    release: int
+    report_summary: str
+    retro_done: bool
+    reverted: bool
+    review_comments: list[str]
+    review_rounds: int
+    review_seen: int
+    rework: int
+    rolled_back: bool
+    scored_merged: bool
+    sealed: Any
+    sensitive: Any
+    spec_feedback: str
+    spec_version: int
+    tests_added: list[str]
+    tpm_note: str
+    trust_demoted_for_review: bool
+    unanswered: list
+    unanswered_assumed: list
+    verify: Any
+
+
 @dataclass
 class Ticket:
     row: sqlite3.Row
@@ -63,7 +144,7 @@ class Ticket:
         return self.row[k]
 
     @property
-    def flags(self) -> dict:
+    def flags(self) -> TicketFlags:
         return json.loads(self.row["flags_json"] or "{}")
 
 
@@ -96,6 +177,9 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         self.bp = factory.blueprint
         self.pol = factory.blueprint.policies
         self.lessons = Lessons(con, factory.spec.lessons)
+        # Builds another Orchestrator (own DB connection and tracker) for a worker thread; set by the CLI for a
+        # file-backed runner. Without it the line stays serial whatever `concurrency` says.
+        self.spawn = None
 
     # ------------------------------------------------------------------ loop
 
@@ -118,14 +202,15 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
 
     def _renewer(self, stop: threading.Event):
         """A single step can outlast the lease (a verify with perf runs several 15-minute commands), so while a tick
-        runs a small thread on its own connection renews the lease and the heartbeat every 30 s."""
+        runs a small thread on its own connection renews the lease and the heartbeat every 10 s (the console calls a
+        runner live while its heartbeat is under 30 s old)."""
         files = [r["file"] for r in self.con.execute("PRAGMA database_list") if r["name"] == "main"]
         if not files or not files[0]:
             return None  # an in-memory DB (tests): renewal between steps is enough
 
         def run():
             con = db.connect(files[0])
-            while not stop.wait(30):
+            while not stop.wait(10):
                 db.acquire_lease(con, "tick", self.owner, time.time())
                 db.set_control(con, "runner_heartbeat", str(time.time()))
             con.close()
@@ -159,41 +244,103 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         db.set_control(self.con, "runner_heartbeat", str(time.time()))
 
     def _tick(self) -> dict:
+        self._comments, self._metrics = {}, None  # per-tick caches (PERF-1)
         delay = float(db.get_control(self.con, "step_delay", "0") or 0)  # demo pacing; 0 in normal runs
         new = self.intake()
-        self.charters_tick()  # standing goals on their heartbeat; the tickets they file are picked up next intake
-        self.recipes_tick()  # chores on their schedule (the chore lane)
-        advanced = 0
+        try:
+            self.charters_tick()  # standing goals on their heartbeat; the tickets they file are picked up next intake
+            self.recipes_tick()  # chores on their schedule (the chore lane)
+        except DailyBudgetExceeded:  # the line is now paused (COST-1); stop this tick here
+            return {"new": new, "advanced": 0, "paused": "daily budget"}
         rows = self.con.execute("SELECT * FROM tickets WHERE paused = 0 ORDER BY created_at").fetchall()
-        for row in rows:
-            if self.bp.states[row["state"]].terminal:
-                continue
-            for _ in range(MAX_STEPS_PER_TICK):
-                self.alive()
-                before = self.ticket(row["key"]).state
-                try:
-                    self.step(row["key"])
-                except OverBudget as e:
-                    self.over_budget(row["key"], e)
-                except HookBlocked:
-                    break  # recorded by the hook gate; the ticket waits for a person
-                except Exception as e:  # recorded; the ticket stays where it was and is retried next tick
-                    db.event(
-                        self.con,
-                        row["key"],
-                        "handler_error",
-                        self.clock(),
-                        state=before,
-                        error=f"{type(e).__name__}: {e}",
-                    )
-                    break
-                if self.ticket(row["key"]).state == before:
-                    break
-                advanced += 1
-                self.alive()
-                if delay:
-                    time.sleep(delay)
+        keys = [r["key"] for r in rows if not self.bp.states[r["state"]].terminal]
+        workers = min(self.f.spec.concurrency, len(keys)) if self.spawn else 1
+        if workers > 1:
+            return {"new": new, "advanced": self._advance_parallel(keys, workers, delay)}
+        advanced = 0
+        for key in keys:
+            try:
+                advanced += self.advance(key, delay)
+            except DailyBudgetExceeded:  # the line is now paused (COST-1); stop this tick here
+                return {"new": new, "advanced": advanced, "paused": "daily budget"}
         return {"new": new, "advanced": advanced}
+
+    def _advance_parallel(self, keys: list[str], workers: int, delay: float) -> int:
+        """SCL-1: N worker threads, each with its own Orchestrator; a ticket is claimed under an expiring lease, so a
+        long verify on one ticket no longer holds up replies and approvals on the others."""
+        import queue
+        import threading
+
+        todo: queue.Queue = queue.Queue()
+        for k in keys:
+            todo.put(k)
+        total, stop, lock = [0], threading.Event(), threading.Lock()
+
+        def work(i: int) -> None:
+            try:
+                orch = self.spawn()  # own connection and tracker; it never holds the tick lease, this runner does
+            except Exception as e:  # noqa: BLE001 - recorded; the other workers carry on and this tick still ends
+                with lock:
+                    db.event(self.con, None, "worker_error", self.clock(), worker=i, error=f"{type(e).__name__}: {e}")
+                return
+            me = f"{self.owner}#{i}"
+            try:
+                while not stop.is_set():
+                    try:
+                        key = todo.get_nowait()
+                    except queue.Empty:
+                        return
+                    if db.acquire_lease(orch.con, f"ticket:{key}", me, orch.clock(), ttl=CLAIM_TTL_S):
+                        continue  # another worker (or a crashed one whose claim has not expired) has it
+                    try:
+                        n = orch.advance(key, delay)
+                        with lock:
+                            total[0] += n
+                    except DailyBudgetExceeded:
+                        stop.set()
+                    finally:
+                        db.release_lease(orch.con, f"ticket:{key}", me)
+            finally:
+                orch.con.close()
+
+        threads = [threading.Thread(target=work, args=(i,), name=f"worker-{i}") for i in range(workers)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        return total[0]
+
+    def advance(self, key: str, delay: float = 0) -> int:
+        """Up to MAX_STEPS_PER_TICK steps of one ticket; returns how many moved it. Raises DailyBudgetExceeded."""
+        advanced = 0
+        for _ in range(MAX_STEPS_PER_TICK):
+            self.alive()
+            before = self.ticket(key).state
+            try:
+                self.step(key)
+            except OverBudget as e:
+                self.over_budget(key, e)
+            except DailyBudgetExceeded:
+                raise
+            except HookBlocked:
+                break  # recorded by the hook gate; the ticket waits for a person
+            except Exception as e:  # recorded; the ticket stays where it was and is retried next tick
+                db.event(
+                    self.con,
+                    key,
+                    "handler_error",
+                    self.clock(),
+                    state=before,
+                    error=f"{type(e).__name__}: {e}",
+                )
+                break
+            if self.ticket(key).state == before:
+                break
+            advanced += 1
+            self.alive()
+            if delay:
+                time.sleep(delay)
+        return advanced
 
     def intake(self) -> list[str]:
         spec = self.f.spec.tracker
@@ -327,16 +474,26 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
             extra["hook_block"] = None
         if target is not None and target.global_:
             extra["blocked_from"] = src
-        self.con.execute(
-            "UPDATE tickets SET state = ?, state_since = ?, reminded_at = NULL, updated_at = ? WHERE key = ?",
-            (to, now, now, t.key),
-        )
-        if extra:
-            self.set_flags(self.ticket(t.key), **extra)
-        self.con.execute(
-            "INSERT INTO transitions (ticket, from_state, to_state, why, at) VALUES (?, ?, ?, ?, ?)",
-            (t.key, src, to, why or (when or ""), now),
-        )
+        own_tx = not self.con.in_transaction  # the state, its flags and its audit row land together or not at all
+        if own_tx:
+            self.con.execute("BEGIN IMMEDIATE")
+        try:
+            self.con.execute(
+                "UPDATE tickets SET state = ?, state_since = ?, reminded_at = NULL, updated_at = ? WHERE key = ?",
+                (to, now, now, t.key),
+            )
+            if extra:
+                self.set_flags(self.ticket(t.key), **extra)
+            self.con.execute(
+                "INSERT INTO transitions (ticket, from_state, to_state, why, at) VALUES (?, ?, ?, ?, ?)",
+                (t.key, src, to, why or (when or ""), now),
+            )
+            if own_tx:
+                self.con.execute("COMMIT")
+        except BaseException:
+            if own_tx:
+                self.con.execute("ROLLBACK")
+            raise
         status = STATUS_FOR_STATE.get(to)
         if status:
             try:
@@ -467,6 +624,29 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
                     )
                     raise WorkspaceError(f"the {r.hook} hook rejected the edit to {e.path}: {last}")
 
+    def comments_since(self, t: Ticket) -> list:
+        """The ticket's comments after the last one handled, fetched once per tick (PERF-1): handle_commands and
+        replies both read them on every step, which was one tracker request per step per ticket."""
+        cache = self.__dict__.setdefault("_comments", {})
+        k = (t.key, t.last_comment_id)
+        if k not in cache:
+            cache[k] = self.tracker.comments(t.key, after_id=t.last_comment_id)
+        return cache[k]
+
+    def approval_ok(self, t: Ticket, c, command: str) -> bool:
+        """Only the ticket's creator or a listed approver may approve (SEC-3). Anyone else's approval is recorded,
+        answered once, and otherwise ignored."""
+        if c.author == t.creator or c.author in self.f.spec.repos[t.repo].approvers:
+            return True
+        db.event(self.con, t.key, "approval_refused", self.clock(), command=command, author=c.author)
+        self.post(
+            t,
+            f"refused:{command}:{c.id}",
+            f"/{command} from {c.author} was not applied: only the ticket's creator or a listed approver can approve.",
+            mention=False,
+        )
+        return False
+
     def post(self, t: Ticket, idem: str, body: str, mention: bool = True) -> None:
         key = f"{t.key}:{idem}"
         if self.con.execute("SELECT 1 FROM posted WHERE idem_key = ?", (key,)).fetchone():
@@ -481,7 +661,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
     def replies(self, t: Ticket, consume: bool = True) -> list[Comment]:
         """New comments by people (not the factory's own posts) since the last one handled."""
         ours = {r["comment_id"] for r in self.con.execute("SELECT comment_id FROM posted WHERE ticket = ?", (t.key,))}
-        new = self.tracker.comments(t.key, after_id=t.last_comment_id)
+        new = self.comments_since(t)
         people = [c for c in new if c.id not in ours]
         if consume and new:
             self.con.execute("UPDATE tickets SET last_comment_id = ? WHERE key = ?", (new[-1].id, t.key))
@@ -504,7 +684,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
 
     def handle_commands(self, t: Ticket) -> None:
         """/trust, /ask-me and /no-questions work in any state; /approve and /approve-plan are read by their state."""
-        rows = self.tracker.comments(t.key, after_id=t.last_comment_id)
+        rows = self.comments_since(t)
         for c in rows:
             cmd = brevity.command(c.body)
             idem = f"{t.key}:cmd:{c.id}"
@@ -1007,7 +1187,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
             self.note_corrections(t, feedback, "corrected at /approve")
             t = self.ticket(t.key)
         for c in replies:
-            if brevity.command(c.body) == "approve":
+            if brevity.command(c.body) == "approve" and self.approval_ok(t, c, "approve"):
                 self.set_flags(t, approved_by=c.author)
                 self.record_clarify_evidence(self.ticket(t.key))
                 return self.transition(self.ticket(t.key), "plan", "approved", why=f"/approve by {c.author}")
@@ -1075,10 +1255,10 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
             inputs["feedback"] = flags["plan_feedback"]
             inputs["previous_plan"] = json.loads(t.plan_json) if t.plan_json else None
         plan: Plan = self.agent(t, "lead", "plan", inputs)
-        import fnmatch
+        from .workspace import is_sensitive
 
         planned = [f for s in plan.subtasks for f in s.files] + list(flags.get("needs_sensitive") or [])
-        if not plan.touches_sensitive and any(fnmatch.fnmatch(f, g) for f in planned for g in globs):
+        if not plan.touches_sensitive and any(is_sensitive(f, globs) for f in planned):
             plan = plan.model_copy(update={"touches_sensitive": True})  # decided in code, never left to the model
         level = trust.get(self.con, t.creator, t.repo, self.f.spec.trust, self.clock())["level"]
         if t.flags.get("charter"):
@@ -1108,7 +1288,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         if not replies and t.flags.get("preapproved"):
             return self.approve_plan(t, by=t.flags["preapproved"], record_trust=False)
         for c in replies:
-            if brevity.command(c.body) == "approve-plan":
+            if brevity.command(c.body) == "approve-plan" and self.approval_ok(t, c, "approve-plan"):
                 return self.approve_plan(t, by=c.author)
         feedback = "\n".join(brevity.strip_commands(c.body) for c in replies).strip()
         if feedback:
@@ -1123,12 +1303,16 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
     def approve_plan(self, t: Ticket, by: str, record_trust: bool = True) -> None:
         if not record_trust:  # no person saw this plan (a mission child): it is not trust evidence
             return self.transition(t, "implement", "plan_approved", why=f"plan approved by {by}")
+        if by.startswith(("L1", "L2")):  # approved by earned trust, not by a person: a review rework demotes (LRN-3)
+            self.set_flags(t, plan_trusted=by)
+            t = self.ticket(t.key)
         trust.record_plan_outcome(
             self.con,
             t.creator,
             t.repo,
             approved_without_edits=t.flags.get("plan_revisions", 0) == 0,
             pattern_pass_rate=scoring.pass_rate(self.con, "pattern_conformance", t.creator, t.repo),
+            review_pass_rate=scoring.pass_rate(self.con, "human_feedback", t.creator, t.repo),
             now=self.clock(),
             spec=self.f.spec.trust,
         )
@@ -1144,10 +1328,16 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
 
     # ------------------------------------------------------------------ operator actions
 
-    def resume(self, key: str) -> str:
+    def resume(self, key: str, here: bool = False) -> str:
+        """here=True resumes an escalated ticket where it stopped (plan, implement or verify) with fresh rework loops,
+        instead of starting again from clarify."""
         t = self.ticket(key)
         with contextlib.suppress(HookBlocked):  # a hook may hold the move; the block is recorded and shown
-            if t.state == "escalated":
+            origin = t.flags.get("blocked_from")
+            if t.state == "escalated" and here and origin in ("plan", "implement", "verify"):
+                self.set_flags(t, rework=0)
+                self.transition(self.ticket(key), origin, "operator_resumed_here", why=f"operator resumed at {origin}")
+            elif t.state == "escalated":
                 self.transition(t, "clarify", "operator_resumed", why="operator resumed")
             elif t.state == "over-budget":
                 self.transition(t, "plan", "budget_raised", why="operator raised the budget")

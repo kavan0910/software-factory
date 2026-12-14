@@ -22,7 +22,7 @@ from .config import Factory, validate
 from .githost import GitHost
 from .harness import HarnessContext, run_agent
 from .schemas import Edit, Improvement
-from .workspace import Workspace, WorkspaceError
+from .workspace import Workspace, WorkspaceError, _git
 
 MAX_FILE_CHARS = 8000
 
@@ -227,7 +227,7 @@ def open_definition_pr(
     try:
         wt = workspace.checkout(key, si.repo_url, si.base, branch=branch)
         Workspace.apply(wt / si.subdir, [Edit.model_validate(e) for e in edits], [], True)
-        problems = validate(wt / si.subdir)
+        problems = validate(wt / si.subdir) + _factory_yaml_problems(wt, si) + _blueprint_problems(wt, si)
         if problems:
             workspace.remove(key, si.repo_url)
             return {"status": "invalid", "detail": "; ".join(problems[:5])}
@@ -235,8 +235,9 @@ def open_definition_pr(
         prefix = si.subdir.rstrip("/") + "/"
         changed = [x.removeprefix(prefix) for x in Workspace.changed_files(wt) if x.startswith(prefix)]
         Workspace.commit(wt, message)
-        Workspace.push(wt, key, branch=branch)
-        pr = githost.open_pr(si.repo_url, branch, si.base, title, body_for(stat), False)
+        # The benchmark gate runs BEFORE anything is pushed (LRN-1): a failing change never becomes a PR, and the
+        # verdict goes in the PR body, so a reviewer sees the evidence first. Only a passing gate opens a ready PR;
+        # "not evaluated" or no gate at all opens a draft that says so.
         verdict = None
         if gate_with and list_cases(f):
             con, harness_for = gate_with
@@ -244,9 +245,15 @@ def open_definition_pr(
             main_wt = workspace.checkout(main_key, si.repo_url, si.base, branch=f"bench/main-{key}")
             try:
                 verdict = bench_gate(f, con, main_wt / si.subdir, wt / si.subdir, changed, harness_for=harness_for)
-                githost.comment(si.repo_url, pr.number, gate_comment(verdict, f))
             finally:
                 workspace.remove(main_key, si.repo_url)
+            if verdict.get("evaluated", True) and verdict["pass"] is False:
+                workspace.remove(key, si.repo_url)
+                return {"status": "gate-failed", "detail": gate_comment(verdict, f)[:500], "gate": _gate(verdict)}
+        passed = bool(verdict and verdict.get("evaluated", True) and verdict["pass"])
+        evidence = gate_comment(verdict, f) if verdict else "Benchmark gate: **not run** (no cases, or gate off)."
+        Workspace.push(wt, key, branch=branch)
+        pr = githost.open_pr(si.repo_url, branch, si.base, title, body_for(stat) + "\n\n" + evidence, not passed)
         workspace.remove(key, si.repo_url)
     except (WorkspaceError, RuntimeError, ValueError) as e:
         return {"status": "failed", "detail": str(e)[-500:]}
@@ -254,10 +261,62 @@ def open_definition_pr(
         "status": "open",
         "pr_url": pr.url,
         "branch": branch,
-        "gate": None
-        if verdict is None
-        else {"pass": verdict["pass"], "evaluated": verdict.get("evaluated", True), "stages": list(verdict["stages"])},
+        "draft": not passed,
+        "gate": _gate(verdict),
     }
+
+
+def _gate(verdict: dict | None) -> dict | None:
+    if verdict is None:
+        return None
+    return {"pass": verdict["pass"], "evaluated": verdict.get("evaluated", True), "stages": list(verdict["stages"])}
+
+
+def _blueprint_problems(wt, si) -> list[str]:
+    """The blueprint's structure is the line's safety: the transitions are the human gates, the policies are the
+    limits. The improver may reword descriptions, never change states, transitions, policies or the start (LRN-1)."""
+    import yaml
+
+    out = []
+    for path in sorted((wt / si.subdir / "stages").glob("*.y*ml")):
+        rel = path.relative_to(wt).as_posix()
+        try:
+            before = yaml.safe_load(_git(wt, "show", f"HEAD:{rel}")) or {}
+        except WorkspaceError:
+            before = {}
+        after = yaml.safe_load(path.read_text()) or {}
+        if before == after:
+            continue
+        for k in ("start", "transitions", "policies", "version"):
+            if before.get(k) != after.get(k):
+                out.append(f"{rel}: the improver may not change `{k}`")
+        b, a = before.get("states") or {}, after.get("states") or {}
+        if set(b) != set(a):
+            out.append(f"{rel}: the improver may not add or remove states")
+        for name in set(a) & set(b):
+            strip = lambda d: {k: v for k, v in (d or {}).items() if k != "desc"}  # noqa: E731
+            if strip(a[name]) != strip(b[name]):
+                out.append(f"{rel}: the improver may change only the description of state `{name}`")
+    return out
+
+
+def _factory_yaml_problems(wt, si) -> list[str]:
+    """factory.yaml edits may change only si.factory_yaml_keys (e.g. which model a tier maps to), never budgets, the
+    real-call guard, trust, or the improver's own settings (LRN-1)."""
+    import yaml
+
+    rel = f"{si.subdir.rstrip('/')}/factory.yaml"
+    path = wt / rel
+    if not path.exists():
+        return []
+    try:
+        before = yaml.safe_load(_git(wt, "show", f"HEAD:{rel}")) or {}
+    except WorkspaceError:
+        return []
+    after = yaml.safe_load(path.read_text()) or {}
+    touched = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
+    bad = [k for k in touched if k not in si.factory_yaml_keys]
+    return [f"factory.yaml: the improver may not change `{k}`" for k in bad]
 
 
 def _record(con, scorer, tickets, title, status, now, detail, branch=None, pr_url=None) -> dict:

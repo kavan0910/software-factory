@@ -146,8 +146,9 @@ def test_improver_pr_gets_a_benchmark_gate_verdict(build_line, tmp_path):
     assert res["status"] == "open" and res["gate"]["pass"]
     assert set(res["gate"]["stages"]) == {"clarify", "spec"}  # the brevity skill is used by the PM and TPM
     [pr] = [p for p in line.githost.prs.values() if p["branch"] == res["branch"]]
-    [comment] = pr["posted"]
-    assert comment.startswith("Benchmark gate: **PASS**") and "| clarify |" in comment and "Scripted model" in comment
+    body = pr["body"]  # the verdict is in the PR from the start, not a later comment (LRN-1)
+    assert "Benchmark gate: **PASS**" in body and "| clarify |" in body and "Scripted model" in body
+    assert pr["draft"] is False  # only a passing gate opens a ready PR
 
 
 def test_gate_fails_a_change_that_raises_cost_too_much(build_line, tmp_path):

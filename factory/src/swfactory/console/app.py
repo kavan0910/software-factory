@@ -124,6 +124,16 @@ def create_app(root: str | Path = ".", port: int = 8787) -> FastAPI:
         "http://localhost:5173",
     }
     app.state.log = deque(maxlen=200)
+    # DNS rebinding (SEC-5): a page on another site can resolve its own name to 127.0.0.1 and read every GET (prompts,
+    # diffs, transcripts). Its requests still carry its own Host header, so only loopback names are served.
+    # "testserver" is Starlette's TestClient host; nothing on a network can send it to a loopback-bound server.
+    from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+
+    import secrets
+
+    token = secrets.token_urlsafe(24)  # new on every start; the page receives it as a SameSite=Strict cookie (SEC-5)
 
     @app.middleware("http")
     async def guard_writes(request: Request, call_next):
@@ -131,7 +141,12 @@ def create_app(root: str | Path = ".", port: int = 8787) -> FastAPI:
             origin = request.headers.get("origin")
             if request.headers.get("x-factory") != "1" or (origin and origin not in allowed_origins):
                 return JSONResponse({"error": "writes need X-Factory: 1 from the console's own origin"}, 403)
-        return await call_next(request)
+            if not secrets.compare_digest(request.cookies.get("factory_token", ""), token):
+                return JSONResponse({"error": "reload the console: its session token is missing or stale"}, 403)
+        response = await call_next(request)
+        if request.cookies.get("factory_token") != token:
+            response.set_cookie("factory_token", token, httponly=True, samesite="strict", path="/")
+        return response
 
     def cost(key: str) -> float:
         return round(db.spent_usd(con, key), 4)
@@ -630,7 +645,9 @@ def serve(root: str | Path = ".", port: int = 8787, run: bool = False, step_dela
         f = load_factory(root)
         rcon = db.connect(f.path(f.spec.paths.state_db))  # the runner's own connection
         db.set_control(rcon, "step_delay", str(step_delay or 0))  # every start sets it: demo pacing never sticks
-        orch = Orchestrator(f, rcon, make_tracker(f), make_harness(f), notify=notify_macos)
+        from ..cli import with_workers
+
+        orch = with_workers(Orchestrator(f, rcon, make_tracker(f), make_harness(f), notify=notify_macos))
         stopping = {"now": False}
 
         def logline(*a):

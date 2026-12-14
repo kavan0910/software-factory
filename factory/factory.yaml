@@ -44,8 +44,8 @@ models:
   sonnet: { id: claude-sonnet-5-5, input: 3.0, output: 15.0, cache_read: 0.3 }
   haiku:  { id: claude-haiku-5-5,  input: 1.0, output: 5.0,  cache_read: 0.1 }
 
-budget_usd: { soft: 15, hard: 30 }
-concurrency: 2                     # set 1 while perf runs on a 16 GB Mac
+budget_usd: { soft: 15, hard: 30, daily: 100 }   # daily: every agent call in 24h; the line pauses at it
+concurrency: 1                     # tickets advanced in parallel; 2 fits a 32 GB Mac (perf runs one at a time)
 
 # Where agent commands run: `docker` = one sandbox container per ticket (sandbox/), `local` = plain subprocess.
 runner:
@@ -130,7 +130,7 @@ self_improvement:
   repo_url: https://github.com/kavan0910/software-factory
   base: main
   subdir: factory
-  min_failures: 1
+  min_failures: 3
   window_days: 14
 
 monitor:

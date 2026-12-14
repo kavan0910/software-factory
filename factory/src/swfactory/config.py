@@ -53,6 +53,8 @@ class Policies(Strict):
     clarify: ClarifyPolicy = ClarifyPolicy()
     spec: dict[str, int] = {"max_lines": 15}
     rework: dict[str, int] = {"max_loops": 3}
+    # Documentation of the line's limits; the budget the factory enforces is factory.yaml's budget_usd, and
+    # `factory validate` refuses the two disagreeing (MNT-1).
     budget_usd: dict[str, float] = {"soft": 15, "hard": 30}
 
 
@@ -79,6 +81,8 @@ class AgentSpec(Strict):
     stages: list[str]
     outputs: dict[str, str] = {}
     skills: list[str] = []
+    # PLANNED: checked against tools/ by `factory validate`, but no harness gives an agent tools yet; every agent
+    # call is one JSON reply (harness/real.py). Declared here so the definition is ready when that changes.
     tools: list[str] = []
     prompt: str
 
@@ -126,6 +130,8 @@ class HarnessSpec(Strict):
     allow_real_calls: bool = False
     fake_scripts: str | None = None  # folder of scripted outputs for the fake model (demo and benchmark seeds)
     gemini: dict[str, ModelSpec] = {}  # tier (opus / sonnet / haiku) -> the Gemini model and price used for it
+    max_output_tokens: int = Field(16384, ge=1024, le=65536)  # per Gemini call, so one reply can't blow a budget
+    max_call_usd: float = Field(2.0, gt=0, le=30)  # per Claude call (Agent SDK and claude -p) (COST-1)
 
 
 class RunnerSpec(Strict):
@@ -265,12 +271,16 @@ class RepoSpec(Strict):
     profile: str = ".factory/profile.yaml"
     default_branch: str = "main"
     hooks: list[HookSpec] = []
+    # Besides the ticket's creator, who may /approve a spec or /approve-plan a plan on this repo (tracker user ids).
+    approvers: list[str] = []
 
 
 class TrustSpec(Strict):
     default_level: Literal["L0", "L1", "L2"] = "L0"
     l1_streak: int = 5
     l1_pattern_pass_rate: float = 0.9
+    # LRN-3: L1 also needs reviews to agree with the plans: the human_feedback pass rate (review rounds, reverts).
+    l1_review_pass_rate: float = 0.8
     l2_after_l1_tickets: int = 10
     veto_window_h: float = 2
 
@@ -286,6 +296,9 @@ class ClarificationSpec(Strict):
     c1_max_correction_rate: float = 0.2  # assumptions corrected at /approve less than 1 time in 5
     c2_after_clean_c1: int = 3  # tickets at C1 with no corrected assumption
     gap_days: float = 60  # no ticket in the combination for this long: drop one level
+    # Levels go UP on the lower confidence bound of the hit rate, not the raw rate (LRN-2): 4/4 lucky guesses are not
+    # 100% evidence. 0 turns it off. Step-downs still use the raw rate, so the factory backs off fast.
+    promotion_confidence_z: float = Field(1.5, ge=0, le=3)
 
 
 class ScorerSpec(Strict):
@@ -310,6 +323,7 @@ class LessonsSpec(Strict):
     max_tokens: int = 1000
     live_after_helped: int = 2
     retire_after_unhelpful: int = 5
+    retire_below_rate: float = Field(0.2, ge=0, le=1)  # helped / served, once served retire_after_unhelpful times
     trial_per_call: int = 1  # pending lessons served on trial, so they can prove themselves
 
 
@@ -317,9 +331,12 @@ class SelfImprovementSpec(Strict):
     repo_url: str = ""  # the factory repo (the improver opens PRs here)
     base: str = "main"
     subdir: str = "factory"  # where factory.yaml lives inside that repo
-    min_failures: int = 1
+    min_failures: int = 3  # one bad run is noise; a pattern across three is worth an Opus proposal (LRN-1)
     window_days: float = 14
-    editable: list[str] = ["agents/", "skills/", "stages/", "tools/", "scorers/", "factory.yaml"]
+    # Never scorers/: the improver must not be able to change how its own work is graded (LRN-1). In factory.yaml it
+    # may only touch the keys in factory_yaml_keys, never budgets, guards, trust or this section.
+    editable: list[str] = ["agents/", "skills/", "stages/", "tools/", "factory.yaml"]
+    factory_yaml_keys: list[str] = ["models"]
 
 
 class GateSpec(Strict):
@@ -375,12 +392,19 @@ class FactorySpec(Strict):
     tracker: TrackerSpec
     harness: HarnessSpec = HarnessSpec()
     models: dict[str, ModelSpec]
+    # soft/hard: per ticket. daily: every agent call in a rolling 24h, budgeted or not (scorer, improver, benchmark,
+    # charter), after which the whole line pauses (COST-1).
     budget_usd: dict[str, float]
-    concurrency: int = Field(2, ge=1, le=8)
+    # Tickets advanced in parallel by the one runner (SCL-1): worker threads, each with its own DB connection, each
+    # ticket claimed under an expiring lease. 1 keeps the line serial. Perf vs main is serialised whatever this is.
+    concurrency: int = Field(1, ge=1, le=8)
     paths: PathsSpec
     runner: RunnerSpec = RunnerSpec()
     verify: VerifySpec = VerifySpec()
     repos: dict[str, RepoSpec]
+    # GitHub login -> tracker user id, so a PR comment can be matched to the ticket's creator (SEC-3). Without an
+    # entry, only a writer on the repo may send `/factory fix this`.
+    identities: dict[str, str] = {}
     trust: TrustSpec = TrustSpec()
     clarification: ClarificationSpec = ClarificationSpec()
     lessons: LessonsSpec = LessonsSpec()
@@ -656,6 +680,13 @@ def load_factory(root: str | Path = ".") -> Factory:
             problems.append(f"factory.yaml: budget_usd.{key} is required")
     if {"soft", "hard"} <= spec.budget_usd.keys() and spec.budget_usd["soft"] >= spec.budget_usd["hard"]:
         problems.append("factory.yaml: budget_usd.soft must be below budget_usd.hard")
+    if bp is not None:  # one budget, not two that drift apart (MNT-1): the blueprint's copy must match factory.yaml
+        for key in ("soft", "hard"):
+            if key in bp.policies.budget_usd and bp.policies.budget_usd[key] != spec.budget_usd.get(key):
+                problems.append(
+                    f"blueprint policies.budget_usd.{key} ({bp.policies.budget_usd[key]:g}) differs from factory.yaml "
+                    f"budget_usd.{key} ({spec.budget_usd.get(key, 0):g}); factory.yaml is the one enforced"
+                )
 
     if problems:
         raise FactoryConfigError(problems)

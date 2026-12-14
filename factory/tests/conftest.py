@@ -127,6 +127,7 @@ def factory_root(tmp_path: Path) -> Path:
     cfg["release"] = {"enabled": False}  # tests that release turn it on with local staging
     cfg["repos"] = {"pilot-tasktracker": {"url": str(origin), "default_branch": "main"}}
     cfg["self_improvement"]["repo_url"] = ""  # tests never open PRs on the real factory repo
+    cfg["self_improvement"]["min_failures"] = 1  # most tests drive one failing run; the default (3) has its own test
     (dst / "factory.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
     return dst
 

@@ -12,6 +12,7 @@ import json
 import re
 import shutil
 import sys
+import os
 import tempfile
 import time
 import traceback
@@ -226,6 +227,25 @@ def test_exec_timeout_and_truncation(sbx: Ctx) -> str:
     return f"timeout -> exit {r['exit_code']} in {r['duration_s']}s; 3MB stdout truncated to {len(big['stdout'])} chars, size reported"
 
 
+def test_worktree_git_pointer_is_read_only(sbx: Ctx) -> str:
+    """A linked worktree's .git file can't be rewritten, removed or replaced from inside (SEC-1)."""
+    wt = Path(tempfile.mkdtemp(prefix="factory-sbx-selftest-git-"))
+    pointer = "gitdir: /host/only/repo/.git/worktrees/x\n"
+    (wt / ".git").write_text(pointer)
+    ticket = f"selftest-git-{os.getpid()}"
+    name = sb.start(ticket, wt, cpus=CPUS, memory=MEMORY, pids_limit=PIDS)
+    try:
+        for attempt in ("echo 'gitdir: /tmp/evil' > /workspace/.git", "rm -f /workspace/.git",
+                        "mv /workspace/.git /workspace/old", "mkdir -p /tmp/e && ln -sf /tmp/e /workspace/.git"):
+            r = sb.exec(name, attempt, timeout_s=30)
+            assert r["exit_code"] != 0, f"allowed: {attempt}"
+        assert (wt / ".git").read_text() == pointer, "the host's .git file changed"
+    finally:
+        sb.stop(name)
+        shutil.rmtree(wt, ignore_errors=True)
+    return "write, rm, mv and replace of /workspace/.git all refused; host pointer unchanged"
+
+
 CHECKS = [
     test_tools_present,
     test_playwright_chromium_launches,
@@ -237,6 +257,7 @@ CHECKS = [
     test_no_secrets_in_env,
     test_runs_as_non_root,
     test_worktree_writable_root_readonly,
+    test_worktree_git_pointer_is_read_only,
     test_resource_limits,
     test_labels_and_networks,
     test_exec_timeout_and_truncation,

@@ -42,6 +42,17 @@ GENERATED = [
 ]
 
 
+# Paths that need a flagged plan in every repo, whatever its profile says: CI definitions run with the repo's secrets
+# as soon as a branch is pushed, before any person has reviewed them (SEC-4).
+ALWAYS_SENSITIVE = [".github/**"]
+
+
+def is_sensitive(rel: str, globs: list[str]) -> bool:
+    """Case-insensitive glob match against the profile's sensitive paths plus ALWAYS_SENSITIVE."""
+    low = rel.casefold()
+    return any(fnmatch.fnmatchcase(low, g.casefold()) for g in [*globs, *ALWAYS_SENSITIVE])
+
+
 class WorkspaceError(RuntimeError):
     pass
 
@@ -59,8 +70,62 @@ def branch_for(ticket: str) -> str:
     return "factory/" + re.sub(r"[^a-z0-9-]+", "-", ticket.lower())
 
 
+# Host git never runs repository-controlled code: no hooks, no fsmonitor command.
+GIT_HARDENING = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]
+
+
+def _work_root(cwd: Path) -> Path | None:
+    """The managed worktree containing cwd: <root>/work/<name>, next to <root>/repos. The outermost match wins, so
+    directories the sandbox creates inside a worktree (a nested work/ or repos/) can never be mistaken for it."""
+    cwd = Path(cwd).resolve()
+    hits = [p for p in [cwd, *cwd.parents] if p.parent.name == "work" and (p.parent.parent / "repos").is_dir()]
+    return hits[-1] if hits else None
+
+
+def trusted_gitdir(cwd: Path) -> Path | None:
+    """The git admin dir for a factory worktree, found from the host-only clone, never from the worktree's own .git.
+
+    A worktree is bind-mounted read-write into the sandbox, so its `.git` file (or a `.git` directory put in its
+    place) is attacker-controlled: following it would let sandboxed code choose the git config, hooks and credential
+    helpers that host git uses. Each clone's `.git/worktrees/<name>/gitdir` file lives on the host only and names the
+    worktree it belongs to, so we look the worktree up there. Returns None for a clone itself (or any path the factory
+    does not manage); raises for a managed worktree that no clone claims."""
+    work_root = _work_root(cwd)
+    if work_root is None:
+        return None
+    repos = work_root.parent.parent / "repos"
+    want = work_root / ".git"
+    for gitdir_file in repos.glob("*/.git/worktrees/*/gitdir"):
+        try:
+            if Path(gitdir_file.read_text().strip()).resolve() == want:
+                return gitdir_file.parent
+        except OSError:
+            continue
+    raise WorkspaceError(f"no trusted git dir for {work_root}: refusing to follow its .git")
+
+
+def git_env_for(cwd: Path) -> dict[str, str]:
+    """Environment for a host command run inside a worktree (hooks, scripts): pins git to the trusted admin dir."""
+    env = {
+        "GIT_CONFIG_COUNT": "2",
+        "GIT_CONFIG_KEY_0": "core.hooksPath",
+        "GIT_CONFIG_VALUE_0": "/dev/null",
+        "GIT_CONFIG_KEY_1": "core.fsmonitor",
+        "GIT_CONFIG_VALUE_1": "false",
+    }
+    gd = trusted_gitdir(cwd)
+    if gd is not None:
+        env.update({"GIT_DIR": str(gd), "GIT_WORK_TREE": str(_work_root(cwd))})
+    return env
+
+
 def _git(cwd: Path, *args: str, check: bool = True, timeout: int = 300) -> str:
-    p = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=timeout)
+    cwd = Path(cwd)
+    gd = trusted_gitdir(cwd)
+    where = []
+    if gd is not None:
+        where = ["--git-dir", str(gd), "--work-tree", str(_work_root(cwd))]
+    p = subprocess.run(["git", *GIT_HARDENING, *where, *args], cwd=cwd, capture_output=True, text=True, timeout=timeout)
     if check and p.returncode != 0:
         raise WorkspaceError(f"git {' '.join(args)} failed: {p.stderr.strip()[-1500:]}")
     return p.stdout
@@ -147,8 +212,9 @@ class Workspace:
         """A clean worktree of the base branch as origin has it now (Perf compares with it; missions test on it)."""
         clone = self.fetched_clone(repo_url, base)
         path = self.root / "work" / name
-        if path.exists():
-            _git(path, "checkout", "--quiet", "--detach", f"origin/{base}")
+        if path.exists():  # reused: drop anything a sandbox left in it, so it is exactly origin/<base> again
+            _git(path, "checkout", "--quiet", "--force", "--detach", f"origin/{base}")
+            _git(path, "clean", "-fdq", check=False)
             return path
         _git(clone, "worktree", "add", "--quiet", "--detach", str(path), f"origin/{base}")
         return path
@@ -158,53 +224,114 @@ class Workspace:
         clone = self.ensure_commit(repo_url, sha)
         path = self.root / "work" / name
         if path.exists():
-            _git(path, "checkout", "--quiet", "--detach", sha)
+            _git(path, "checkout", "--quiet", "--force", "--detach", sha)
+            _git(path, "clean", "-fdq", check=False)
             return path
         _git(clone, "worktree", "add", "--quiet", "--detach", str(path), sha)
         return path
+
+    def is_ancestor(self, repo_url: str, older: str, newer: str) -> bool:
+        clone = self.ensure_commit(repo_url, older)
+        self.ensure_commit(repo_url, newer)
+        p = subprocess.run(
+            ["git", *GIT_HARDENING, "merge-base", "--is-ancestor", older, newer], cwd=clone, capture_output=True
+        )
+        return p.returncode == 0
 
     def head_of(self, repo_url: str, base: str) -> str:
         return _git(self.fetched_clone(repo_url, base), "rev-parse", f"origin/{base}").strip()
 
     @staticmethod
-    def apply(path: Path, edits: list[Edit], sensitive: list[str], allow_sensitive: bool) -> list[str]:
-        """Apply Dev's edits. Refuses paths outside the worktree, inside .git, or on a sensitive path the plan did not
-        flag. Returns the changed paths."""
-        root = path.resolve()
-        changed, blocked = [], []
-        for e in edits:  # check every edit before writing any, so a refused change leaves the worktree untouched
-            target = (root / e.path).resolve()
+    def normalize(path: str) -> str:
+        """An agent-supplied path as a clean repo-relative POSIX path, or WorkspaceError (SEC-2).
+
+        Absolute paths, backslashes, empty paths and any `..` component are refused outright rather than resolved, so
+        a check on the result (scope, reserved folders, sensitive globs) sees exactly the file that will be written."""
+        p = (path or "").strip()
+        if not p or "\\" in p or p.startswith("/") or ":" in p.split("/")[0]:
+            raise WorkspaceError(f"edit outside the worktree (not a repo-relative path): {path!r}")
+        parts = [x for x in p.split("/") if x not in ("", ".")]
+        if not parts or ".." in parts:
+            raise WorkspaceError(f"edit outside the worktree (not a repo-relative path): {path!r}")
+        return "/".join(parts)
+
+    @staticmethod
+    def check(
+        path: Path,
+        edits: list[Edit],
+        sensitive: list[str],
+        allow_sensitive: bool,
+        reserved: dict[str, str] | None = None,
+        scope: str | None = None,
+    ) -> list[str]:
+        """Every rule an edit must pass, for every agent, in one place. Returns the normalised paths.
+
+        Comparisons are case-insensitive: macOS volumes are, so `.FACTORY/x` or `Auth/x` would otherwise slip past a
+        check and still land on the protected file."""
+        root = Path(path).resolve()
+        rels, blocked = [], []
+        reserved = {k.strip("/").casefold(): v for k, v in (reserved or {}).items()}
+        for e in edits:
+            rel = Workspace.normalize(e.path)
+            target = (root / rel).resolve()
             if root not in target.parents:
                 raise WorkspaceError(f"edit outside the worktree: {e.path}")
-            rel = target.relative_to(root).as_posix()
-            if rel.split("/")[0] == ".git":
+            rel = target.relative_to(root).as_posix()  # after symlinks: the file that would really change
+            low = rel.casefold()
+            if low.split("/")[0] == ".git":
                 raise WorkspaceError(f"edit outside the worktree (inside .git): {e.path}")
-            if not allow_sensitive and any(fnmatch.fnmatch(rel, pat) for pat in sensitive):
+            for prefix, what in reserved.items():
+                if low == prefix or low.startswith(prefix + "/"):
+                    raise WorkspaceError(f"{e.path} is under {prefix}/, which is reserved for {what}")
+            if scope and not (low == scope.casefold() or low.startswith(scope.strip("/").casefold() + "/")):
+                raise WorkspaceError(f"{e.path} is outside {scope}/, the only folder this agent may write")
+            if not allow_sensitive and is_sensitive(rel, sensitive):
                 blocked.append(rel)
+            rels.append(rel)
         if blocked:
             raise SensitivePathError(sorted(set(blocked)))
-        for e in edits:
-            target = (root / e.path).resolve()
-            rel = target.relative_to(root).as_posix()
+        return rels
+
+    @staticmethod
+    def apply(
+        path: Path,
+        edits: list[Edit],
+        sensitive: list[str],
+        allow_sensitive: bool,
+        reserved: dict[str, str] | None = None,
+        scope: str | None = None,
+    ) -> list[str]:
+        """Apply an agent's edits. All of them are checked, and every resulting file is computed in memory, before
+        anything is written: a refused or impossible change (a replace whose text is not found exactly once) leaves
+        the worktree untouched (REL-2). Returns the changed paths."""
+        root = Path(path).resolve()
+        rels = Workspace.check(root, edits, sensitive, allow_sensitive, reserved, scope)
+        pending: dict[str, str | None] = {}
+        for e, rel in zip(edits, rels, strict=True):
+            target = root / rel
+            current = pending[rel] if rel in pending else (target.read_text() if target.is_file() else None)
             if e.action == "delete":
-                target.unlink(missing_ok=True)
+                pending[rel] = None
             elif e.action == "write":
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(e.content or "")
+                pending[rel] = e.content or ""
             elif e.action == "append":
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with target.open("a") as fh:
-                    fh.write(e.content or "")
+                pending[rel] = (current or "") + (e.content or "")
             elif e.action == "replace":
-                text = target.read_text()
+                text = current or ""
                 if text.count(e.find or "") != 1:
                     raise WorkspaceError(
                         f"replace in {e.path}: the text to find must occur exactly once "
                         f"(found {text.count(e.find or '')} times)"
                     )
-                target.write_text(text.replace(e.find, e.content or "", 1))
-            changed.append(rel)
-        return changed
+                pending[rel] = text.replace(e.find, e.content or "", 1)
+        for rel, content in pending.items():
+            target = root / rel
+            if content is None:
+                target.unlink(missing_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content)
+        return rels
 
     @staticmethod
     def exclude(path: Path, patterns: list[str]) -> None:

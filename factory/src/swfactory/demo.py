@@ -109,7 +109,10 @@ def merge(f, con, key: str) -> dict:
             "FETCH_HEAD",
         )
         git("push", "-q", "origin", "main")
-    pr["review"], pr["state"] = "APPROVED", "MERGED"
+        merge_sha = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=tmp, check=True, capture_output=True, text=True
+        ).stdout.strip()
+    pr["review"], pr["state"], pr["merge_sha"] = "APPROVED", "MERGED", merge_sha
     gh._save()
     db.set_control(con, "wake", "1")
     return {"ok": True, "pr": n, "key": key}
