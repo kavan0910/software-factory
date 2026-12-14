@@ -1,6 +1,37 @@
 # Software Factory
 
-A ticket-to-pull-request factory: Jira tickets go in, specialist agents work along a declared blueprint, and reviewed pull requests come out. People own every gate (the creator approves the spec, a reviewer merges the PR), and the factory learns from every run.
+A ticket-to-pull-request factory. Tickets go in, specialist agents work along a declared blueprint, and reviewed pull requests come out. People own every gate: the creator approves the spec, and a reviewer merges the PR. The factory learns from every run.
+
+> **Status:** the design is complete and the engine is built through Phase 11 (see [`factory/README.md`](factory/README.md)). Real model calls are off by default and the demo uses scripted agent output, so treat it as a working proof of concept, not a production service.
+
+## How it works
+
+```
+ticket ─▶ clarify ─▶ spec ─▶ plan ─▶ implement ─▶ verify ─▶ review ─▶ merge ─▶ release
+            PM+TPM    you      you     Dev          QA, Perf   a person   a person  canary
+                    approve  approve   (sandbox)    Security
+```
+
+- **A blueprint, not a prompt.** The line is declared as code in [`factory/stages/blueprint.yaml`](factory/stages/blueprint.yaml) (26 states, 45 transitions). The engine enforces it, so a run can be paused, resumed and replayed.
+- **People at the gates.** Specs and plans need a person's approval (trust levels L0 to L2 decide how much). A person always merges the PR.
+- **Sandboxed agents.** Agents return typed JSON. The orchestrator applies it. Every command runs in a per-ticket Docker container that can reach only allowlisted hosts, with no credentials inside.
+- **Verification the Dev can't game.** QA writes sealed acceptance scenarios before the Dev's first call. The Dev learns only which criterion failed, never the scenario.
+- **It improves.** Eight scorers grade every run, the Lead's retro produces lessons, and the improver opens PRs against this repo, gated by benchmarks.
+- **Past the merge.** A release lane runs a canary on staging, rolls back on failure, and files a hot-fix with the failing requests.
+
+## Quick start
+
+```bash
+git clone https://github.com/kavan0910/software-factory.git
+cd software-factory/factory
+uv sync                       # Python 3.12
+uv run factory validate
+uv run factory tracker create --title "Filter tasks by status" --reporter alice --assign
+uv run factory tick
+uv run factory console --run  # http://127.0.0.1:8787
+```
+
+Requirements: macOS 14+ or Linux, 16 GB RAM, Docker, `uv`, `git` and `gh`. The full walkthrough (sandbox build, credentials, optional lanes, moving between machines) is in [`docs/SETUP.md`](docs/SETUP.md).
 
 ## What is here
 
