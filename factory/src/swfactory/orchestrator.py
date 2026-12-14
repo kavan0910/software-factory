@@ -30,7 +30,7 @@ from .build import BuildHandlers
 from .charters import CharterHandlers
 from .config import Factory
 from .githost import GitHost, make_githost
-from .harness import HarnessContext, OverBudget, run_agent
+from .harness import DailyBudgetExceeded, HarnessContext, OverBudget, run_agent
 from .harness.base import Harness
 from .lessons import Lessons
 from .missions import MissionHandlers
@@ -161,8 +161,11 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
     def _tick(self) -> dict:
         delay = float(db.get_control(self.con, "step_delay", "0") or 0)  # demo pacing; 0 in normal runs
         new = self.intake()
-        self.charters_tick()  # standing goals on their heartbeat; the tickets they file are picked up next intake
-        self.recipes_tick()  # chores on their schedule (the chore lane)
+        try:
+            self.charters_tick()  # standing goals on their heartbeat; the tickets they file are picked up next intake
+            self.recipes_tick()  # chores on their schedule (the chore lane)
+        except DailyBudgetExceeded:  # the line is now paused (COST-1); stop this tick here
+            return {"new": new, "advanced": 0, "paused": "daily budget"}
         advanced = 0
         rows = self.con.execute("SELECT * FROM tickets WHERE paused = 0 ORDER BY created_at").fetchall()
         for row in rows:
@@ -175,6 +178,8 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
                     self.step(row["key"])
                 except OverBudget as e:
                     self.over_budget(row["key"], e)
+                except DailyBudgetExceeded:  # the line is now paused (COST-1); stop this tick here
+                    return {"new": new, "advanced": advanced, "paused": "daily budget"}
                 except HookBlocked:
                     break  # recorded by the hook gate; the ticket waits for a person
                 except Exception as e:  # recorded; the ticket stays where it was and is retried next tick
@@ -466,6 +471,20 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
                         reason=last,
                     )
                     raise WorkspaceError(f"the {r.hook} hook rejected the edit to {e.path}: {last}")
+
+    def approval_ok(self, t: Ticket, c, command: str) -> bool:
+        """Only the ticket's creator or a listed approver may approve (SEC-3). Anyone else's approval is recorded,
+        answered once, and otherwise ignored."""
+        if c.author == t.creator or c.author in self.f.spec.repos[t.repo].approvers:
+            return True
+        db.event(self.con, t.key, "approval_refused", self.clock(), command=command, author=c.author)
+        self.post(
+            t,
+            f"refused:{command}:{c.id}",
+            f"/{command} from {c.author} was not applied: only the ticket's creator or a listed approver can approve.",
+            mention=False,
+        )
+        return False
 
     def post(self, t: Ticket, idem: str, body: str, mention: bool = True) -> None:
         key = f"{t.key}:{idem}"
@@ -1007,7 +1026,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
             self.note_corrections(t, feedback, "corrected at /approve")
             t = self.ticket(t.key)
         for c in replies:
-            if brevity.command(c.body) == "approve":
+            if brevity.command(c.body) == "approve" and self.approval_ok(t, c, "approve"):
                 self.set_flags(t, approved_by=c.author)
                 self.record_clarify_evidence(self.ticket(t.key))
                 return self.transition(self.ticket(t.key), "plan", "approved", why=f"/approve by {c.author}")
@@ -1075,10 +1094,10 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
             inputs["feedback"] = flags["plan_feedback"]
             inputs["previous_plan"] = json.loads(t.plan_json) if t.plan_json else None
         plan: Plan = self.agent(t, "lead", "plan", inputs)
-        import fnmatch
+        from .workspace import is_sensitive
 
         planned = [f for s in plan.subtasks for f in s.files] + list(flags.get("needs_sensitive") or [])
-        if not plan.touches_sensitive and any(fnmatch.fnmatch(f, g) for f in planned for g in globs):
+        if not plan.touches_sensitive and any(is_sensitive(f, globs) for f in planned):
             plan = plan.model_copy(update={"touches_sensitive": True})  # decided in code, never left to the model
         level = trust.get(self.con, t.creator, t.repo, self.f.spec.trust, self.clock())["level"]
         if t.flags.get("charter"):
@@ -1108,7 +1127,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         if not replies and t.flags.get("preapproved"):
             return self.approve_plan(t, by=t.flags["preapproved"], record_trust=False)
         for c in replies:
-            if brevity.command(c.body) == "approve-plan":
+            if brevity.command(c.body) == "approve-plan" and self.approval_ok(t, c, "approve-plan"):
                 return self.approve_plan(t, by=c.author)
         feedback = "\n".join(brevity.strip_commands(c.body) for c in replies).strip()
         if feedback:

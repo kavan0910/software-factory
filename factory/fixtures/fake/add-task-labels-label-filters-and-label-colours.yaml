@@ -7,3 +7,47 @@ tpm:
       oversized: true
       reason: three features in one ticket (labels, filtering by label, label colours)
       modules: [backend/app/models.py, backend/app/routers/tasks.py, frontend/src]
+# QA seals one end-to-end check per milestone at /approve-mission (a mission with an unchecked milestone won't start).
+# They describe the milestones' contract and fail on main until each part lands, which is what keeps a milestone open.
+qa:
+  seal:
+    - scenarios:
+        - criterion: 1
+          name: test_sealed_m1_labels.py
+          content: |
+            """Milestone M1: a task can carry labels."""
+
+            from fastapi.testclient import TestClient
+
+
+            def test_sealed_a_task_keeps_its_labels(client: TestClient, project, alice) -> None:
+                r = client.post(f"/api/projects/{project['id']}/tasks", json={"title": "t", "labels": ["bug"]}, headers=alice)
+                assert r.status_code == 201
+                assert r.json()["labels"] == ["bug"]
+        - criterion: 2
+          name: test_sealed_m2_label_filter.py
+          content: |
+            """Milestone M2: the task list filters by label."""
+
+            from fastapi.testclient import TestClient
+
+
+            def test_sealed_filter_by_label(client: TestClient, project, alice) -> None:
+                base = f"/api/projects/{project['id']}/tasks"
+                client.post(base, json={"title": "one", "labels": ["bug"]}, headers=alice)
+                client.post(base, json={"title": "two", "labels": []}, headers=alice)
+                titles = [t["title"] for t in client.get(base, params={"label": "bug"}, headers=alice).json()]
+                assert titles == ["one"]
+        - criterion: 3
+          name: test_sealed_m3_label_colours.py
+          content: |
+            """Milestone M3: a label has a colour."""
+
+            from fastapi.testclient import TestClient
+
+
+            def test_sealed_label_colour_round_trips(client: TestClient, project, alice) -> None:
+                base = f"/api/projects/{project['id']}/labels"
+                assert client.post(base, json={"name": "bug", "color": "#d97706"}, headers=alice).status_code == 201
+                labels = {x["name"]: x["color"] for x in client.get(base, headers=alice).json()}
+                assert labels["bug"] == "#d97706"

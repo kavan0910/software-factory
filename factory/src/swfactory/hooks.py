@@ -26,6 +26,7 @@ from pathlib import Path
 
 from . import db
 from .config import Factory, HookSpec
+from .workspace import WorkspaceError, git_env_for
 
 
 @dataclass
@@ -92,14 +93,20 @@ def run_hook(
     with tempfile.NamedTemporaryFile("w", suffix=".json", prefix="hook-", delete=False) as fh:
         json.dump(context, fh, default=str)
         ctx_path = fh.name
-    env = {**os.environ, **env_extra, "FACTORY_HOOK": h.name, "FACTORY_HOOK_CONTEXT": ctx_path}
+    run_dir = cwd if cwd and cwd.exists() else f.root
+    try:  # a hook that runs git inside a worktree must use the factory's git dir, never the worktree's .git (SEC-1)
+        pinned = git_env_for(run_dir)
+    except WorkspaceError as e:
+        Path(ctx_path).unlink(missing_ok=True)
+        return HookResult(h.name, scope, False, h.blocking, None, str(e), 0.0)
+    env = {**os.environ, **env_extra, **pinned, "FACTORY_HOOK": h.name, "FACTORY_HOOK_CONTEXT": ctx_path}
     cmd = h.run.replace("{factory}", str(f.root))
     started = time.monotonic()
     try:
         p = subprocess.run(
             cmd,
             shell=True,
-            cwd=str(cwd if cwd and cwd.exists() else f.root),
+            cwd=str(run_dir),
             env=env,
             capture_output=True,
             text=True,

@@ -158,9 +158,11 @@ class GeminiHarness:
         timeout_s: float = 600,
         retries: int = 4,
         client=None,
+        max_output_tokens: int = 16384,
     ):
         self.allow, self.models, self.service = allow_real_calls, models, keychain_service
         self.timeout, self.retries, self._client = timeout_s, retries, client
+        self.max_output_tokens = max_output_tokens
 
     def _key(self) -> str:
         import keyring
@@ -182,7 +184,7 @@ class GeminiHarness:
         body = {
             "systemInstruction": {"parts": [{"text": system_prompt}]},
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-            "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 65536},
+            "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": self.max_output_tokens},
         }
         client = self._client or httpx.Client(timeout=self.timeout)
         t0, res, last = time.time(), None, ""

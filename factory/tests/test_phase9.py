@@ -507,7 +507,21 @@ def test_operator_console_and_metrics_show_missions_and_charters(factory_root):
 def test_children_carry_only_their_own_scope_and_are_not_resized_as_the_parent(factory_root):
     # The default (unscripted) TPM: the parent's description says "new service", which makes it XL. Children must
     # not inherit that text, or every child would be rejected as oversized and the mission would hang.
-    line = Line(factory_root, {("dev", "implement"): lambda call: change("sub", CODE["sub"])}, hold=())
+    def seal_each(call):  # one trivial sealed check per milestone: a mission with an unchecked milestone won't start
+        ms = call.inputs.get("milestones") or []
+        return {
+            "scenarios": [
+                {
+                    "criterion": m["criterion"],
+                    "name": f"test_m{m['criterion']}.py",
+                    "content": "def test_ok():\n    pass\n",
+                }
+                for m in ms
+            ]
+        }
+
+    script = {("dev", "implement"): lambda call: change("sub", CODE["sub"]), ("qa", "seal"): seal_each}
+    line = Line(factory_root, script, hold=())
     key = line.ticket("Add sub, mul and div to calc", "This is a new service for arithmetic: sub, mul and div.")
     line.tick()
     assert line.state(key) == "awaiting-mission-approval"

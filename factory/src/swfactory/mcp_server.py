@@ -14,6 +14,7 @@ from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 
+from . import brevity
 from .config import load_factory
 from .service import Operator
 
@@ -21,8 +22,9 @@ INSTRUCTIONS = (
     "Drive the Software Factory: an agent team that takes tickets from the tracker to a reviewed pull request. "
     "Use start_ticket to start a ticket (by key, or create one with a title), status to see where tickets are, "
     "steer to send a note the next agent reads, pause/resume to stop or restart a ticket or the whole line, report "
-    "for a ticket's final report, answer to reply as the ticket's creator (answers, /approve, /approve-plan) on the "
-    "local tracker. The factory never merges; a person reviews every PR."
+    "for a ticket's final report, answer to reply to a ticket's questions on the local tracker. Approvals (/approve, "
+    "/approve-plan, /approve-mission) and /trust must come from a person in the tracker or the console, never from "
+    "this server. The factory never merges; a person reviews every PR."
 )
 
 
@@ -94,7 +96,11 @@ def build_server(root: str | Path = ".") -> MCPServer:
 
     @server.tool()
     def answer(key: str, text: str) -> str:
-        """Reply on a ticket as its creator (local tracker): numbered answers, /approve or /approve-plan."""
+        """Reply on a ticket's questions as its creator (local tracker). Approvals are refused here (SEC-3): a session
+        reading untrusted text must not be able to approve a spec, plan or mission on a person's behalf."""
+        cmd = brevity.command(text) or ""
+        if cmd.startswith(("approve", "trust")):
+            return out({"ok": False, "error": f"/{cmd} must come from a person in the tracker or the console"})
         try:
             return out(ops.answer(key, text))
         except KeyError as e:

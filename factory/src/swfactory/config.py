@@ -53,7 +53,9 @@ class Policies(Strict):
     clarify: ClarifyPolicy = ClarifyPolicy()
     spec: dict[str, int] = {"max_lines": 15}
     rework: dict[str, int] = {"max_loops": 3}
-    budget_usd: dict[str, float] = {"soft": 15, "hard": 30}
+    # soft/hard: per ticket. daily: every agent call in a rolling 24h, budgeted or not (scorer, improver, benchmark,
+    # charter), after which the whole line pauses (COST-1).
+    budget_usd: dict[str, float] = {"soft": 15, "hard": 30, "daily": 100}
 
 
 class Blueprint(Strict):
@@ -126,6 +128,7 @@ class HarnessSpec(Strict):
     allow_real_calls: bool = False
     fake_scripts: str | None = None  # folder of scripted outputs for the fake model (demo and benchmark seeds)
     gemini: dict[str, ModelSpec] = {}  # tier (opus / sonnet / haiku) -> the Gemini model and price used for it
+    max_output_tokens: int = Field(16384, ge=1024, le=65536)  # per call, so one reply can't blow a budget (COST-1)
 
 
 class RunnerSpec(Strict):
@@ -265,6 +268,8 @@ class RepoSpec(Strict):
     profile: str = ".factory/profile.yaml"
     default_branch: str = "main"
     hooks: list[HookSpec] = []
+    # Besides the ticket's creator, who may /approve a spec or /approve-plan a plan on this repo (tracker user ids).
+    approvers: list[str] = []
 
 
 class TrustSpec(Strict):
@@ -317,9 +322,12 @@ class SelfImprovementSpec(Strict):
     repo_url: str = ""  # the factory repo (the improver opens PRs here)
     base: str = "main"
     subdir: str = "factory"  # where factory.yaml lives inside that repo
-    min_failures: int = 1
+    min_failures: int = 3  # one bad run is noise; a pattern across three is worth an Opus proposal (LRN-1)
     window_days: float = 14
-    editable: list[str] = ["agents/", "skills/", "stages/", "tools/", "scorers/", "factory.yaml"]
+    # Never scorers/: the improver must not be able to change how its own work is graded (LRN-1). In factory.yaml it
+    # may only touch the keys in factory_yaml_keys, never budgets, guards, trust or this section.
+    editable: list[str] = ["agents/", "skills/", "stages/", "tools/", "factory.yaml"]
+    factory_yaml_keys: list[str] = ["models"]
 
 
 class GateSpec(Strict):

@@ -187,23 +187,14 @@ class MissionHandlers:
         from . import brevity
 
         if t.flags.get("mission_approved_by"):  # approved, but starting failed last time: finish it, don't re-ask
-            self.start_mission(t)
-            return self.transition(
-                self.ticket(t.key),
-                "mission",
-                "mission_approved",
-                why=f"/approve-mission by {t.flags['mission_approved_by']}",
-            )
+            return self.enter_mission(t, t.flags["mission_approved_by"])
         replies = self.replies(t)
         if not replies:
             return self.wait_timers(t)
         for c in replies:
-            if brevity.command(c.body) == "approve-mission":
+            if brevity.command(c.body) == "approve-mission" and self.approval_ok(t, c, "approve-mission"):
                 self.set_flags(t, mission_approved_by=c.author)
-                self.start_mission(self.ticket(t.key))
-                return self.transition(
-                    self.ticket(t.key), "mission", "mission_approved", why=f"/approve-mission by {c.author}"
-                )
+                return self.enter_mission(self.ticket(t.key), c.author)
         feedback = "\n".join(brevity.strip_commands(c.body) for c in replies).strip()
         if not feedback:
             return None
@@ -274,6 +265,39 @@ class MissionHandlers:
                 )
         self.set_flags(t, mission_sealed=True)
         db.event(self.con, t.key, "mission_started", now, children=len(plan.children), milestones=len(plan.milestones))
+
+    def mission_gaps(self, t) -> tuple[list[str], bool]:
+        """(milestones QA wrote no sealed scenario for, whether the repo has sealed scenarios configured at all)."""
+        rows = self.con.execute(
+            "SELECT milestone, sealed_json FROM mission_milestones WHERE parent = ? ORDER BY ord", (t.key,)
+        ).fetchall()
+        info = {r["milestone"]: json.loads(r["sealed_json"] or "{}").get("status") for r in rows}
+        return [m for m, st in info.items() if st == "none"], all(st != "not-configured" for st in info.values())
+
+    def enter_mission(self, t, by: str):
+        """Start the mission only if every milestone has a sealed check (REL-3): a milestone with none would close on
+        "no sealed checks to run", so the mission's main safety check would fail open."""
+        self.start_mission(t)
+        t = self.ticket(t.key)
+        missing, configured = self.mission_gaps(t)
+        if missing:
+            self.post(
+                t,
+                "mission-unsealed",
+                f"Escalated: QA wrote no end-to-end check for milestone(s) {', '.join(missing)}, so they could close "
+                "without proof. Revise the mission so each milestone has a goal a test can check, then resume.",
+                mention=True,
+            )
+            return self.transition(t, "escalated", why=f"no sealed scenarios for {', '.join(missing)}")
+        if not configured:
+            self.post(
+                t,
+                "mission-not-sealed",
+                "Note: this repo's profile has no `sealed:` section, so milestones close when their children land, "
+                "without an end-to-end check on main.",
+                mention=False,
+            )
+        return self.transition(t, "mission", "mission_approved", why=f"/approve-mission by {by}")
 
     def _milestone_sealed(self, parent: str, milestone: str, info: dict) -> None:
         self.con.execute(

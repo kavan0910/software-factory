@@ -18,11 +18,19 @@ from pydantic import BaseModel, ValidationError
 from .. import db
 from ..config import Factory
 from ..schemas import SCHEMAS
-from .base import AgentCall, AgentOutputInvalid, Harness, OverBudget, RealCallsDisabled, Usage
+from .base import AgentCall, AgentOutputInvalid, DailyBudgetExceeded, Harness, OverBudget, RealCallsDisabled, Usage
 from .fake import FakeHarness
 from .real import ClaudeCliHarness, GeminiHarness, SdkHarness
 
-__all__ = ["AgentOutputInvalid", "HarnessContext", "OverBudget", "RealCallsDisabled", "make_harness", "run_agent"]
+__all__ = [
+    "AgentOutputInvalid",
+    "DailyBudgetExceeded",
+    "HarnessContext",
+    "OverBudget",
+    "RealCallsDisabled",
+    "make_harness",
+    "run_agent",
+]
 
 
 @dataclass
@@ -45,7 +53,11 @@ def make_harness(factory: Factory, kind: str | None = None) -> Harness:
         return ClaudeCliHarness(allow)
     if kind == "gemini":  # keyed by the tier's Claude model id, which is what run_agent passes in
         tiers = factory.spec.models
-        return GeminiHarness(allow, {tiers[t].id: m for t, m in factory.spec.harness.gemini.items() if t in tiers})
+        return GeminiHarness(
+            allow,
+            {tiers[t].id: m for t, m in factory.spec.harness.gemini.items() if t in tiers},
+            max_output_tokens=factory.spec.harness.max_output_tokens,
+        )
     raise ValueError(f"unknown harness {kind!r}")
 
 
@@ -80,6 +92,7 @@ def run_agent(
     spent = db.spent_usd(ctx.con, ticket)
     if budgeted and spent >= hard:
         raise OverBudget(ticket, spent, hard)
+    check_daily(ctx)
 
     model = f.model_for(role)
     prompt = system_prompt(f, role)
@@ -126,6 +139,23 @@ def run_agent(
         if budgeted and spent >= hard:
             raise OverBudget(ticket, spent, hard)
     raise AgentOutputInvalid(f"{role}/{stage} returned output that does not match {schema_name}: {last_error}")
+
+
+def check_daily(ctx: HarnessContext) -> None:
+    """One spend ledger over every agent call (COST-1): the per-ticket budget can't see offline agents or the sum of
+    many tickets. At the cap the line is paused with the reason recorded, so it does not retry on every tick."""
+    daily = ctx.factory.spec.budget_usd.get("daily")
+    if not daily:
+        return
+    now = ctx.clock()
+    spent = ctx.con.execute(
+        "SELECT COALESCE(SUM(cost_usd), 0) FROM runs WHERE started_at >= ?", (now - 86400,)
+    ).fetchone()[0]
+    if spent >= daily:
+        if db.get_control(ctx.con, "paused") != "1":
+            db.set_control(ctx.con, "paused", "1")
+            db.event(ctx.con, None, "daily_budget_paused", now, spent=round(spent, 4), daily=daily)
+        raise DailyBudgetExceeded(spent, daily)
 
 
 def _write_transcript(run_dir: Path, transcript: list[dict]) -> None:

@@ -141,7 +141,12 @@ Nothing else is needed: the factory clones it into its own work folder.
        url: https://github.com/you/my-service
        profile: .factory/profile.yaml
        default_branch: main
+       approvers: [bob]          # optional: besides a ticket's creator, who may /approve, /approve-plan, /approve-mission
    ```
+
+   Two rules to know about the profile:
+   - The factory reads it **from the commit the ticket's branch started from**, never from the ticket's worktree, and keeps that copy for the life of the ticket. A ticket that edits the profile changes nothing until a person merges it.
+   - `.github/**` is always treated as sensitive, whatever the profile says: CI definitions run with the repo's secrets as soon as a branch is pushed, so they need a flagged plan and a person's approval.
 
 4. Run `uv run factory validate` again.
 
@@ -200,10 +205,14 @@ To go live:
 harness:
   default: gemini
   allow_real_calls: true
-budget_usd: { soft: 15, hard: 30 }   # per ticket: a soft warning, then the ticket stops (over-budget)
+  max_output_tokens: 16384           # per Gemini call, so one reply can't blow a budget (`claude -p` caps each call at $2)
+budget_usd: { soft: 15, hard: 30, daily: 100 }
+# soft/hard: per ticket (a warning, then that ticket stops as over-budget).
+# daily: every agent call in a rolling 24 hours, including the scorer, improver, benchmark and charter calls that no
+# ticket pays for. At the cap the whole line pauses (event `daily_budget_paused`); `factory resume` restarts it.
 ```
 
-For a first run, lower the hard budget (for example `{ soft: 2, hard: 5 }`). A full small ticket on Gemini costs well under a dollar.
+For a first run, lower the budgets (for example `{ soft: 2, hard: 5, daily: 10 }`). A full small ticket on Gemini costs well under a dollar.
 
 Model tiers per agent are in `agents/*.yaml` (`model: opus | sonnet | haiku`); prices per tier are under `models:` (Claude) and `harness.gemini` (Gemini). Benchmarks (`factory bench`) are how you change them with evidence.
 
@@ -254,9 +263,11 @@ The line then waits on people at exactly these points:
 | Gate | Who | How |
 |---|---|---|
 | Questions | the ticket's creator | reply with numbered answers |
-| Spec | the creator | `/approve`, or reply with changes |
-| Plan | the creator (until trusted) | `/approve-plan`, or reply with changes |
-| Mission | the creator | `/approve-mission` for a split oversized ticket |
+| Spec | the creator or a listed approver | `/approve`, or reply with changes |
+| Plan | the creator or a listed approver (until trusted) | `/approve-plan`, or reply with changes |
+| Mission | the creator or a listed approver | `/approve-mission` for a split oversized ticket; refused if any milestone has no sealed check |
+
+An approval from anyone else is not applied: the factory records `approval_refused` and replies once on the ticket. Listed approvers are `repos.<name>.approvers` in `factory.yaml`.
 | PR | a reviewer | review and merge on GitHub; the factory never merges |
 
 Only one runner may tick a state DB at a time (a lease enforces it). The CLI, MCP and console never tick: they write and wake the runner.
@@ -275,7 +286,7 @@ uv run factory resume FACT-4 --handoff       # hand it back: your changes go to 
 uv run factory comment FACT-4 plan 1 "Split the tests out" --line 3   # a typed comment on an artifact
 uv run factory metrics                       # cost per merged PR, revert rate, cycle times, outcomes
 uv run factory score FACT-4                  # the 8 scorers on one run
-uv run factory improve --dry-run             # what the improver would change in the factory definition
+uv run factory improve --dry-run             # what the improver would change (agents, skills, stages, tools, factory.yaml `models:`; never scorers); it needs 3 failing runs, and its PR opens only after the benchmark gate (a draft unless the gate passed)
 uv run factory trust show | set alice L1     # plan approval levels per user x repo
 ```
 
@@ -283,7 +294,7 @@ Notifications for blocked, escalated, over-budget and PR-ready tickets arrive as
 
 ### Drive it from Claude Code (MCP)
 
-The repo root has `.mcp.json`, so a Claude Code session opened in `software-factory/` sees the `software-factory` MCP server (start_ticket, status, steer, pause, resume, report, answer, metrics, run_benchmark). For use from any folder:
+The repo root has `.mcp.json`, so a Claude Code session opened in `software-factory/` sees the `software-factory` MCP server (start_ticket, status, steer, pause, resume, report, answer, metrics, run_benchmark). `answer` replies to a ticket's questions only: approvals and `/trust` sent through MCP are refused, so a session reading untrusted text can't approve on a person's behalf. For use from any folder:
 
 ```bash
 claude mcp add software-factory -s user -- uv run --directory ~/code/software-factory/factory factory --root . mcp

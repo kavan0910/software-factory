@@ -19,7 +19,7 @@ from . import clarify, db, trust
 from . import report as reports
 from . import sealed as S
 from . import verify as V
-from .profile import RepoProfile, load_profile
+from .profile import RepoProfile, load_profile_at
 from .schemas import Change, Plan, QAReport, ReportSummary, SealedScenarios, SecurityReport
 from .workspace import SensitivePathError, Workspace, WorkspaceError, _git, branch_for
 
@@ -59,6 +59,22 @@ def context_files(worktree: Path, plan: Plan, text: str, max_topics: int = 3) ->
     return patterns, files
 
 
+def _in_scope(path: str, scope: str) -> bool:
+    try:
+        rel = Workspace.normalize(path).casefold()
+    except WorkspaceError:
+        return False
+    return rel.startswith(scope.casefold() + "/")
+
+
+def _reserved(t, profile) -> dict[str, str]:
+    """Folders no agent may write: the factory's view of the repo, and wherever the sealed scenarios are staged."""
+    out = {".factory": "the factory's repo profile and index"}
+    for d in {(t.flags.get("sealed") or {}).get("dir"), profile.sealed.dir if profile.sealed else None} - {None}:
+        out[posixpath.normpath(d)] = "sealed scenarios"
+    return out
+
+
 class BuildHandlers:
     """Requires: self.f, self.con, self.clock, self.tracker, self.workspace, self.runner, self.githost, self.post,
     self.transition, self.agent, self.set_flags, self.ticket, self.ticket_input (from Orchestrator)."""
@@ -84,7 +100,13 @@ class BuildHandlers:
         repo = self.repo_spec(t)
         path = self.workspace.checkout(t.key, repo.url, repo.default_branch)
         self.runner.prepare(t.key, path)
-        profile = load_profile(path, repo.profile, sandbox=self.f.spec.runner.kind == "docker")
+        # The profile comes from the commit the branch started from (reviewed code on the base branch), pinned for the
+        # life of the ticket, never from the worktree the sandbox can write (SEC-2).
+        base = t.flags.get("profile_base") or Workspace.shas(path, repo.default_branch)["base_sha"]
+        profile, digest = load_profile_at(path, base, repo.profile, sandbox=self.f.spec.runner.kind == "docker")
+        if t.flags.get("profile_base") != base or t.flags.get("profile_sha") != digest:
+            self.set_flags(t, profile_base=base, profile_sha=digest)
+            t = self.ticket(t.key)
         if profile.sealed:  # staged sealed scenarios never reach a diff, a commit or the PR
             Workspace.exclude(path, [profile.sealed.dir.rstrip("/") + "/"])
         if not t.flags.get("installed"):
@@ -274,20 +296,12 @@ class BuildHandlers:
             }
         change: Change = self.agent(t, "dev", "implement", inputs)
         try:
-            # .factory/ (profile, index) is the factory's view of the repo; the sealed dir holds the hidden scenarios.
-            reserved = {".factory": "the factory's repo profile and index"}
-            for d in {(t.flags.get("sealed") or {}).get("dir"), profile.sealed.dir if profile.sealed else None} - {
-                None
-            }:
-                reserved[posixpath.normpath(d)] = "sealed scenarios"
-            for e in change.edits:
-                norm = posixpath.normpath(e.path)
-                for prefix, what in reserved.items():
-                    if norm == prefix or norm.startswith(prefix + "/"):
-                        raise WorkspaceError(f"{e.path} is under {prefix}/, which is reserved for {what}")
+            reserved = _reserved(t, profile)
+            # Every rule (path shape, reserved folders, sensitive globs) is checked before any hook or write (SEC-2).
+            Workspace.check(path, change.edits, profile.sensitive_paths, plan.touches_sensitive, reserved)
             self.edit_hooks(t, path, change.edits, "dev")
             changed = Workspace.apply(
-                path, change.edits, profile.sensitive_paths, allow_sensitive=plan.touches_sensitive
+                path, change.edits, profile.sensitive_paths, allow_sensitive=plan.touches_sensitive, reserved=reserved
             )
         except SensitivePathError as e:
             # Not a Dev mistake: the plan missed a sensitive file. Back to the Lead with it, then a person approves.
@@ -334,11 +348,18 @@ class BuildHandlers:
             e2e: Change = self.agent(
                 t, "e2e", "verify", {"ticket": self.ticket_input(t), "spec": spec, "diff": diff[:MAX_DIFF_CHARS]}
             )
-            e2e_edits = [e for e in e2e.edits if e.path.startswith("e2e/")]
+            e2e_edits = [e for e in e2e.edits if _in_scope(e.path, "e2e")]  # judged on the normalised path (SEC-2)
             if e2e_edits:
                 try:
                     self.edit_hooks(t, path, e2e_edits, "e2e")
-                    Workspace.apply(path, e2e_edits, profile.sensitive_paths, allow_sensitive=False)
+                    Workspace.apply(
+                        path,
+                        e2e_edits,
+                        profile.sensitive_paths,
+                        allow_sensitive=False,
+                        reserved=_reserved(t, profile),
+                        scope="e2e",
+                    )
                 except WorkspaceError as e:  # the E2E specs are extra evidence; a rejected edit drops them
                     db.event(self.con, t.key, "edit_rejected", self.clock(), agent="e2e", error=str(e))
         out.suites = V.run_suites(self.runner, t.key, profile, timeout)
@@ -598,7 +619,11 @@ class BuildHandlers:
             db.event(self.con, t.key, "pr_closed", self.clock(), pr=pr["number"])
             return None
         if st.state == "MERGED":
-            self.set_flags(t, merged_at=self.clock())
+            try:  # the exact commit the person merged: the release lane deploys this, not whatever main is later
+                merge_sha = (self.githost.pr_shas(self.repo_spec(t).url, pr["number"]) or {}).get("merge_sha")
+            except Exception:  # noqa: BLE001 - a host that can't say falls back to main at deploy time
+                merge_sha = None
+            self.set_flags(t, merged_at=self.clock(), merge_sha=merge_sha)
             return self.transition(self.ticket(t.key), "merged", "merged", why=f"PR #{pr['number']} merged")
         if st.review_decision == "CHANGES_REQUESTED":
             seen = t.flags.get("review_seen", 0)

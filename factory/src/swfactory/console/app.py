@@ -124,6 +124,12 @@ def create_app(root: str | Path = ".", port: int = 8787) -> FastAPI:
         "http://localhost:5173",
     }
     app.state.log = deque(maxlen=200)
+    # DNS rebinding (SEC-5): a page on another site can resolve its own name to 127.0.0.1 and read every GET (prompts,
+    # diffs, transcripts). Its requests still carry its own Host header, so only loopback names are served.
+    # "testserver" is Starlette's TestClient host; nothing on a network can send it to a loopback-bound server.
+    from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 
     @app.middleware("http")
     async def guard_writes(request: Request, call_next):

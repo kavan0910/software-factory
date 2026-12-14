@@ -130,6 +130,14 @@ class DockerStaging:
 
     kind = "docker"
 
+    def __init__(self, ns: str = ""):
+        # Release ids restart at 1 in every instance's state DB, so container and image names carry the instance:
+        # without it, a demo instance's deploy removed another instance's live staging container of the same id.
+        self.ns = ns
+
+    def _name(self, rid: int) -> str:
+        return f"{self.ns}-{rid}" if self.ns else str(rid)
+
     def _sh(self, *args: str, timeout: int = 1200, check: bool = True) -> subprocess.CompletedProcess:
         p = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
         if check and p.returncode != 0:
@@ -141,9 +149,9 @@ class DockerStaging:
         if d is None:
             raise StagingError("the repo profile's release has no `docker` section for docker staging")
         dockerfile = factory_root / d.dockerfile[8:] if d.dockerfile.startswith("factory:") else path / d.dockerfile
-        tag = f"factory-release:{rid}"
+        tag = f"factory-release:{self._name(rid)}"
         self._sh("docker", "build", "-q", "-t", tag, "-f", str(dockerfile), str(path / d.context))
-        name, port = f"factory-release-{rid}", free_port()
+        name, port = f"factory-release-{self._name(rid)}", free_port()
         self._sh("docker", "rm", "-f", name, check=False)
         self._sh(
             "docker",
@@ -175,7 +183,9 @@ class DockerStaging:
 
     def stop(self, inst: Instance) -> None:
         self._sh("docker", "rm", "-f", inst.ref, check=False, timeout=60)
-        self._sh("docker", "image", "rm", "-f", f"factory-release:{inst.ref.rsplit('-', 1)[-1]}", check=False)
+        self._sh(
+            "docker", "image", "rm", "-f", f"factory-release:{inst.ref.removeprefix('factory-release-')}", check=False
+        )
 
     def alive(self, inst: Instance) -> bool:
         p = self._sh("docker", "inspect", "-f", "{{.State.Running}}", inst.ref, check=False, timeout=30)
@@ -186,8 +196,15 @@ class DockerStaging:
         return (p.stdout + p.stderr)[-6000:]
 
 
-def make_staging(kind: str):
-    return DockerStaging() if kind == "docker" else LocalStaging()
+def instance_ns(f) -> str:
+    """A short, stable id for this factory instance (its state DB), used to namespace shared Docker names."""
+    import hashlib
+
+    return hashlib.sha1(str(f.path(f.spec.paths.state_db).resolve()).encode()).hexdigest()[:8]
+
+
+def make_staging(kind: str, ns: str = ""):
+    return DockerStaging(ns) if kind == "docker" else LocalStaging()
 
 
 # ---------------------------------------------------------------- the canary
@@ -273,7 +290,7 @@ class ReleaseHandlers:
     @property
     def staging(self):
         if getattr(self, "_staging", None) is None:
-            self._staging = make_staging(self.f.spec.release.staging)
+            self._staging = make_staging(self.f.spec.release.staging, instance_ns(self.f))
         return self._staging
 
     def _instance(self, row) -> Instance:
@@ -289,8 +306,29 @@ class ReleaseHandlers:
 
     def h_deploy(self, t) -> None:
         repo = self.repo_spec(t)
-        sha = self.workspace.head_of(repo.url, repo.default_branch)
         now = self.clock()
+        # One release at a time per repo, in merge order (REL-1): a canary must measure one known change.
+        busy = self.con.execute(
+            "SELECT id, ticket FROM releases WHERE repo = ? AND status IN ('deploying', 'canary') AND ticket != ?"
+            " AND ticket IN (SELECT key FROM tickets WHERE state IN ('deploy', 'canary'))",
+            (t.repo, t.key),
+        ).fetchone()
+        if busy:
+            return None  # waits in deploy; the runner retries next tick
+        sha = t.flags.get("merge_sha")
+        if not sha:  # a host that could not report the merge commit: fall back to main now, and say so
+            sha = self.workspace.head_of(repo.url, repo.default_branch)
+            db.event(self.con, t.key, "merge_sha_unknown", now, deployed=sha)
+        stable = self.stable(t.repo)
+        if stable and stable["sha"] != sha and self.workspace.is_ancestor(repo.url, sha, stable["sha"]):
+            # A later merge was released first and already contains this change: never roll staging back to it.
+            db.event(self.con, t.key, "release_included", now, release=stable["id"], sha=sha)
+            return self.transition(
+                self.ticket(t.key),
+                "monitor",
+                "included",
+                why=f"already in release {stable['id']} ({stable['sha'][:8]})",
+            )
         cur = self.con.execute(
             "INSERT INTO releases (ticket, repo, sha, status, staging, started_at) VALUES (?, ?, ?, 'deploying', ?, ?)",
             (t.key, t.repo, sha, self.staging.kind, now),
@@ -624,7 +662,7 @@ def exercise(f, workspace, plant: str | None = None, journeys: int | None = None
     repo_name = next(iter(f.spec.repos))
     repo = f.spec.repos[repo_name]
     spec = f.spec.release
-    staging = make_staging(spec.staging)
+    staging = make_staging(spec.staging, instance_ns(f))
     sha = workspace.head_of(repo.url, repo.default_branch)
     stamp = int(time.time())
     out: dict = {"sha": sha, "plant": plant, "staging": staging.kind}

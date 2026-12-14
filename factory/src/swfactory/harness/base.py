@@ -62,5 +62,14 @@ class OverBudget(RuntimeError):
         self.ticket, self.spent, self.hard = ticket, spent, hard
 
 
+class DailyBudgetExceeded(RuntimeError):
+    """Spend across every agent call in the last 24h reached budget_usd.daily (COST-1). The line is paused, not the
+    ticket: no ticket is at fault, and a person decides whether to raise the cap or wait."""
+
+    def __init__(self, spent: float, daily: float):
+        super().__init__(f"spent ${spent:.2f} in the last 24h across every agent call; daily cap ${daily:.2f}")
+        self.spent, self.daily = spent, daily
+
+
 class AgentOutputInvalid(RuntimeError):
     pass
