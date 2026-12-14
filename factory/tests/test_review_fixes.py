@@ -333,3 +333,145 @@ def test_docker_staging_names_carry_the_instance(tmp_path, monkeypatch):
     assert a.ref == "factory-release-aaaa1111-3" and b.ref == "factory-release-bbbb2222-3"
     removed = [c[3] for c in calls if c[:3] == ("docker", "rm", "-f")]
     assert removed == ["factory-release-aaaa1111-3", "factory-release-bbbb2222-3"]  # never the other's container
+
+
+def test_rel3_after_escalating_a_resumed_mission_is_sealed_afresh(factory_root):
+    from conftest import Line
+    from test_phase9 import ticks
+
+    sealed = {"on": False}
+
+    def qa_seal(call):  # nothing the first time; one check per milestone after the person revised the mission
+        ms = call.inputs.get("milestones") or []
+        if not sealed["on"]:
+            return {"scenarios": []}
+        return {
+            "scenarios": [
+                {
+                    "criterion": m["criterion"],
+                    "name": f"test_m{m['criterion']}.py",
+                    "content": "def test_ok():\n    pass\n",
+                }
+                for m in ms
+            ]
+        }
+
+    line = Line(factory_root, {("qa", "seal"): qa_seal}, hold=())
+    key = line.ticket("Add sub, mul and div to calc", "This is a new service for arithmetic: sub, mul and div.")
+    line.tick()
+    line.say(key, "/approve-mission")
+    ticks(line, 2)
+    assert line.state(key) == "escalated"
+    sealed["on"] = True
+    line.orch.resume(key)
+    ticks(line, 2)
+    assert line.state(key) == "awaiting-mission-approval"
+    line.say(key, "/approve-mission")
+    ticks(line, 2)
+    assert line.state(key) == "mission"
+
+
+def test_lrn1_blueprint_structure_is_out_of_the_improvers_reach(tmp_path):
+    import yaml
+
+    from swfactory.config import SelfImprovementSpec
+    from swfactory.improver import _blueprint_problems
+
+    src = tmp_path / "repo"
+    (src / "factory" / "stages").mkdir(parents=True)
+    bp = {
+        "version": 1,
+        "start": "a",
+        "states": {"a": {"handler": "x", "desc": "first"}, "b": {"human": True, "desc": "gate"}},
+        "transitions": [{"from": "a", "to": "b"}],
+        "policies": {"rework": {"max_loops": 3}},
+    }
+    f = src / "factory" / "stages" / "blueprint.yaml"
+    f.write_text(yaml.safe_dump(bp))
+    run = lambda *a: subprocess.run(["git", *a], cwd=src, check=True, capture_output=True)  # noqa: E731
+    run("init", "-q", "-b", "main")
+    run("-c", "user.name=t", "-c", "user.email=t@t", "add", "-A")
+    run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init")
+    si = SelfImprovementSpec()
+    reworded = yaml.safe_load(yaml.safe_dump(bp))
+    reworded["states"]["a"]["desc"] = "clearer"
+    f.write_text(yaml.safe_dump(reworded))
+    assert _blueprint_problems(src, si) == []
+    ungated = yaml.safe_load(yaml.safe_dump(bp))
+    ungated["states"]["b"]["human"] = False
+    ungated["policies"]["rework"]["max_loops"] = 9
+    f.write_text(yaml.safe_dump(ungated))
+    problems = _blueprint_problems(src, si)
+    assert any("policies" in p for p in problems) and any("state `b`" in p for p in problems)
+
+
+def test_cost1_the_daily_cap_can_be_raised_without_a_restart(make_line):
+    from swfactory import db
+    from swfactory.harness.base import RawResult, Usage
+
+    line = make_line()
+    real_run = line.harness.run
+    line.harness.run = lambda c, a, m, p: RawResult(real_run(c, a, m, p).output, Usage(m.id, cost_usd=12.0), [])
+    for i in range(6):
+        line.ticket(title=f"Ticket {i}")
+    line.tick()
+    assert db.get_control(line.con, "paused") == "1"
+    runs_at_cap = line.con.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
+    db.set_control(line.con, "budget_daily", "1000")  # what `factory budget --daily 1000` writes
+    db.set_control(line.con, "paused", "0")  # `factory resume`
+    line.tick()
+    assert line.con.execute("SELECT COUNT(*) FROM runs").fetchone()[0] > runs_at_cap
+    assert len(line.events("daily_budget_paused")) == 1
+
+
+def test_rel5_budget_command_raises_one_tickets_hard_budget(factory_root, capsys):
+    from test_cli import run
+
+    run(factory_root, "tracker", "create", "--title", "Filter tasks", "--reporter", "alice", "--assign")
+    run(factory_root, "tick")
+    capsys.readouterr()
+    code, out = run(factory_root, "budget", "FACT-1", "--add", "10", capsys=capsys)
+    assert code == 0 and "hard budget $40" in out
+    code, out = run(factory_root, "budget", "--daily", "250", capsys=capsys)
+    assert code == 0 and "daily cap set to $250" in out
+
+
+def test_rel5_resume_here_restarts_where_it_escalated_with_fresh_loops(line):
+    key = _to_awaiting_approval(line)
+    line.say(key, "/approve")
+    line.tick()
+    line.say(key, "/approve-plan")
+    line.tick()
+    assert line.state(key) == "implement"  # the line fixture holds tickets here
+    line.orch.set_flags(line.orch.ticket(key), rework=3)
+    line.orch.transition(line.orch.ticket(key), "escalated", why="3 failed loops")
+    assert line.orch.resume(key, here=True) == "implement"
+    assert line.orch.ticket(key).flags.get("rework") == 0
+
+
+def test_rel2_a_failed_transition_leaves_no_half_written_state(line, monkeypatch):
+    key = line.ticket()
+    line.tick()
+    before = line.orch.ticket(key).state
+    n = line.con.execute("SELECT COUNT(*) FROM transitions").fetchone()[0]
+    real = line.orch.set_flags
+
+    def boom(*a, **kw):
+        raise RuntimeError("crash between the state and its audit row")
+
+    monkeypatch.setattr(line.orch, "set_flags", boom)
+    with pytest.raises(RuntimeError):
+        line.orch.transition(line.orch.ticket(key), "blocked", why="test")  # global moves write flags too
+    monkeypatch.setattr(line.orch, "set_flags", real)
+    assert line.orch.ticket(key).state == before
+    assert line.con.execute("SELECT COUNT(*) FROM transitions").fetchone()[0] == n
+
+
+def test_sec7_local_runner_does_not_pass_host_secrets(tmp_path, monkeypatch):
+    from swfactory.runner import LocalRunner
+
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_should_never_reach_agent_code")
+    r = LocalRunner()
+    r.prepare("T", tmp_path)
+    out = r.run("T", "env").stdout
+    assert "ghp_should_never_reach_agent_code" not in out and "PATH=" in out

@@ -48,9 +48,9 @@ def make_harness(factory: Factory, kind: str | None = None) -> Harness:
         scripts = factory.spec.harness.fake_scripts
         return FakeHarness(scripts_dir=factory.path(scripts) if scripts else None)
     if kind == "sdk":
-        return SdkHarness(allow)
+        return SdkHarness(allow, max_call_usd=factory.spec.harness.max_call_usd)
     if kind == "claude-cli":
-        return ClaudeCliHarness(allow)
+        return ClaudeCliHarness(allow, max_call_usd=factory.spec.harness.max_call_usd)
     if kind == "gemini":  # keyed by the tier's Claude model id, which is what run_agent passes in
         tiers = factory.spec.models
         return GeminiHarness(
@@ -144,7 +144,8 @@ def run_agent(
 def check_daily(ctx: HarnessContext) -> None:
     """One spend ledger over every agent call (COST-1): the per-ticket budget can't see offline agents or the sum of
     many tickets. At the cap the line is paused with the reason recorded, so it does not retry on every tick."""
-    daily = ctx.factory.spec.budget_usd.get("daily")
+    override = db.get_control(ctx.con, "budget_daily")  # `factory budget --daily N`: no restart needed
+    daily = float(override) if override else ctx.factory.spec.budget_usd.get("daily")
     if not daily:
         return
     now = ctx.clock()

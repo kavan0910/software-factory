@@ -227,7 +227,7 @@ def open_definition_pr(
     try:
         wt = workspace.checkout(key, si.repo_url, si.base, branch=branch)
         Workspace.apply(wt / si.subdir, [Edit.model_validate(e) for e in edits], [], True)
-        problems = validate(wt / si.subdir) + _factory_yaml_problems(wt, si)
+        problems = validate(wt / si.subdir) + _factory_yaml_problems(wt, si) + _blueprint_problems(wt, si)
         if problems:
             workspace.remove(key, si.repo_url)
             return {"status": "invalid", "detail": "; ".join(problems[:5])}
@@ -270,6 +270,34 @@ def _gate(verdict: dict | None) -> dict | None:
     if verdict is None:
         return None
     return {"pass": verdict["pass"], "evaluated": verdict.get("evaluated", True), "stages": list(verdict["stages"])}
+
+
+def _blueprint_problems(wt, si) -> list[str]:
+    """The blueprint's structure is the line's safety: the transitions are the human gates, the policies are the
+    limits. The improver may reword descriptions, never change states, transitions, policies or the start (LRN-1)."""
+    import yaml
+
+    out = []
+    for path in sorted((wt / si.subdir / "stages").glob("*.y*ml")):
+        rel = path.relative_to(wt).as_posix()
+        try:
+            before = yaml.safe_load(_git(wt, "show", f"HEAD:{rel}")) or {}
+        except WorkspaceError:
+            before = {}
+        after = yaml.safe_load(path.read_text()) or {}
+        if before == after:
+            continue
+        for k in ("start", "transitions", "policies", "version"):
+            if before.get(k) != after.get(k):
+                out.append(f"{rel}: the improver may not change `{k}`")
+        b, a = before.get("states") or {}, after.get("states") or {}
+        if set(b) != set(a):
+            out.append(f"{rel}: the improver may not add or remove states")
+        for name in set(a) & set(b):
+            strip = lambda d: {k: v for k, v in (d or {}).items() if k != "desc"}  # noqa: E731
+            if strip(a[name]) != strip(b[name]):
+                out.append(f"{rel}: the improver may change only the description of state `{name}`")
+    return out
 
 
 def _factory_yaml_problems(wt, si) -> list[str]:

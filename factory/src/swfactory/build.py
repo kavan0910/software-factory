@@ -565,7 +565,8 @@ class BuildHandlers:
         new, ignored = [], []
         for c in asks:  # the comment becomes the Dev's instructions: only the creator or a writer may ask
             who = c.get("author") or ""
-            ok = who == t.creator or (who and self.githost.can_write(self.repo_spec(t).url, who))
+            as_creator = self.f.spec.identities.get(who) == t.creator  # a GitHub login is never a tracker id
+            ok = as_creator or (who and self.githost.can_write(self.repo_spec(t).url, who))
             (new if ok else ignored).append(c)
         if ignored:
             db.event(

@@ -41,7 +41,8 @@ def parse_json_object(text: str) -> dict:
 class SdkHarness:
     name = "sdk"
 
-    def __init__(self, allow_real_calls: bool, keychain_service: str = "factory/anthropic"):
+    def __init__(self, allow_real_calls: bool, keychain_service: str = "factory/anthropic", max_call_usd: float = 2.0):
+        self.max_call_usd = max_call_usd  # the SDK stops a call that would cost more (COST-1)
         self.allow = allow_real_calls
         self.service = keychain_service
 
@@ -64,6 +65,7 @@ class SdkHarness:
                 model=model.id,
                 max_turns=1,
                 allowed_tools=[],
+                max_budget_usd=self.max_call_usd,
                 env={"ANTHROPIC_API_KEY": key},
             )
             text, usage, cost, transcript = "", {}, 0.0, []

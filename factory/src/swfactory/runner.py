@@ -6,6 +6,7 @@ for tests and for repos that can't run in the sandbox. Both return the same Exec
 from __future__ import annotations
 
 import importlib.util
+import contextlib
 import os
 import subprocess
 import time
@@ -38,6 +39,21 @@ class ExecResult:
 RUN_ENV = {"PYTHONDONTWRITEBYTECODE": "1"}
 
 
+# What LocalRunner passes through from the host (SEC-7): enough to find tools and a home, never the host's tokens,
+# keys or cloud credentials. The Docker runner passes nothing at all.
+PASS_ENV = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TERM", "TZ")
+
+
+def local_env(worktree: Path | None = None) -> dict[str, str]:
+    env = {k: os.environ[k] for k in PASS_ENV if k in os.environ}
+    if worktree is not None:
+        from .workspace import WorkspaceError, git_env_for
+
+        with contextlib.suppress(WorkspaceError):  # a test's git uses the factory's git dir, never a planted .git
+            env.update(git_env_for(worktree))
+    return {**env, **RUN_ENV}
+
+
 class Runner(Protocol):
     def prepare(self, ticket: str, worktree: Path) -> None: ...
 
@@ -57,13 +73,13 @@ class LocalRunner:
         cwd = self.paths[ticket] / (workdir or "")
         t0 = time.time()
         try:
-            p = subprocess.run(
-                ["bash", "-lc", cmd],
+            p = subprocess.run(  # not a login shell: a profile could put the host's secrets straight back
+                ["bash", "-c", cmd],
                 cwd=cwd,
                 capture_output=True,
                 text=True,
                 timeout=timeout_s,
-                env={**os.environ, **RUN_ENV},
+                env=local_env(self.paths[ticket]),
             )
             return ExecResult(cmd, p.returncode, p.stdout[-200_000:], p.stderr[-200_000:], round(time.time() - t0, 2))
         except subprocess.TimeoutExpired as e:

@@ -48,7 +48,7 @@ from . import bench, clarify, db, improver, scoring, trust
 from . import metrics as M
 from .config import FactoryConfigError, load_factory, validate
 from .githost import GhCli
-from .harness import HarnessContext, make_harness
+from .harness import DailyBudgetExceeded, HarnessContext, make_harness
 from .lessons import Lessons
 from .orchestrator import Orchestrator, notify_macos
 from .tracker import LocalTracker, make_tracker
@@ -215,11 +215,32 @@ def cmd_control(args) -> int:
         print(f"{args.key} back from the handoff, now in {_orch(args).resume_handoff(args.key)}")
         db.set_control(con, "wake", "1")
     elif args.key and args.cmd == "resume":
-        print(f"{args.key} resumed in state {_orch(args).resume(args.key)}")
+        print(f"{args.key} resumed in state {_orch(args).resume(args.key, here=getattr(args, 'here', False))}")
         db.set_control(con, "wake", "1")
     else:
         db.set_control(con, "paused", "1" if args.cmd == "pause" else "0")
         print(f"line {'paused' if args.cmd == 'pause' else 'resumed'}")
+    return 0
+
+
+def cmd_budget(args) -> int:
+    """Raise a ticket's hard budget (then `factory resume KEY`), or set the daily cap over every agent call."""
+    f, con = _setup(args)
+    if args.daily is not None:
+        db.set_control(con, "budget_daily", str(args.daily))
+        db.event(con, None, "budget_daily_set", time.time(), daily=args.daily)
+        print(f"daily cap set to ${args.daily:g} (factory.yaml says ${f.spec.budget_usd.get('daily', 0):g})")
+    if args.key:
+        orch = _orch(args)
+        t = orch.ticket(args.key)
+        hard = float(t.flags.get("budget_hard") or f.spec.budget_usd["hard"]) + (args.add or 0)
+        orch.set_flags(t, budget_hard=hard)
+        db.event(con, args.key, "budget_raised", time.time(), hard=hard)
+        print(f"{args.key}: hard budget ${hard:g}, spent ${db.spent_usd(con, args.key):.2f}")
+    if args.daily is None and not args.key:
+        spent = con.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM runs WHERE started_at >= ?", (time.time() - 86400,))
+        cap = db.get_control(con, "budget_daily") or f.spec.budget_usd.get("daily")
+        print(f"last 24h: ${spent.fetchone()[0]:.2f} of a ${float(cap or 0):g} daily cap")
     return 0
 
 
@@ -771,6 +792,7 @@ def main(argv: list[str] | None = None) -> int:
             x.add_argument(
                 "--handoff", action="store_true", help="resume from the handoff files (after factory handoff)"
             )
+            x.add_argument("--here", action="store_true", help="resume an escalated ticket where it stopped")
         x.set_defaults(fn=cmd_control)
     sub.add_parser("stop").set_defaults(fn=cmd_control, key=None)
 
@@ -919,6 +941,11 @@ def main(argv: list[str] | None = None) -> int:
     hn.add_argument("key")
     hn.add_argument("note")
     hn.add_argument("--by", default="operator")
+    bu = sub.add_parser("budget", help="show spend, raise a ticket's budget (KEY --add N) or set --daily N")
+    bu.add_argument("key", nargs="?")
+    bu.add_argument("--add", type=float, help="dollars to add to the ticket's hard budget")
+    bu.add_argument("--daily", type=float, help="the cap over every agent call in 24h (overrides factory.yaml)")
+    bu.set_defaults(fn=cmd_budget)
     co = sub.add_parser("console", help="the local console at http://127.0.0.1:8787")
     co.add_argument("--port", type=int, default=8787)
     co.add_argument("--run", action="store_true", help="also run the line (the one runner) in this process")
@@ -931,6 +958,9 @@ def main(argv: list[str] | None = None) -> int:
     except FactoryConfigError as e:
         print("factory: invalid factory definition (run `factory validate`)\n" + str(e), file=sys.stderr)
         return 2
+    except DailyBudgetExceeded as e:  # improve, score --backfill, bench run call agents outside the tick
+        print(f"factory: stopped at the daily cap: {e}. Raise it with `factory budget --daily N`.", file=sys.stderr)
+        return 3
 
 
 if __name__ == "__main__":

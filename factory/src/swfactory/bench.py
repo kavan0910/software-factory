@@ -34,7 +34,7 @@ from .config import Factory, SuiteSpec, VariantSpec, load_factory, validate
 from .githost import FakeGitHost, GitHost
 from .harness import HarnessContext, make_harness, run_agent
 from .harness.base import Harness
-from .profile import load_profile
+from .profile import load_profile_at
 from .runner import DockerRunner, LocalRunner
 from .schemas import Plan, QAReport, Questions, SecurityReport, Spec, TechReview
 from .tracker.local import LocalTracker
@@ -348,7 +348,7 @@ def replay_implement(
             if orch.ticket(key).state in ("report", "escalated", "over-budget"):
                 break
         t = orch.ticket(key)
-        profile = load_profile(path, repo.profile, sandbox=rs.kind == "docker")
+        profile, _ = load_profile_at(path, "HEAD", repo.profile, sandbox=rs.kind == "docker")  # never the tree
         for rel in case["oracle_tests"]:  # the oracle goes in only now, over whatever the Dev wrote
             (path / rel).parent.mkdir(parents=True, exist_ok=True)
             (path / rel).write_text(ws.show(repo.url, case["oracle_sha"], rel))

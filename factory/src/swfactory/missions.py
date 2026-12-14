@@ -20,7 +20,7 @@ from pathlib import Path
 from . import db
 from . import sealed as S
 from . import verify as V
-from .profile import load_profile
+from .profile import load_profile_at
 from .schemas import MissionPlan, SealedScenarios
 from .workspace import _git
 
@@ -226,7 +226,9 @@ class MissionHandlers:
         if t.flags.get("mission_sealed"):
             return
         path = self.main_checkout(t)
-        profile = load_profile(path, self.repo_spec(t).profile, sandbox=self.f.spec.runner.kind == "docker")
+        profile, _ = load_profile_at(
+            path, "HEAD", self.repo_spec(t).profile, sandbox=self.f.spec.runner.kind == "docker"
+        )
         if not profile.sealed:
             for m in plan.milestones:
                 self._milestone_sealed(t.key, m.id, {"status": "not-configured"})
@@ -281,6 +283,11 @@ class MissionHandlers:
         t = self.ticket(t.key)
         missing, configured = self.mission_gaps(t)
         if missing:
+            # Forget this attempt's graph and seals, so a revised plan is recorded and sealed afresh on its approval.
+            self.con.execute("DELETE FROM mission_milestones WHERE parent = ?", (t.key,))
+            self.con.execute("DELETE FROM mission_children WHERE parent = ? AND ticket IS NULL", (t.key,))
+            self.set_flags(t, mission_sealed=False, mission_approved_by=None)  # a revised plan needs a new approval
+            t = self.ticket(t.key)
             self.post(
                 t,
                 "mission-unsealed",
@@ -430,7 +437,9 @@ class MissionHandlers:
         targets = [*closed, m]
         sealed_any = any(json.loads(x["sealed_json"]).get("status") == "sealed" for x in targets)
         if sealed_any:
-            profile = load_profile(path, self.repo_spec(t).profile, sandbox=self.f.spec.runner.kind == "docker")
+            profile, _ = load_profile_at(
+                path, "HEAD", self.repo_spec(t).profile, sandbox=self.f.spec.runner.kind == "docker"
+            )
             self.runner.prepare(name, path)
             try:
                 failed = [

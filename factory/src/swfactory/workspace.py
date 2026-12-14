@@ -212,8 +212,9 @@ class Workspace:
         """A clean worktree of the base branch as origin has it now (Perf compares with it; missions test on it)."""
         clone = self.fetched_clone(repo_url, base)
         path = self.root / "work" / name
-        if path.exists():
-            _git(path, "checkout", "--quiet", "--detach", f"origin/{base}")
+        if path.exists():  # reused: drop anything a sandbox left in it, so it is exactly origin/<base> again
+            _git(path, "checkout", "--quiet", "--force", "--detach", f"origin/{base}")
+            _git(path, "clean", "-fdq", check=False)
             return path
         _git(clone, "worktree", "add", "--quiet", "--detach", str(path), f"origin/{base}")
         return path
@@ -223,7 +224,8 @@ class Workspace:
         clone = self.ensure_commit(repo_url, sha)
         path = self.root / "work" / name
         if path.exists():
-            _git(path, "checkout", "--quiet", "--detach", sha)
+            _git(path, "checkout", "--quiet", "--force", "--detach", sha)
+            _git(path, "clean", "-fdq", check=False)
             return path
         _git(clone, "worktree", "add", "--quiet", "--detach", str(path), sha)
         return path

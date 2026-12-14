@@ -118,14 +118,15 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
 
     def _renewer(self, stop: threading.Event):
         """A single step can outlast the lease (a verify with perf runs several 15-minute commands), so while a tick
-        runs a small thread on its own connection renews the lease and the heartbeat every 30 s."""
+        runs a small thread on its own connection renews the lease and the heartbeat every 10 s (the console calls a
+        runner live while its heartbeat is under 30 s old)."""
         files = [r["file"] for r in self.con.execute("PRAGMA database_list") if r["name"] == "main"]
         if not files or not files[0]:
             return None  # an in-memory DB (tests): renewal between steps is enough
 
         def run():
             con = db.connect(files[0])
-            while not stop.wait(30):
+            while not stop.wait(10):
                 db.acquire_lease(con, "tick", self.owner, time.time())
                 db.set_control(con, "runner_heartbeat", str(time.time()))
             con.close()
@@ -332,16 +333,26 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
             extra["hook_block"] = None
         if target is not None and target.global_:
             extra["blocked_from"] = src
-        self.con.execute(
-            "UPDATE tickets SET state = ?, state_since = ?, reminded_at = NULL, updated_at = ? WHERE key = ?",
-            (to, now, now, t.key),
-        )
-        if extra:
-            self.set_flags(self.ticket(t.key), **extra)
-        self.con.execute(
-            "INSERT INTO transitions (ticket, from_state, to_state, why, at) VALUES (?, ?, ?, ?, ?)",
-            (t.key, src, to, why or (when or ""), now),
-        )
+        own_tx = not self.con.in_transaction  # the state, its flags and its audit row land together or not at all
+        if own_tx:
+            self.con.execute("BEGIN IMMEDIATE")
+        try:
+            self.con.execute(
+                "UPDATE tickets SET state = ?, state_since = ?, reminded_at = NULL, updated_at = ? WHERE key = ?",
+                (to, now, now, t.key),
+            )
+            if extra:
+                self.set_flags(self.ticket(t.key), **extra)
+            self.con.execute(
+                "INSERT INTO transitions (ticket, from_state, to_state, why, at) VALUES (?, ?, ?, ?, ?)",
+                (t.key, src, to, why or (when or ""), now),
+            )
+            if own_tx:
+                self.con.execute("COMMIT")
+        except BaseException:
+            if own_tx:
+                self.con.execute("ROLLBACK")
+            raise
         status = STATUS_FOR_STATE.get(to)
         if status:
             try:
@@ -1163,10 +1174,16 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
 
     # ------------------------------------------------------------------ operator actions
 
-    def resume(self, key: str) -> str:
+    def resume(self, key: str, here: bool = False) -> str:
+        """here=True resumes an escalated ticket where it stopped (plan, implement or verify) with fresh rework loops,
+        instead of starting again from clarify."""
         t = self.ticket(key)
         with contextlib.suppress(HookBlocked):  # a hook may hold the move; the block is recorded and shown
-            if t.state == "escalated":
+            origin = t.flags.get("blocked_from")
+            if t.state == "escalated" and here and origin in ("plan", "implement", "verify"):
+                self.set_flags(t, rework=0)
+                self.transition(self.ticket(key), origin, "operator_resumed_here", why=f"operator resumed at {origin}")
+            elif t.state == "escalated":
                 self.transition(t, "clarify", "operator_resumed", why="operator resumed")
             elif t.state == "over-budget":
                 self.transition(t, "plan", "budget_raised", why="operator raised the budget")

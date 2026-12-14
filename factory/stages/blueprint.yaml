@@ -80,6 +80,9 @@ transitions:
   - { from: blocked, to: awaiting-plan-approval, when: creator_replied }
   - { from: blocked, to: awaiting-mission-approval, when: creator_replied }
   - { from: escalated, to: clarify, when: operator_resumed }
+  - { from: escalated, to: plan, when: operator_resumed_here }        # `factory resume KEY --here`: where it stopped
+  - { from: escalated, to: implement, when: operator_resumed_here }
+  - { from: escalated, to: verify, when: operator_resumed_here }
   - { from: over-budget, to: plan, when: budget_raised }
   - { from: handed-off, to: verify, when: handed_back }               # the person's changes are the change
   - { from: handed-off, to: implement, when: handed_back_no_change }

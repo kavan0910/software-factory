@@ -205,11 +205,13 @@ To go live:
 harness:
   default: gemini
   allow_real_calls: true
-  max_output_tokens: 16384           # per Gemini call, so one reply can't blow a budget (`claude -p` caps each call at $2)
+  max_output_tokens: 16384           # per Gemini call, so one reply can't blow a budget
+  max_call_usd: 2                    # per Claude call (Agent SDK and claude -p)
 budget_usd: { soft: 15, hard: 30, daily: 100 }
 # soft/hard: per ticket (a warning, then that ticket stops as over-budget).
 # daily: every agent call in a rolling 24 hours, including the scorer, improver, benchmark and charter calls that no
-# ticket pays for. At the cap the whole line pauses (event `daily_budget_paused`); `factory resume` restarts it.
+# ticket pays for. At the cap the whole line pauses (event `daily_budget_paused`): raise it with
+# `factory budget --daily N`, then `factory resume`. `factory budget KEY --add N` raises one over-budget ticket.
 ```
 
 For a first run, lower the budgets (for example `{ soft: 2, hard: 5, daily: 10 }`). A full small ticket on Gemini costs well under a dollar.
