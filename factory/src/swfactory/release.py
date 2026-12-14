@@ -124,6 +124,30 @@ class LocalStaging:
         return "\n".join(p.read_text(errors="replace").splitlines()[-n:]) if p and p.exists() else ""
 
 
+STAGING_NET = "factory-staging-net"  # --internal: a release has no route out
+FORWARDER_IMAGE = "factory-sandbox:0.1.0"  # already built for the sandbox; only python3 is used
+FORWARDER = """
+import asyncio
+async def pipe(r, w):
+    try:
+        while data := await r.read(65536):
+            w.write(data); await w.drain()
+    finally:
+        w.close()
+async def handle(cr, cw):
+    try:
+        ur, uw = await asyncio.open_connection("{target}", {port})
+    except OSError:
+        cw.close(); return
+    await asyncio.gather(pipe(cr, uw), pipe(ur, cw), return_exceptions=True)
+async def main():
+    server = await asyncio.start_server(handle, "0.0.0.0", 8080)
+    async with server:
+        await server.serve_forever()
+asyncio.run(main())
+"""
+
+
 class DockerStaging:
     """A release as a container from an image built from the release's checkout, on 127.0.0.1 only, read-only,
     no capabilities, 1 CPU / 1 GB."""
@@ -152,15 +176,18 @@ class DockerStaging:
         tag = f"factory-release:{self._name(rid)}"
         self._sh("docker", "build", "-q", "-t", tag, "-f", str(dockerfile), str(path / d.context))
         name, port = f"factory-release-{self._name(rid)}", free_port()
-        self._sh("docker", "rm", "-f", name, check=False)
+        self._sh("docker", "rm", "-f", name, f"{name}-fwd", check=False)
+        # The release runs on an internal network with no route out (it can't call home or fetch anything); a small
+        # forwarder on both networks carries only the canary's inbound connections to it.
+        self._ensure_network()
         self._sh(
             "docker",
             "run",
             "-d",
             "--name",
             name,
-            "-p",
-            f"127.0.0.1:{port}:{d.port}",
+            "--network",
+            STAGING_NET,
             "--read-only",
             "--tmpfs",
             "/tmp",
@@ -172,8 +199,11 @@ class DockerStaging:
             "1",
             "--memory",
             "1g",
+            "--pids-limit",
+            "512",
             tag,
         )
+        self._forwarder(name, port, d.port)
         inst = Instance(name, port)
         if not wait_healthy(inst.url + prof.health, 90):
             logs = self.logs(inst)
@@ -181,8 +211,21 @@ class DockerStaging:
             raise StagingError(f"release {rid} did not become healthy: {logs[-800:]}")
         return inst
 
+    def _ensure_network(self) -> None:
+        if self._sh("docker", "network", "inspect", STAGING_NET, check=False, timeout=30).returncode != 0:
+            self._sh("docker", "network", "create", "--internal", "--label", "factory=1", STAGING_NET, check=False)
+
+    def _forwarder(self, name: str, port: int, app_port: int) -> None:
+        self._sh(
+            "docker", "run", "-d", "--name", f"{name}-fwd", "-p", f"127.0.0.1:{port}:8080",
+            "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "1000:1000",
+            "--cpus", "0.5", "--memory", "128m", "--pids-limit", "64",
+            FORWARDER_IMAGE, "python3", "-c", FORWARDER.replace("{target}", name).replace("{port}", str(app_port)),
+        )  # fmt: skip
+        self._sh("docker", "network", "connect", STAGING_NET, f"{name}-fwd")
+
     def stop(self, inst: Instance) -> None:
-        self._sh("docker", "rm", "-f", inst.ref, check=False, timeout=60)
+        self._sh("docker", "rm", "-f", inst.ref, f"{inst.ref}-fwd", check=False, timeout=60)
         self._sh(
             "docker", "image", "rm", "-f", f"factory-release:{inst.ref.removeprefix('factory-release-')}", check=False
         )

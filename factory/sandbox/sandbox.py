@@ -221,7 +221,8 @@ def start(ticket_id: str, worktree_path: str | os.PathLike, cpus: float = 2, mem
         if not _is_factory_container(info, "sandbox"):
             raise SandboxError(f"a non-factory container named {name} exists; refusing to touch it")
         mounts = {m["Destination"]: m["Source"] for m in info.get("Mounts", [])}
-        if info["State"]["Running"] and mounts.get("/workspace") == str(wt):
+        git_ok = not (wt / ".git").is_file() or "/workspace/.git" in mounts  # an older container lacks the guard
+        if info["State"]["Running"] and mounts.get("/workspace") == str(wt) and git_ok:
             return name
         _docker("rm", "-f", name)
 
@@ -243,6 +244,11 @@ def start(ticket_id: str, worktree_path: str | os.PathLike, cpus: float = 2, mem
         "--mount", f"type=bind,src={wt},dst=/workspace",
         "--workdir", "/workspace",
     ]
+    if (wt / ".git").is_file():
+        # A linked worktree's .git file tells host git where the repository is. Mounted read-only over itself, code in
+        # the sandbox can neither rewrite nor replace it, so it can't point host git at a config it controls (SEC-1).
+        # (Git can't use it inside the sandbox anyway: it names a host path that is not mounted.)
+        args += ["--mount", f"type=bind,src={wt / '.git'},dst=/workspace/.git,readonly"]
     for k, v in SANDBOX_ENV.items():  # the ONLY env passed; nothing from the host
         args += ["--env", f"{k}={v}"]
     args += [IMAGE, "sleep", "infinity"]
