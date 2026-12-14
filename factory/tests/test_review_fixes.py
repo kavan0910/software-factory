@@ -655,3 +655,108 @@ def test_perf1_tracker_comments_are_read_once_per_ticket_state_per_tick(line, mo
     monkeypatch.setattr(line.tracker, "comments", lambda k, **kw: (calls.append(k), real(k, **kw))[1])
     line.tick()  # every ticket waits on its creator: nothing new to read
     assert sorted(set(calls)) == sorted(keys) and len(calls) == len(keys)
+
+
+# ---------------------------------------------------------------- SCL-1: workers
+
+
+def _file_line(factory_root, concurrency):
+    import yaml
+
+    from swfactory import db
+    from swfactory.config import load_factory
+    from swfactory.harness.fake import FakeHarness
+    from swfactory.orchestrator import Orchestrator
+    from swfactory.runner import LocalRunner
+    from swfactory.tracker.local import LocalTracker
+
+    cfg = yaml.safe_load((factory_root / "factory.yaml").read_text())
+    cfg["concurrency"] = concurrency
+    (factory_root / "factory.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
+    f = load_factory(factory_root)
+    path = f.path(f.spec.paths.state_db)
+    tdb = f.path(f.spec.paths.tracker_db)
+    harness = FakeHarness()
+
+    def make():
+        return Orchestrator(
+            f, db.connect(path), LocalTracker(tdb, bot=f.spec.tracker.bot), harness, runner=LocalRunner()
+        )
+
+    orch = make()
+    orch.spawn = make
+    return f, orch, LocalTracker(tdb, bot=f.spec.tracker.bot)
+
+
+def test_scl1_workers_advance_tickets_in_parallel(factory_root, monkeypatch):
+    import time as _t
+
+    from swfactory.orchestrator import Orchestrator
+
+    f, orch, tr = _file_line(factory_root, 2)
+    for i in range(2):
+        tr.create("FACT", f"Ticket {i}", "d", "alice", "Story", assignee=f.spec.tracker.bot)
+    orch.tick()  # intake
+    seen = []
+
+    def slow(self, key, delay=0):
+        seen.append(key)
+        _t.sleep(1.0)
+        return 0
+
+    monkeypatch.setattr(Orchestrator, "advance", slow)
+    t0 = _t.monotonic()
+    orch.tick()
+    assert sorted(seen) == ["FACT-1", "FACT-2"] and _t.monotonic() - t0 < 1.8  # both at once, not one after another
+
+
+def test_scl1_a_claimed_ticket_is_skipped_until_its_claim_expires(factory_root, monkeypatch):
+    import time as _t
+
+    from swfactory import db
+    from swfactory.orchestrator import Orchestrator
+
+    f, orch, tr = _file_line(factory_root, 2)
+    for i in range(2):
+        tr.create("FACT", f"Ticket {i}", "d", "alice", "Story", assignee=f.spec.tracker.bot)
+    orch.tick()
+    seen = []
+    monkeypatch.setattr(Orchestrator, "advance", lambda self, key, delay=0: seen.append(key) or 0)
+    db.set_control(orch.con, "lease:ticket:FACT-1", f"crashed-worker#0|{_t.time() + 600}")  # still held
+    orch.tick()
+    assert seen == ["FACT-2"]
+    db.set_control(orch.con, "lease:ticket:FACT-1", f"crashed-worker#0|{_t.time() - 1}")  # its worker died long ago
+    seen.clear()
+    orch.tick()
+    assert sorted(seen) == ["FACT-1", "FACT-2"]
+
+
+# ---------------------------------------------------------------- MNT-1: flags are described, budgets agree
+
+
+def test_mnt1_every_flag_the_code_uses_is_described():
+    import re
+
+    from swfactory.orchestrator import TicketFlags
+
+    src = Path(__file__).resolve().parents[1] / "src" / "swfactory"
+    used = set()
+    for p in src.glob("*.py"):
+        text = p.read_text()
+        used |= set(re.findall(r'flags\.get\("([a-z_]+)"', text)) | set(re.findall(r'flags\["([a-z_]+)"\]', text))
+        for call in re.findall(r"set_flags\(([^)]*)", text):
+            used |= {k for k in re.findall(r"\b([a-z_]+)=", call)}
+    missing = used - set(TicketFlags.__annotations__) - {"t", "key"}
+    assert not missing, f"add these to TicketFlags: {sorted(missing)}"
+
+
+def test_mnt1_validate_refuses_two_budgets_that_disagree(factory_root):
+    import yaml
+
+    from swfactory.config import validate
+
+    bp = factory_root / "stages" / "blueprint.yaml"
+    data = yaml.safe_load(bp.read_text())
+    data["policies"]["budget_usd"]["hard"] = 99
+    bp.write_text(yaml.safe_dump(data, sort_keys=False))
+    assert any("differs from factory.yaml" in p for p in validate(factory_root))

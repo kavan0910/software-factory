@@ -33,7 +33,7 @@ Agents never talk to GitHub, Jira or the network directly. They return typed JSO
 | | Minimum | Notes |
 |---|---|---|
 | OS | macOS 14+ (Apple silicon or Intel) | Linux works too; see [Linux notes](#linux-notes). Windows: use WSL2 and follow the Linux notes. |
-| Memory | 16 GB | Set `concurrency: 1` in `factory.yaml` while perf checks run. 32 GB lets you keep 2. |
+| Memory | 16 GB | `concurrency: 1` (the default) advances one ticket at a time. 32 GB lets you set 2; perf checks still run one at a time. |
 | Disk | 20 GB free | The sandbox image is about 3 GB; each ticket's worktree and dependencies add a few hundred MB. |
 | Network | Outbound HTTPS | Model API, GitHub, PyPI, npm. |
 
@@ -290,7 +290,18 @@ uv run factory metrics                       # cost per merged PR, revert rate, 
 uv run factory score FACT-4                  # the 8 scorers on one run
 uv run factory improve --dry-run             # what the improver would change (agents, skills, stages, tools, factory.yaml `models:`; never scorers); it needs 3 failing runs, and its PR opens only after the benchmark gate (a draft unless the gate passed)
 uv run factory trust show | set alice L1     # plan approval levels per user x repo
+uv run factory resume FACT-4 --here          # an escalated ticket: back to plan/implement/verify, fresh rework loops
+uv run factory budget                        # spend in the last 24 h against the daily cap
+uv run factory budget FACT-4 --add 10        # raise one ticket's hard budget, then `factory resume FACT-4`
+uv run factory budget --daily 200            # raise the daily cap now (no restart)
+uv run factory lessons approve 12            # a factory-wide lesson: live, and served to every creator's tickets
+uv run factory runs prune                    # what retention would remove (add --apply to delete)
+uv run factory backup --keep 14              # copy the state and tracker databases (safe while running)
 ```
+
+Lessons the Lead writes that apply factory-wide reach other people's tickets only after `factory lessons approve`; until then they serve only the creator whose ticket produced them.
+
+Run records are written with known credential shapes masked (`[redacted]`). `factory runs prune` removes agent run folders older than `runs_retention_days`, except tickets a benchmark case or an open improver PR uses; the run rows stay, so costs and metrics are unchanged.
 
 Notifications for blocked, escalated, over-budget and PR-ready tickets arrive as macOS notifications.
 
@@ -306,7 +317,11 @@ Then: "start a ticket to filter tasks by status" in any Claude Code session.
 
 ### In PR threads
 
-A comment that starts with `/factory fix this` on the factory's PR (from the ticket's creator or a repo writer) sends that comment back through implement → verify and pushes to the same PR.
+A comment that starts with `/factory fix this` on the factory's PR (from a repo writer, or from the ticket's creator once their GitHub login is mapped) sends that comment back through implement → verify and pushes to the same PR. Map logins to tracker users in `factory.yaml`:
+
+```yaml
+identities: { alice-gh: "5b10ac8d82e05b22cc7d4ef5" }   # GitHub login -> tracker (Jira accountId) user
+```
 
 ---
 
@@ -326,6 +341,32 @@ All are off or on a stand-in by default. Turn them on in `factory.yaml`.
 | **Benchmarks** | `factory bench case FACT-2`, then `factory bench run implement-models` | merged tickets; real calls for real quality numbers |
 
 ---
+
+### Backups
+
+`factory backup` copies the state and tracker databases with SQLite's online backup, so it is safe while the runner works. To run it nightly with launchd, save this as `~/Library/LaunchAgents/com.example.factory-backup.plist` (paths are examples) and `launchctl load` it:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.example.factory-backup</string>
+  <key>ProgramArguments</key><array>
+    <string>/opt/homebrew/bin/uv</string><string>run</string><string>--directory</string>
+    <string>/Users/you/code/software-factory/factory</string><string>factory</string><string>backup</string>
+    <string>--keep</string><string>14</string>
+  </array>
+  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>2</integer><key>Minute</key><integer>30</integer></dict>
+</dict></plist>
+```
+
+### Schema changes
+
+The state database records its schema version (`PRAGMA user_version`). A newer factory applies its migrations once, in order, the first time it opens the database; a database made before migrations existed is taken as the baseline. Back it up first (`factory backup`).
+
+### Releases and the network
+
+Release containers run on `factory-staging-net`, an internal Docker network with no route out. A small forwarder container (same name plus `-fwd`) carries the canary's requests in from `127.0.0.1`. Container and image names carry a short id of the instance, so a demo instance never touches another instance's staging.
 
 ## 11. Moving an existing factory to another machine
 
@@ -384,7 +425,7 @@ npm run build      # writes into ../src/swfactory/console/static
 | Port 8787 in use | `factory console --run --port 8790`. |
 | A ticket says `escalated` | `factory status KEY` shows why, and the thread has the last failing evidence. Fix the cause, then `factory resume KEY` (it restarts from clarify), or take it over with `factory handoff KEY`. |
 | A ticket sits at a hook | `factory hooks` shows the block; `factory hooks note KEY "..."` adds a TPM note and retries. |
-| Perf fails on a change that shouldn't affect speed | Perf fails only above +10% **and** +25 ms p95 after a re-measure; on a busy machine set `concurrency: 1`. |
+| Perf fails on a change that shouldn't affect speed | Perf fails only above +10% **and** +25 ms p95 after a re-measure, and only one perf check runs at a time; on a busy machine set `concurrency: 1`. |
 | `gh` push or PR fails | `gh auth status`; it needs `repo` and `workflow` scopes (`gh auth refresh -s repo,workflow`). |
 | Stray containers after a crash | `python3 sandbox/sandbox.py cleanup` and `docker ps -a --filter name=factory-release -q \| xargs -r docker rm -f`. |
 

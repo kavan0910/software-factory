@@ -645,7 +645,9 @@ def serve(root: str | Path = ".", port: int = 8787, run: bool = False, step_dela
         f = load_factory(root)
         rcon = db.connect(f.path(f.spec.paths.state_db))  # the runner's own connection
         db.set_control(rcon, "step_delay", str(step_delay or 0))  # every start sets it: demo pacing never sticks
-        orch = Orchestrator(f, rcon, make_tracker(f), make_harness(f), notify=notify_macos)
+        from ..cli import with_workers
+
+        orch = with_workers(Orchestrator(f, rcon, make_tracker(f), make_harness(f), notify=notify_macos))
         stopping = {"now": False}
 
         def logline(*a):

@@ -53,9 +53,9 @@ class Policies(Strict):
     clarify: ClarifyPolicy = ClarifyPolicy()
     spec: dict[str, int] = {"max_lines": 15}
     rework: dict[str, int] = {"max_loops": 3}
-    # soft/hard: per ticket. daily: every agent call in a rolling 24h, budgeted or not (scorer, improver, benchmark,
-    # charter), after which the whole line pauses (COST-1).
-    budget_usd: dict[str, float] = {"soft": 15, "hard": 30, "daily": 100}
+    # Documentation of the line's limits; the budget the factory enforces is factory.yaml's budget_usd, and
+    # `factory validate` refuses the two disagreeing (MNT-1).
+    budget_usd: dict[str, float] = {"soft": 15, "hard": 30}
 
 
 class Blueprint(Strict):
@@ -81,6 +81,8 @@ class AgentSpec(Strict):
     stages: list[str]
     outputs: dict[str, str] = {}
     skills: list[str] = []
+    # PLANNED: checked against tools/ by `factory validate`, but no harness gives an agent tools yet; every agent
+    # call is one JSON reply (harness/real.py). Declared here so the definition is ready when that changes.
     tools: list[str] = []
     prompt: str
 
@@ -390,8 +392,12 @@ class FactorySpec(Strict):
     tracker: TrackerSpec
     harness: HarnessSpec = HarnessSpec()
     models: dict[str, ModelSpec]
+    # soft/hard: per ticket. daily: every agent call in a rolling 24h, budgeted or not (scorer, improver, benchmark,
+    # charter), after which the whole line pauses (COST-1).
     budget_usd: dict[str, float]
-    concurrency: int = Field(2, ge=1, le=8)
+    # Tickets advanced in parallel by the one runner (SCL-1): worker threads, each with its own DB connection, each
+    # ticket claimed under an expiring lease. 1 keeps the line serial. Perf vs main is serialised whatever this is.
+    concurrency: int = Field(1, ge=1, le=8)
     paths: PathsSpec
     runner: RunnerSpec = RunnerSpec()
     verify: VerifySpec = VerifySpec()
@@ -674,6 +680,13 @@ def load_factory(root: str | Path = ".") -> Factory:
             problems.append(f"factory.yaml: budget_usd.{key} is required")
     if {"soft", "hard"} <= spec.budget_usd.keys() and spec.budget_usd["soft"] >= spec.budget_usd["hard"]:
         problems.append("factory.yaml: budget_usd.soft must be below budget_usd.hard")
+    if bp is not None:  # one budget, not two that drift apart (MNT-1): the blueprint's copy must match factory.yaml
+        for key in ("soft", "hard"):
+            if key in bp.policies.budget_usd and bp.policies.budget_usd[key] != spec.budget_usd.get(key):
+                problems.append(
+                    f"blueprint policies.budget_usd.{key} ({bp.policies.budget_usd[key]:g}) differs from factory.yaml "
+                    f"budget_usd.{key} ({spec.budget_usd.get(key, 0):g}); factory.yaml is the one enforced"
+                )
 
     if problems:
         raise FactoryConfigError(problems)

@@ -22,6 +22,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, TypedDict
 
 from . import artifacts as A
 from . import brevity, clarify, db, scoring, trust
@@ -44,6 +45,7 @@ from .workspace import Workspace, branch_for
 HANDOFF_DIR = ".factory-handoff"
 
 HUMAN_WAIT_STATES = ("awaiting-creator", "awaiting-approval", "awaiting-plan-approval", "awaiting-mission-approval")
+CLAIM_TTL_S = 1800  # a worker's claim on a ticket; a crashed worker's claim lapses after this
 MAX_STEPS_PER_TICK = 8
 
 
@@ -55,6 +57,85 @@ class HookBlocked(RuntimeError):
     """A blocking hook failed: the transition did not happen. The pending move is kept in flags['hook_block']."""
 
 
+class TicketFlags(TypedDict, total=False):
+    """Every per-ticket flag the line reads or writes (MNT-1). Stored as JSON in tickets.flags_json, so this is a
+    description for readers and type checkers, not a schema: unknown keys still load. Add a key here when you add
+    one to the code."""
+
+    answers: Any
+    approved_by: str
+    assumptions_corrected: list
+    assumptions_posted: list
+    assumptions_review_traced: list
+    blocked_from: str
+    budget_hard: float
+    change_summary: str
+    changed: list[str]
+    charter: str
+    chore: bool
+    clarify_level: str
+    clarify_override: str
+    clarify_profile_level: str
+    clarify_reason: str
+    clarify_triggers: list[str]
+    draft: bool
+    evidence: list[dict]
+    failed_checks: list
+    first_review_at: float
+    fix_request: Any
+    fix_seen: list[str]
+    handoff: Any
+    hook_block: Any
+    hook_retry: Any
+    human_edited: bool
+    incident: Any
+    installed: bool
+    merge_sha: str | None
+    merged_at: float
+    mission: Any
+    mission_approved_by: str | None
+    mission_context: Any
+    mission_feedback: str
+    mission_plan: Any
+    mission_sealed: bool
+    mission_version: int
+    modules: list[str]
+    monitor_checked_at: float
+    needs_sensitive: list[str]
+    plan_feedback: str | None
+    plan_gate: str
+    plan_level: str
+    plan_revisions: int
+    plan_trusted: str
+    plan_version: int
+    pr: Any
+    pr_closed: float
+    preapproved: str
+    profile_base: str
+    profile_sha: str
+    recipe_applied: Any
+    release: int
+    report_summary: str
+    retro_done: bool
+    reverted: bool
+    review_comments: list[str]
+    review_rounds: int
+    review_seen: int
+    rework: int
+    rolled_back: bool
+    scored_merged: bool
+    sealed: Any
+    sensitive: Any
+    spec_feedback: str
+    spec_version: int
+    tests_added: list[str]
+    tpm_note: str
+    trust_demoted_for_review: bool
+    unanswered: list
+    unanswered_assumed: list
+    verify: Any
+
+
 @dataclass
 class Ticket:
     row: sqlite3.Row
@@ -63,7 +144,7 @@ class Ticket:
         return self.row[k]
 
     @property
-    def flags(self) -> dict:
+    def flags(self) -> TicketFlags:
         return json.loads(self.row["flags_json"] or "{}")
 
 
@@ -96,6 +177,9 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         self.bp = factory.blueprint
         self.pol = factory.blueprint.policies
         self.lessons = Lessons(con, factory.spec.lessons)
+        # Builds another Orchestrator (own DB connection and tracker) for a worker thread; set by the CLI for a
+        # file-backed runner. Without it the line stays serial whatever `concurrency` says.
+        self.spawn = None
 
     # ------------------------------------------------------------------ loop
 
@@ -168,39 +252,95 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
             self.recipes_tick()  # chores on their schedule (the chore lane)
         except DailyBudgetExceeded:  # the line is now paused (COST-1); stop this tick here
             return {"new": new, "advanced": 0, "paused": "daily budget"}
-        advanced = 0
         rows = self.con.execute("SELECT * FROM tickets WHERE paused = 0 ORDER BY created_at").fetchall()
-        for row in rows:
-            if self.bp.states[row["state"]].terminal:
-                continue
-            for _ in range(MAX_STEPS_PER_TICK):
-                self.alive()
-                before = self.ticket(row["key"]).state
-                try:
-                    self.step(row["key"])
-                except OverBudget as e:
-                    self.over_budget(row["key"], e)
-                except DailyBudgetExceeded:  # the line is now paused (COST-1); stop this tick here
-                    return {"new": new, "advanced": advanced, "paused": "daily budget"}
-                except HookBlocked:
-                    break  # recorded by the hook gate; the ticket waits for a person
-                except Exception as e:  # recorded; the ticket stays where it was and is retried next tick
-                    db.event(
-                        self.con,
-                        row["key"],
-                        "handler_error",
-                        self.clock(),
-                        state=before,
-                        error=f"{type(e).__name__}: {e}",
-                    )
-                    break
-                if self.ticket(row["key"]).state == before:
-                    break
-                advanced += 1
-                self.alive()
-                if delay:
-                    time.sleep(delay)
+        keys = [r["key"] for r in rows if not self.bp.states[r["state"]].terminal]
+        workers = min(self.f.spec.concurrency, len(keys)) if self.spawn else 1
+        if workers > 1:
+            return {"new": new, "advanced": self._advance_parallel(keys, workers, delay)}
+        advanced = 0
+        for key in keys:
+            try:
+                advanced += self.advance(key, delay)
+            except DailyBudgetExceeded:  # the line is now paused (COST-1); stop this tick here
+                return {"new": new, "advanced": advanced, "paused": "daily budget"}
         return {"new": new, "advanced": advanced}
+
+    def _advance_parallel(self, keys: list[str], workers: int, delay: float) -> int:
+        """SCL-1: N worker threads, each with its own Orchestrator; a ticket is claimed under an expiring lease, so a
+        long verify on one ticket no longer holds up replies and approvals on the others."""
+        import queue
+        import threading
+
+        todo: queue.Queue = queue.Queue()
+        for k in keys:
+            todo.put(k)
+        total, stop, lock = [0], threading.Event(), threading.Lock()
+
+        def work(i: int) -> None:
+            try:
+                orch = self.spawn()  # own connection and tracker; it never holds the tick lease, this runner does
+            except Exception as e:  # noqa: BLE001 - recorded; the other workers carry on and this tick still ends
+                with lock:
+                    db.event(self.con, None, "worker_error", self.clock(), worker=i, error=f"{type(e).__name__}: {e}")
+                return
+            me = f"{self.owner}#{i}"
+            try:
+                while not stop.is_set():
+                    try:
+                        key = todo.get_nowait()
+                    except queue.Empty:
+                        return
+                    if db.acquire_lease(orch.con, f"ticket:{key}", me, orch.clock(), ttl=CLAIM_TTL_S):
+                        continue  # another worker (or a crashed one whose claim has not expired) has it
+                    try:
+                        n = orch.advance(key, delay)
+                        with lock:
+                            total[0] += n
+                    except DailyBudgetExceeded:
+                        stop.set()
+                    finally:
+                        db.release_lease(orch.con, f"ticket:{key}", me)
+            finally:
+                orch.con.close()
+
+        threads = [threading.Thread(target=work, args=(i,), name=f"worker-{i}") for i in range(workers)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        return total[0]
+
+    def advance(self, key: str, delay: float = 0) -> int:
+        """Up to MAX_STEPS_PER_TICK steps of one ticket; returns how many moved it. Raises DailyBudgetExceeded."""
+        advanced = 0
+        for _ in range(MAX_STEPS_PER_TICK):
+            self.alive()
+            before = self.ticket(key).state
+            try:
+                self.step(key)
+            except OverBudget as e:
+                self.over_budget(key, e)
+            except DailyBudgetExceeded:
+                raise
+            except HookBlocked:
+                break  # recorded by the hook gate; the ticket waits for a person
+            except Exception as e:  # recorded; the ticket stays where it was and is retried next tick
+                db.event(
+                    self.con,
+                    key,
+                    "handler_error",
+                    self.clock(),
+                    state=before,
+                    error=f"{type(e).__name__}: {e}",
+                )
+                break
+            if self.ticket(key).state == before:
+                break
+            advanced += 1
+            self.alive()
+            if delay:
+                time.sleep(delay)
+        return advanced
 
     def intake(self) -> list[str]:
         spec = self.f.spec.tracker

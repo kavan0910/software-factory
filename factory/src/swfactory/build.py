@@ -434,6 +434,21 @@ class BuildHandlers:
         self.transition(self.ticket(t.key), "report", "verify_passed", why="all checks passed")
 
     def perf_vs_main(self, t, path: Path, profile: RepoProfile) -> V.PerfResult:
+        """Serialised across workers (SCL-1): two perf runs at once on one machine would each look slower and fail
+        the 10% limit for no reason."""
+        import time as _time
+
+        me = f"{getattr(self, 'owner', 'runner')}:{t.key}"
+        while db.acquire_lease(self.con, "perf", me, self.clock(), ttl=self.f.spec.runner.timeout_s * 4):
+            _time.sleep(2)
+            if hasattr(self, "alive"):
+                self.alive()
+        try:
+            return self._perf_vs_main(t, path, profile)
+        finally:
+            db.release_lease(self.con, "perf", me)
+
+    def _perf_vs_main(self, t, path: Path, profile: RepoProfile) -> V.PerfResult:
         """p95 on the branch vs main. A run that looks worse is measured once more on both sides and the best of each
         is kept (a short Locust run on a shared machine is noisy); it fails only if the branch is still worse."""
         repo = self.repo_spec(t)

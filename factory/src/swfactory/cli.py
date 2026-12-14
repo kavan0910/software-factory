@@ -69,6 +69,22 @@ def _orch(args) -> Orchestrator:
     return Orchestrator(f, con, make_tracker(f), make_harness(f), notify=notify_macos)
 
 
+def _runner_orch(args) -> Orchestrator:
+    return with_workers(_orch(args))
+
+
+def with_workers(orch: Orchestrator) -> Orchestrator:
+    """Let the runner spawn worker Orchestrators (own DB connection and tracker, shared model harness) when
+    `concurrency` > 1 (SCL-1)."""
+    f, harness = orch.f, orch.ctx.harness
+
+    def spawn() -> Orchestrator:
+        return Orchestrator(f, db.connect(f.path(f.spec.paths.state_db)), make_tracker(f), harness, notify=notify_macos)
+
+    orch.spawn = spawn
+    return orch
+
+
 def cmd_validate(args) -> int:
     problems = validate(_root(args))
     if not problems:
@@ -127,7 +143,7 @@ def cmd_tracker(args) -> int:
 
 
 def cmd_tick(args) -> int:
-    print(json.dumps(_orch(args).tick()))
+    print(json.dumps(_runner_orch(args).tick()))
     return 0
 
 
@@ -148,7 +164,7 @@ def run_loop(orch: Orchestrator, interval_s: float, stopping: dict, log=print) -
 
 
 def cmd_run(args) -> int:
-    orch = _orch(args)
+    orch = _runner_orch(args)
     interval = (args.interval or orch.f.spec.tracker.poll_minutes) * 60
     db.set_control(orch.con, "step_delay", str(args.step_delay or 0))  # every start sets it: pacing never sticks
     stopping = {"now": False}
