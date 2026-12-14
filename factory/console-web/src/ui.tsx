@@ -1,0 +1,306 @@
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+
+/* The console's shared parts. One icon set (24px grid, stroke 1.6), the ticket plate (the signature: a ticket key on
+   a small signage plate, teal while the factory works on it, amber while it waits on a person), figures that tween
+   from their last value, and the charts. */
+
+const ICONS = {
+  line: "M3 12h4l3-7 4 14 3-7h4",
+  runs: "M4 6h16M4 12h16M4 18h10",
+  dashboard: "M4 20V10M10 20V4M16 20v-7M22 20H2",
+  scorers: "M5 13l4 4L19 7",
+  benchmarks: "M4 20l5-6 4 3 7-9M20 8V4h-4",
+  definition: "M8 4H5v16h3M16 4h3v16h-3M10 9h4M10 15h4",
+  plus: "M12 5v14M5 12h14",
+  pause: "M9 5v14M15 5v14",
+  play: "M7 5l12 7-12 7z",
+  person: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c1.5-4 4.5-6 8-6s6.5 2 8 6",
+  check: "M5 13l4 4L19 7",
+  x: "M6 6l12 12M18 6L6 18",
+  external: "M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5",
+  terminal: "M4 6l5 5-5 5M12 18h8",
+  sun: "M12 4V2M12 22v-2M4 12H2M22 12h-2M5.6 5.6 4.2 4.2M19.8 19.8l-1.4-1.4M5.6 18.4l-1.4 1.4M19.8 4.2l-1.4 1.4M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
+  moon: "M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z",
+  auto: "M4 5h16v11H4zM9 20h6M12 16v4",
+  hold: "M12 3l9 16H3zM12 10v4M12 17v.5",
+  send: "M4 12l16-8-6 16-3-7z",
+  steer: "M4 18c4-1 6-4 8-8s4-6 8-6M16 4h4v4",
+  doc: "M7 3h7l5 5v13H7zM14 3v5h5",
+  arrow: "M5 12h14M13 6l6 6-6 6",
+} as const;
+export type IconName = keyof typeof ICONS;
+
+export function Icon({ name, size = 18, label }: { name: IconName; size?: number; label?: string }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}
+      strokeLinecap="round" strokeLinejoin="round" className="icon"
+      {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })}>
+      <path d={ICONS[name]} />
+    </svg>
+  );
+}
+
+/** A ticket key on its plate. `tone` says who acts: the factory (line) or a person. */
+export function Plate({ k, tone = "line", quiet }: { k: string; tone?: "line" | "person" | "done"; quiet?: boolean }) {
+  return <span className={`plate ${tone}${quiet ? " quiet" : ""}`}>{k}</span>;
+}
+
+const reduced = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+/** The entrance plays once per browser session, on the first page the person opens. */
+function firstVisit(): boolean {
+  try {
+    if (sessionStorage.getItem("entered")) return false;
+    sessionStorage.setItem("entered", "1");
+  } catch {
+    /* private mode: play it */
+  }
+  return true;
+}
+export const ENTERING = firstVisit();
+
+/** A figure that settles: it counts from its last value to the new one (from zero only on the entrance). */
+export function Figure({ value, format, delay = 0 }: { value: number; format: (n: number) => string; delay?: number }) {
+  const [shown, setShown] = useState(value);
+  const from = useRef(shown);
+  useEffect(() => {
+    if (reduced()) {
+      setShown(value);
+      return;
+    }
+    const start = from.current;
+    if (start === value) return;
+    let raf = 0;
+    const t0 = performance.now() + delay;
+    const dur = 760;
+    const step = (t: number) => {
+      const p = Math.min(1, Math.max(0, (t - t0) / dur));
+      const e = 1 - Math.pow(1 - p, 3);
+      const v = start + (value - start) * e;
+      from.current = v;
+      setShown(v);
+      if (p < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [value, delay]);
+  return <span className="figure"><span className="sr">{format(value)}</span><span aria-hidden="true">{format(shown)}</span></span>;
+}
+
+/** Spend per day, drawn small: the open day (today) is marked hollow because it is still filling. */
+export function Spark({ points, label, openLast }: { points: number[]; label: string; openLast?: boolean }) {
+  const id = useId().replace(/:/g, "");
+  if (points.length < 2) return null;
+  const W = 120, H = 32, max = Math.max(...points, 1e-9);
+  const xy = points.map((p, i) => [(i / (points.length - 1)) * (W - 4) + 2, H - 3 - (p / max) * (H - 8)] as const);
+  const d = xy.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`).join(" ");
+  const [lx, ly] = xy[xy.length - 1];
+  return (
+    <svg className="spark" width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
+      <defs>
+        <linearGradient id={`sg${id}`} x1="0" x2="0" y1="0" y2="1">
+          <stop offset="0" stopColor="var(--ink)" stopOpacity="0.28" />
+          <stop offset="1" stopColor="var(--ink)" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <path d={d} className="spark-line" />
+      <circle cx={lx} cy={ly} r={3} className={openLast ? "spark-open" : "spark-dot"} />
+    </svg>
+  );
+}
+
+export type Series = { label: string; value: number; note?: string; t?: number }[];
+
+/** One main chart: spend per day as an area, the day still open drawn hollow, a readable figure on hover or focus. */
+export function AreaChart({ data, format, height = 240, caption }: { data: Series; format: (n: number) => string; height?: number; caption: string }) {
+  const id = useId().replace(/:/g, "");
+  const box = useRef<HTMLDivElement>(null);
+  const [w, setW] = useState(640);
+  const [hover, setHover] = useState<number | null>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setW(Math.max(280, Math.round(e.contentRect.width))));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  if (!data.length) return <p className="muted">No spend recorded yet.</p>;
+  const L = 56, R = 16, T = 16, B = 32;
+  const max = niceMax(Math.max(...data.map((d) => d.value)));
+  const timed = data.every((d) => d.t !== undefined) && data.length > 1;
+  const t0 = timed ? data[0].t! : 0, t1 = timed ? data[data.length - 1].t! : 1;
+  const x = (i: number) => L + (data.length === 1 ? (w - L - R) / 2
+    : timed ? ((data[i].t! - t0) / Math.max(1, t1 - t0)) * (w - L - R) : (i / (data.length - 1)) * (w - L - R));
+  const y = (v: number) => T + (1 - v / max) * (height - T - B);
+  const line = data.map((d, i) => `${i ? "L" : "M"}${x(i).toFixed(1)} ${y(d.value).toFixed(1)}`).join(" ");
+  const area = `${line} L${x(data.length - 1)} ${height - B} L${x(0)} ${height - B} Z`;
+  const ticks = [0, 0.5, 1].map((t) => t * max);
+  const every = Math.max(1, Math.ceil(data.length / Math.max(2, Math.floor((w - L - R) / 72))));
+  const h = hover ?? data.length - 1;
+  return (
+    <figure className="chart" ref={box}>
+      <svg width={w} height={height} viewBox={`0 0 ${w} ${height}`} role="img" aria-label={caption}
+        onPointerLeave={() => setHover(null)}>
+        <defs>
+          <linearGradient id={`ag${id}`} x1="0" x2="0" y1="0" y2="1">
+            <stop offset="0" stopColor="var(--ink)" stopOpacity="0.26" />
+            <stop offset="1" stopColor="var(--ink)" stopOpacity="0" />
+          </linearGradient>
+          <filter id={`gl${id}`} x="-10%" y="-40%" width="120%" height="180%">
+            <feGaussianBlur stdDeviation="4" />
+          </filter>
+        </defs>
+        {ticks.map((t) => (
+          <g key={t}>
+            <line x1={L} x2={w - R} y1={y(t)} y2={y(t)} className="grid" />
+            <text x={L - 10} y={y(t) + 4} textAnchor="end" className="tick">{format(t)}</text>
+          </g>
+        ))}
+        {data.map((d, i) => i % every === 0 || i === data.length - 1 ? (
+          <text key={d.label} x={x(i)} y={height - 10} textAnchor="middle" className="tick">{d.label}</text>
+        ) : null)}
+        <path d={area} fill={`url(#ag${id})`} className="area" />
+        <path d={line} className="series glow" filter={`url(#gl${id})`} />
+        <path d={line} className="series" />
+        <line x1={x(h)} x2={x(h)} y1={T} y2={height - B} className="cursor" />
+        {data.map((d, i) => (
+          <g key={d.label} className="pt" tabIndex={0} role="img" aria-label={`${d.label}: ${format(d.value)}${d.note ? `, ${d.note}` : ""}`}
+            onPointerEnter={() => setHover(i)} onFocus={() => setHover(i)} onBlur={() => setHover(null)}>
+            {(() => { // the hover zone for this day, kept inside the plot
+              const half = Math.max(10, (w - L - R) / Math.max(1, data.length - 1) / 2);
+              const x0 = Math.max(L, x(i) - half), x1 = Math.min(w - R, x(i) + half);
+              return <rect x={x0} y={T} width={Math.max(0, x1 - x0)} height={height - T - B} fill="transparent" />;
+            })()}
+            <circle cx={x(i)} cy={y(d.value)} r={i === h ? 4.5 : 3} className={i === data.length - 1 ? "open" : "dot"} />
+          </g>
+        ))}
+      </svg>
+      <div className="chart-read" aria-hidden="true">
+        <b>{format(data[h].value)}</b> <span>{data[h].label}{data[h].note ? `, ${data[h].note}` : ""}</span>
+      </div>
+      <figcaption className="faint">{caption}</figcaption>
+    </figure>
+  );
+}
+
+function niceMax(v: number) {
+  if (v <= 0) return 1;
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const m of [1, 2, 2.5, 5, 10]) if (v <= m * p) return m * p;
+  return 10 * p;
+}
+
+/** Horizontal bars: name, rounded bar, figure. A tone is a meaning (person = time on people, fail = under the bar). */
+export function Bars({ rows, max, fmt, tone, marks }: {
+  rows: { name: ReactNode; key?: string; value: number; tone?: "person" | "fail"; hint?: string }[];
+  max?: number; fmt: (v: number) => string; tone?: "person" | "fail"; marks?: { at: number; label: string }[];
+}) {
+  const top = max ?? Math.max(1e-9, ...rows.map((r) => r.value));
+  if (!rows.length) return <p className="muted">Nothing recorded yet.</p>;
+  return (
+    <div className="bars" role="list">
+      {rows.map((r, i) => {
+        const pct = top > 0 ? (r.value / top) * 100 : 0;
+        return (
+          <div className="bar" role="listitem" key={r.key ?? String(r.name)} style={{ ["--i" as string]: i }} title={r.key ?? (typeof r.name === "string" ? r.name : undefined)}
+            aria-label={`${typeof r.name === "string" ? r.name : r.key}: ${fmt(r.value)}${r.hint ? `, ${r.hint}` : ""}`}>
+            <span className="name" title={typeof r.name === "string" ? r.name : undefined}>{r.name}</span>
+            <span className="track">
+              {r.value > 0 ? <span className={`fill ${r.tone ?? tone ?? ""}`} style={{ width: `${Math.max(2, pct)}%` }} /> : <span className="zero" />}
+              {marks?.map((m) => <span key={m.label} className="mark" style={{ left: `${(m.at / top) * 100}%` }} title={m.label} />)}
+            </span>
+            <span className="v">{fmt(r.value)}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Shaped like what is coming, so nothing jumps when it arrives. */
+export function Skeleton({ lines = 3, h }: { lines?: number; h?: number }) {
+  return (
+    <div className="skeleton" aria-hidden="true" style={h ? { height: h } : undefined}>
+      {Array.from({ length: lines }, (_, i) => <span key={i} style={{ width: `${88 - i * 14}%` }} />)}
+    </div>
+  );
+}
+
+/** The person icon beside every "waits on a person" so the state never rests on colour alone. */
+export function Waits({ size = 13 }: { size?: number }) {
+  return <Icon name="person" size={size} label="waits on a person" />;
+}
+
+export type LineShape = { layout: { nodes: { id: string; rank: number; lane: number }[]; globals: string[]; ranks: number }; states: Record<string, { human: boolean; terminal: boolean }> };
+
+/** Where a ticket is on the line, as a hairline with one mark: the line's signature, carried into every row.
+ *  Tickets in a "from any station" state sit off the line, drawn as a hollow mark after its end. */
+export function MiniLine({ bp, state }: { bp: LineShape | null; state: string }) {
+  if (!bp) return null;
+  const n = bp.layout.nodes.find((x) => x.id === state);
+  const off = bp.layout.globals.includes(state);
+  const human = bp.states[state]?.human;
+  if (off) return <span className="mini-off">off the line</span>;
+  const pos = n ? (n.rank / Math.max(1, bp.layout.ranks - 1)) * 100 : 0;
+  return (
+    <span className={`mini${human ? " person" : ""}${off ? " off" : ""}`} aria-hidden="true">
+      <span className="done" style={{ width: `${pos}%` }} />
+      <i style={{ left: `${pos}%` }} />
+    </span>
+  );
+}
+
+/** A small, safe Markdown view for the run's reports (headings, lists, tables, code, bold, inline code).
+ *  Built as React elements, never as HTML, so nothing in a report can run in the console. */
+export function Markdown({ text }: { text: string }) {
+  const out: ReactNode[] = [];
+  const lines = text.replace(/\r/g, "").split("\n");
+  const inline = (s: string, k: string): ReactNode[] =>
+    s.split(/(`[^`]+`|\*\*[^*]+\*\*|\b_[^_]+_\b|\*[^*]+\*)/g).map((part, i) =>
+      part.startsWith("`") && part.endsWith("`") && part.length > 1 ? <code key={k + i}>{part.slice(1, -1)}</code>
+        : part.startsWith("**") && part.endsWith("**") && part.length > 3 ? <b key={k + i}>{part.slice(2, -2)}</b>
+        : (part.startsWith("_") && part.endsWith("_") || part.startsWith("*") && part.endsWith("*")) && part.length > 2 ? <em key={k + i}>{part.slice(1, -1)}</em>
+        : part);
+  let i = 0;
+  while (i < lines.length) {
+    const ln = lines[i];
+    if (ln.startsWith("```")) {
+      const body: string[] = [];
+      i++;
+      while (i < lines.length && !lines[i].startsWith("```")) body.push(lines[i++]);
+      i++;
+      out.push(<pre className="block code" key={`c${i}`}>{body.join("\n")}</pre>);
+    } else if (/^#{1,6}\s/.test(ln)) {
+      const level = ln.match(/^#+/)![0].length;
+      const Tag = (level <= 2 ? "h3" : "h4") as "h3" | "h4";
+      out.push(<Tag key={`h${i}`}>{inline(ln.replace(/^#+\s*/, ""), `h${i}`)}</Tag>);
+      i++;
+    } else if (ln.trim().startsWith("|")) {
+      const rows: string[][] = [];
+      while (i < lines.length && lines[i].trim().startsWith("|")) {
+        const cells = lines[i].trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+        if (!cells.every((c) => /^:?-{2,}:?$/.test(c))) rows.push(cells);
+        i++;
+      }
+      const [head, ...body] = rows;
+      out.push(
+        <div className="table-wrap" key={`t${i}`}><table>
+          <thead><tr>{head.map((c, j) => <th key={j}>{inline(c, `th${i}${j}`)}</th>)}</tr></thead>
+          <tbody>{body.map((r, a) => <tr key={a}>{r.map((c, j) => <td key={j} className={/^[$\-+]?[\d.,]+%?$|^\d+\/\d+$/.test(c) ? "num" : undefined}>{inline(c, `td${i}${a}${j}`)}</td>)}</tr>)}</tbody>
+        </table></div>);
+    } else if (/^\s*([-*]|\d+\.)\s/.test(ln)) {
+      const ordered = /^\s*\d+\./.test(ln);
+      const items: string[] = [];
+      while (i < lines.length && /^\s*([-*]|\d+\.)\s/.test(lines[i])) items.push(lines[i++].replace(/^\s*([-*]|\d+\.)\s/, ""));
+      const L = ordered ? "ol" : "ul";
+      out.push(<L key={`l${i}`}>{items.map((t, j) => <li key={j}>{inline(t, `l${i}${j}`)}</li>)}</L>);
+    } else if (!ln.trim()) {
+      i++;
+    } else {
+      const para: string[] = [];
+      while (i < lines.length && lines[i].trim() && !/^(#|\||```|\s*([-*]|\d+\.)\s)/.test(lines[i])) para.push(lines[i++]);
+      out.push(<p key={`p${i}`}>{inline(para.join(" "), `p${i}`)}</p>);
+    }
+  }
+  return <div className="md">{out}</div>;
+}

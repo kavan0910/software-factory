@@ -39,8 +39,16 @@ export type TicketRow = {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.detail || body.error || `${res.status} ${res.statusText}`);
+  if (!res.ok) throw new Error(message(body) || `${res.status} ${res.statusText}`);
   return body as T;
+}
+
+/** FastAPI sends `detail` as a string, or as a list of validation errors; either way, say it in words. */
+function message(body: { detail?: unknown; error?: string }): string {
+  const d = body.detail;
+  if (typeof d === "string") return d;
+  if (Array.isArray(d)) return d.map((x) => `${(x.loc ?? []).slice(1).join(".") || "request"}: ${x.msg}`).join("; ");
+  return body.error ?? "";
 }
 
 export const get = <T,>(path: string) => request<T>(path);
@@ -67,7 +75,7 @@ export function useLine(intervalMs = 1200) {
           setError(null);
         }
       } catch (e) {
-        if (alive) setError(String(e));
+        if (alive) setError(String(e).replace(/^Error: /, ""));
       }
     };
     tick();
@@ -95,7 +103,7 @@ export function useLive<T>(path: string | null, version: string | undefined) {
         setError(null);
       }
     } catch (e) {
-      if (n === seq.current) setError(String(e));
+      if (n === seq.current) setError(String(e).replace(/^Error: /, ""));
     }
   }, [path]);
   useEffect(() => {
@@ -104,8 +112,10 @@ export function useLive<T>(path: string | null, version: string | undefined) {
   return { data, error, reload: load };
 }
 
-export const usd = (n: number | null | undefined, digits = 4) =>
-  n === null || n === undefined ? "–" : `$${n.toFixed(digits)}`;
+/** Money in one format: three decimals below a dollar, whole dollars for whole amounts (budgets read "$15"). */
+export const usd = (n: number | null | undefined, digits = 3) =>
+  n === null || n === undefined ? "–" : Number.isInteger(n) && n >= 1 ? `$${n}`
+    : `$${(Math.round((n + Number.EPSILON) * 10 ** digits) / 10 ** digits).toFixed(digits)}`;
 
 export function ago(ts: number | null | undefined, now = Date.now() / 1000) {
   if (!ts) return "–";

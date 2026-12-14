@@ -6,5 +6,5 @@ export default defineConfig({
   plugins: [react()],
   base: "/",
   build: { outDir: "../src/swfactory/console/static", emptyOutDir: true },
-  server: { port: 5173, proxy: { "/api": "http://127.0.0.1:8787" } },
+  server: { port: 5173, proxy: { "/api": process.env.FACTORY_API ?? "http://127.0.0.1:8787" } },
 });
