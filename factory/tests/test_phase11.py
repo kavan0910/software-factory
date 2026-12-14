@@ -221,6 +221,31 @@ def fix_line(build_line):
     )
 
 
+def test_the_console_posts_a_line_comment_on_an_artifact(make_line):
+    """The console's Artifacts tab sends {line, type, body} as JSON; the API must read it as the request body."""
+    from fastapi.testclient import TestClient
+
+    from swfactory.console.app import create_app
+
+    line = make_line()
+    key = line.ticket()
+    line.tick()
+    line.say(key, "\n".join(f"{i}. yes" for i in range(1, 6)))
+    line.tick()
+    line.say(key, "/approve")
+    line.tick()
+    path = line.f.path(line.f.spec.paths.state_db)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    line.con.execute(f"VACUUM INTO '{path}'")
+    api = TestClient(create_app(line.f.root))
+    api.get("/api/state")  # the page load that hands the console its session cookie
+    r = api.post(f"/api/tickets/{key}/artifacts/plan/1/comments", headers={"X-Factory": "1"},
+                 json={"line": 1, "type": "question", "body": "Which file holds the CSV helper?"})
+    assert r.status_code == 200, r.text
+    [plan] = [v for v in api.get(f"/api/tickets/{key}/versions").json() if v["kind"] == "plan"]
+    assert plan["comments"][0]["body"] == "Which file holds the CSV helper?" and plan["comments"][0]["line"] == 1
+
+
 def test_phase11_done_when_factory_fix_this_on_a_pr_lands_a_fix_on_that_pr(build_line):
     line = fix_line(build_line)
     key = drive_to_implement(line)

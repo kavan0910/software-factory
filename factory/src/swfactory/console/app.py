@@ -107,6 +107,14 @@ class NoteBody(BaseModel):
     note: str
 
 
+class CommentBody(BaseModel):
+    # Module level, like the other bodies: with postponed annotations FastAPI cannot resolve a model defined inside
+    # create_app, and silently reads `body` as a query parameter instead (every console comment was a 422).
+    line: int | None = None
+    type: str = "change"
+    body: str
+
+
 class AnswerBody(BaseModel):
     text: str
 
@@ -559,11 +567,6 @@ def create_app(root: str | Path = ".", port: int = 8787) -> FastAPI:
     @app.get("/api/tickets/{key}/versions")
     def artifact_versions(key: str):
         return act(ops.artifacts, key)
-
-    class CommentBody(BaseModel):
-        line: int | None = None
-        type: str = "change"
-        body: str
 
     @app.post("/api/tickets/{key}/artifacts/{kind}/{version}/comments")
     def artifact_comment(key: str, kind: str, version: int, body: CommentBody):

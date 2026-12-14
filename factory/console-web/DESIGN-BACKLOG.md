@@ -1,43 +1,53 @@
-# Console design backlog (for the final design phase)
+# Console design backlog
 
-The console went through 4 blind review rounds (ui-master score-to-ten, a fresh-eye reviewer scoring from frames).
-The loop was paused on 2026-12-12 by the user: logic first, design polish at the end of all phases.
+## Where the design stands (2026-12-14)
 
-| Criterion | R1 | R2 | R3 | R4 |
-|---|---|---|---|---|
-| First glance | 7 | 8 | 9 | 9 |
-| Soul and signature | 8 | 8 | 8 | 9 |
-| Typography | 7 | 8 | 9 | 9 |
-| Composition and space | 6 | 6 | 7 | 8 |
-| Colour and light | 7 | 8 | 8 | 9 |
-| Content and media | 6 | 8 | 8 | 9 |
-| Motion | 6 | 6 | 8 | 8 |
-| Interaction and states | 6 | 6 | 7 | 8 |
-| Accessibility | 7 | 8 | 9 | 9 |
-| Polish | 6 | 7 | 8 | 9 |
+The console was redesigned from scratch in the spirit of factory.com's product page and the product's own site:
+warm neutrals, Geist for words, Geist Mono for labels and figures, 1px hairlines, soft corners, and one signal colour.
 
-Measured at R4: axe 0 violations on all six pages; Impeccable 0 findings at 390/1280/2560; no overflow or console
-errors; no horizontal scroll at 200% zoom; every text token at least 4.5:1.
+- **Ink** is the factory at work. **Orange** means a person must act, and nothing else.
+- **The line** is the one rich moment: the blueprint drawn on a dark stage panel, with a light that travels the
+  line while the runner ticks. The mission and reject siding has its own band. Tickets glide only when their own
+  station changes, never on a resize.
+- **Day** is the default theme. **Night** is a warm black. Both are chosen in the header and remembered.
+- Every page leads with a sentence about the work ("3 tickets wait on a person"). The person's next move is the
+  one dark button on the screen.
 
-## Open findings (round 4, ordered by impact)
+Scored blind from rendered frames by a fresh reviewer each round (ui-master score-to-ten):
 
-1. **Arriving token overlaps its destination stack by about 10px.** Open the slot first: the tickets that stay shift at t=0 over 240ms, and the moving token lands at 820ms.
-2. **Source "+1 more" promotion crowds the leaving token.** Delay it until the token is 86px or more away.
-3. **Loading has no shape.** Use a skeleton ledger (4 cells) plus the line at its final size, with 40% rings.
-4. **At 2560 the extra height is padding.** Pin the track top at 48px and grow the row gap with the card. Fill the feed with `floor(height / 57)` rows.
-5. **Empty Runs has no action in place.** Put an outline "Start a ticket" button inside the empty card.
-6. **The phone off-line list is neutral grey.** Style it with amber pills and the person icon, 44px tall.
-7. **Benchmark chart text renders at about 15px.** Set the SVG width to match the viewBox, or use HTML labels.
-8. **The benchmark plot dominates while the model is scripted.** Cut it to 200px tall and lead with the table.
-9. **Links share the "factory works" teal.** Use neutral text with a 50% teal underline.
-10. **Phone scroller edge.** Add a 24px right-edge mask and start scrolled to the first amber station.
-11. **Phone status chips are about 28px tall.** Make them 44px, or turn them into non-focusable status text.
-12. **Row hover is not proven.** Re-shoot with the pointer on a non-selected row.
-13. **Clarification leads with the code.** Put the plain sentence first and the code as a trailing mono tag.
-14. **Empty-line copy is unverified.** Re-shoot to show "nobody is waiting".
+| Round | First glance | Soul | Type | Composition | Colour | Content | Motion | States | A11y | Polish |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 8 | 8 | 6 | 5 | 8 | 6 | 6 | 5 | 8 | 5 |
+| 2 | 9 | 8 | 8 | 5 | 8 | 6 | 8 | 8 | 9 | 7 |
+| 3 | 9 | 9 | 7 | 6 | 8 | 7 | 7 | 8 | 9 | 6 |
+| 4 | 9 | 9 | 7 | 5 | 9 | 9 | 9 | 8 | 8 | 7 |
+| 5 | 9 | 9 | 8 | 7 | 9 | 8 | 9 | 8 | 9 | 7 |
+| 6 | 9 | 9 | 8 | 7 | 9 | 9 | 9 | 8 | 9 | 7 |
+
+Round 6's own findings were fixed after it was scored. They have not been re-scored.
+
+Measured at the end:
+- axe reports 0 violations on 17 pages and tabs × 2 themes × 2 widths.
+- No overflow or empty band from 360 to 2560 (`shoot.py` and a per-card spill probe).
+- Every text pair is at least 4.5:1 in both themes (computed), and control borders are at least 3.4:1.
+- Every write control was pressed end to end against a demo copy.
+
+## Open (ideas for a next pass)
+
+1. **Phone map.** A vertical station spine on phones would carry the signature better than the sideways strip. The
+   strip is kept for now (see below).
+2. **Interruptible moves.** Show a token re-targeted mid-glide when two moves land within a second.
+3. **Lesson rows.** Keep the status chip inline at the end of a wrapped lesson sentence.
+4. **Report numbers.** report.md mixes number formats ("1541", "$0.0074"). That comes from the report writer, not
+   the console.
+5. **Backend.** The console shares one SQLite connection across FastAPI's worker threads (`check_same_thread=False`).
+   Parallel requests now and then raise `sqlite3.InterfaceError`. Give each request its own connection, or put a
+   lock around it.
 
 ## Decisions kept on purpose
 
-- **No "test" chip.** The data does not say which tickets are tests, and inventing that would be worse.
-- **Benchmark y-axis stays 0–1.** A truncated axis exaggerates differences.
-- **The phone line stays a sideways scroller,** with tickets that left the line listed below it, not a vertical track.
+- **No "test" chip.** The data does not say which tickets are tests.
+- **Benchmark y-axis stays 0–1.** While the model is scripted, the plot waits behind a disclosure and the table leads.
+- **The phone line stays a sideways scroller,** with tickets that left the line listed under it.
+- **Paused and held are orange.** Resuming or releasing the line is a person's move.
+- **The empty Runs card keeps its own "Start a ticket".** The action sits where the empty state is.
