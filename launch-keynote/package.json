@@ -1,0 +1,12 @@
+{
+  "name": "software-factory-keynote-film",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "remotion studio src/index.ts",
+    "render": "remotion render src/index.ts Keynote out/software-factory.mp4",
+    "render:nomusic": "remotion render src/index.ts Keynote out/software-factory-nomusic.mp4 --props=props-nomusic.json"
+  },
+  "dependencies": { "@remotion/cli": "4.0.484", "react": "19.2.7", "react-dom": "19.2.7", "remotion": "4.0.484" },
+  "devDependencies": { "@types/react": "19.2.17", "typescript": "6.0.3" }
+}

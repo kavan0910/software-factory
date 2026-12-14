@@ -1,0 +1,902 @@
+{
+ "line-day": {
+  "pageH": 2316
+ },
+ "map-card": {
+  "x": 89.90625,
+  "y": 617.171875,
+  "w": 1740.1875,
+  "h": 776.84375
+ },
+ "map-head": {
+  "x": 90.90625,
+  "y": 618.171875,
+  "w": 1738.1875,
+  "h": 38.84375
+ },
+ "ledger": {
+  "x": 89.90625,
+  "y": 331.578125,
+  "w": 1740.1875,
+  "h": 265.59375
+ },
+ "stat-lead": {
+  "x": 90.90625,
+  "y": 332.578125,
+  "w": 434.546875,
+  "h": 263.59375
+ },
+ "toggle": {
+  "x": 1716.09375,
+  "y": 12,
+  "w": 114,
+  "h": 36
+ },
+ "line": {
+  "svg": {
+   "x": 1,
+   "y": 39.84375,
+   "w": 1738,
+   "h": 736
+  },
+  "track": "M 76 100 H 1630 A 52 52 0 0 1 1682 152 V 386 A 52 52 0 0 1 1630 438 H 76",
+  "trackLen": 3505.386474609375,
+  "sidings": [
+   "M 464.5 208 H 658.75",
+   "M 270.25 100 C 377.0875 100, 357.6625 208, 464.5 208",
+   "M 464.5 208 C 571.3375 208, 551.9125 320, 658.75 320",
+   "M 658.75 320 C 765.5875 320, 746.1625 208, 853 208"
+  ],
+  "stations": [
+   {
+    "id": "intake",
+    "person": false,
+    "busy": false,
+    "cx": 76,
+    "cy": 100
+   },
+   {
+    "id": "clarify",
+    "person": false,
+    "busy": false,
+    "cx": 270.25,
+    "cy": 100
+   },
+   {
+    "id": "awaiting creator",
+    "person": true,
+    "busy": true,
+    "cx": 464.5,
+    "cy": 100
+   },
+   {
+    "id": "mission plan",
+    "person": false,
+    "busy": false,
+    "cx": 464.5,
+    "cy": 208
+   },
+   {
+    "id": "spec",
+    "person": false,
+    "busy": false,
+    "cx": 658.75,
+    "cy": 100
+   },
+   {
+    "id": "rejected",
+    "person": false,
+    "busy": true,
+    "cx": 658.75,
+    "cy": 208
+   },
+   {
+    "id": "awaiting mission approval",
+    "person": true,
+    "busy": true,
+    "cx": 658.75,
+    "cy": 320
+   },
+   {
+    "id": "awaiting approval",
+    "person": true,
+    "busy": false,
+    "cx": 853,
+    "cy": 100
+   },
+   {
+    "id": "mission",
+    "person": false,
+    "busy": false,
+    "cx": 853,
+    "cy": 208
+   },
+   {
+    "id": "plan",
+    "person": false,
+    "busy": false,
+    "cx": 1047.25,
+    "cy": 100
+   },
+   {
+    "id": "awaiting plan approval",
+    "person": true,
+    "busy": false,
+    "cx": 1241.5,
+    "cy": 100
+   },
+   {
+    "id": "implement",
+    "person": false,
+    "busy": false,
+    "cx": 1435.75,
+    "cy": 100
+   },
+   {
+    "id": "verify",
+    "person": false,
+    "busy": false,
+    "cx": 1630,
+    "cy": 100
+   },
+   {
+    "id": "report",
+    "person": false,
+    "busy": false,
+    "cx": 1630,
+    "cy": 438
+   },
+   {
+    "id": "pr",
+    "person": false,
+    "busy": false,
+    "cx": 1435.75,
+    "cy": 438
+   },
+   {
+    "id": "awaiting review",
+    "person": true,
+    "busy": false,
+    "cx": 1241.5,
+    "cy": 438
+   },
+   {
+    "id": "merged",
+    "person": false,
+    "busy": false,
+    "cx": 1047.25,
+    "cy": 438
+   },
+   {
+    "id": "deploy",
+    "person": false,
+    "busy": false,
+    "cx": 853,
+    "cy": 438
+   },
+   {
+    "id": "canary",
+    "person": false,
+    "busy": false,
+    "cx": 658.75,
+    "cy": 438
+   },
+   {
+    "id": "released",
+    "person": false,
+    "busy": false,
+    "cx": 464.5,
+    "cy": 438
+   },
+   {
+    "id": "monitor",
+    "person": false,
+    "busy": true,
+    "cx": 270.25,
+    "cy": 438
+   },
+   {
+    "id": "done",
+    "person": false,
+    "busy": false,
+    "cx": 76,
+    "cy": 438
+   },
+   {
+    "id": "blocked",
+    "person": true,
+    "busy": true,
+    "cx": 116,
+    "cy": 684
+   },
+   {
+    "id": "escalated",
+    "person": true,
+    "busy": false,
+    "cx": 607.3333129882812,
+    "cy": 684
+   },
+   {
+    "id": "over budget",
+    "person": true,
+    "busy": false,
+    "cx": 1098.6666259765625,
+    "cy": 684
+   },
+   {
+    "id": "handed off",
+    "person": true,
+    "busy": false,
+    "cx": 1590,
+    "cy": 684
+   }
+  ],
+  "tokens": [
+   {
+    "key": "FACT-4",
+    "person": true,
+    "x": 72,
+    "y": 629,
+    "w": 88,
+    "h": 44
+   },
+   {
+    "key": "FACT-5",
+    "person": false,
+    "x": 614.75,
+    "y": 153,
+    "w": 88,
+    "h": 44
+   },
+   {
+    "key": "FACT-3",
+    "person": false,
+    "x": 226.25,
+    "y": 449,
+    "w": 88,
+    "h": 44
+   },
+   {
+    "key": "FACT-2",
+    "person": false,
+    "x": 226.25,
+    "y": 483,
+    "w": 88,
+    "h": 44
+   },
+   {
+    "key": "FACT-1",
+    "person": false,
+    "x": 226.25,
+    "y": 517,
+    "w": 88,
+    "h": 44
+   },
+   {
+    "key": "FACT-7",
+    "person": true,
+    "x": 420.5,
+    "y": 45,
+    "w": 88,
+    "h": 44
+   },
+   {
+    "key": "FACT-6",
+    "person": true,
+    "x": 614.75,
+    "y": 265,
+    "w": 88,
+    "h": 44
+   }
+  ]
+ },
+ "map-panel": {
+  "x": 89.90625,
+  "y": 617.171875,
+  "w": 1740.1875,
+  "h": 776.84375
+ },
+ "map-stations": {
+  "x": 89.90625,
+  "y": 617.171875,
+  "w": 1740.1875,
+  "h": 776.84375
+ },
+ "map-stations-rest": {
+  "x": 89.90625,
+  "y": 617.171875,
+  "w": 1740.1875,
+  "h": 776.84375
+ },
+ "token-FACT-4": {
+  "x": 162.90625,
+  "y": 1172.015625,
+  "w": 88,
+  "h": 44
+ },
+ "token-FACT-5": {
+  "x": 705.65625,
+  "y": 696.015625,
+  "w": 88,
+  "h": 44
+ },
+ "token-FACT-3": {
+  "x": 317.15625,
+  "y": 992.015625,
+  "w": 88,
+  "h": 44
+ },
+ "token-FACT-2": {
+  "x": 317.15625,
+  "y": 1026.015625,
+  "w": 88,
+  "h": 44
+ },
+ "token-FACT-1": {
+  "x": 317.15625,
+  "y": 1060.015625,
+  "w": 88,
+  "h": 44
+ },
+ "token-FACT-7": {
+  "x": 511.40625,
+  "y": 588.015625,
+  "w": 88,
+  "h": 44
+ },
+ "token-FACT-6": {
+  "x": 705.65625,
+  "y": 808.015625,
+  "w": 88,
+  "h": 44
+ },
+ "stat-lead-4x": {
+  "x": 90.90625,
+  "y": 332.578125,
+  "w": 434.546875,
+  "h": 263.59375
+ },
+ "brand-mark-4x": {
+  "x": 89.90625,
+  "y": 16,
+  "w": 28,
+  "h": 28
+ },
+ "toggle-day-4x": {
+  "x": 1716.09375,
+  "y": 12,
+  "w": 114,
+  "h": 36
+ },
+ "line-night": {
+  "pageH": 2316
+ },
+ "stat-lead-night-4x": {
+  "x": 90.90625,
+  "y": 332.578125,
+  "w": 434.546875,
+  "h": 263.59375
+ },
+ "toggle-night-4x": {
+  "x": 1716.09375,
+  "y": 12,
+  "w": 114,
+  "h": 36
+ },
+ "token-FACT-6-night": {
+  "x": 705.65625,
+  "y": 808.015625,
+  "w": 88,
+  "h": 44
+ },
+ "run7": {
+  "pageH": 1411
+ },
+ "yours": {
+  "x": 932.828125,
+  "y": 667.296875,
+  "w": 868.25,
+  "h": 253.3125
+ },
+ "yours-textarea": {
+  "x": 951.828125,
+  "y": 774.546875,
+  "w": 830.25,
+  "h": 87.0625
+ },
+ "yours-post": {
+  "x": 951.828125,
+  "y": 869.609375,
+  "w": 107.75,
+  "h": 32
+ },
+ "yours-empty-4x": {
+  "x": 932.828125,
+  "y": 667.296875,
+  "w": 868.25,
+  "h": 253.3125
+ },
+ "yours-head-4x": {
+  "x": 933.828125,
+  "y": 668.296875,
+  "w": 866.25,
+  "h": 35
+ },
+ "yours-typed-4x": {
+  "x": 932.828125,
+  "y": 667.296875,
+  "w": 868.25,
+  "h": 253.3125
+ },
+ "route-4x": {
+  "x": 20,
+  "y": 238,
+  "w": 1538.4375,
+  "h": 53
+ },
+ "route-stations": [
+  {
+   "name": "intake",
+   "x": 58.703125,
+   "person": false,
+   "now": false
+  },
+  {
+   "name": "clarify",
+   "x": 131.5625,
+   "person": false,
+   "now": false
+  },
+  {
+   "name": "awaiting creator",
+   "x": 238.921875,
+   "person": true,
+   "now": false
+  },
+  {
+   "name": "spec",
+   "x": 335.921875,
+   "person": false,
+   "now": false
+  },
+  {
+   "name": "awaiting approval",
+   "x": 436.390625,
+   "person": true,
+   "now": false
+  },
+  {
+   "name": "plan",
+   "x": 536.84375,
+   "person": false,
+   "now": false
+  },
+  {
+   "name": "awaiting plan approval",
+   "x": 654.5625,
+   "person": true,
+   "now": false
+  },
+  {
+   "name": "implement",
+   "x": 789.515625,
+   "person": false,
+   "now": false
+  },
+  {
+   "name": "verify",
+   "x": 869.28125,
+   "person": false,
+   "now": false
+  },
+  {
+   "name": "report",
+   "x": 938.6875,
+   "person": false,
+   "now": false
+  },
+  {
+   "name": "pr",
+   "x": 994.296875,
+   "person": false,
+   "now": false
+  },
+  {
+   "name": "awaiting review",
+   "x": 1080.953125,
+   "person": true,
+   "now": false
+  },
+  {
+   "name": "merged",
+   "x": 1181.40625,
+   "person": false,
+   "now": false
+  },
+  {
+   "name": "deploy",
+   "x": 1250.8125,
+   "person": false,
+   "now": false
+  },
+  {
+   "name": "canary",
+   "x": 1320.21875,
+   "person": false,
+   "now": false
+  },
+  {
+   "name": "released",
+   "x": 1396.515625,
+   "person": false,
+   "now": false
+  },
+  {
+   "name": "monitor",
+   "x": 1476.28125,
+   "person": false,
+   "now": true
+  }
+ ],
+ "run1-agents": {
+  "pageH": 3166
+ },
+ "agents-table": {
+  "x": 932.828125,
+  "y": 989.96875,
+  "w": 868.25,
+  "h": 1123.28125
+ },
+ "agent-rows": [
+  {
+   "x": 932.828125,
+   "y": 1026.46875,
+   "w": 868.25,
+   "h": 49.421875
+  },
+  {
+   "x": 932.828125,
+   "y": 1075.890625,
+   "w": 868.25,
+   "h": 49.421875
+  },
+  {
+   "x": 932.828125,
+   "y": 1125.3125,
+   "w": 868.25,
+   "h": 49.421875
+  },
+  {
+   "x": 932.828125,
+   "y": 1174.734375,
+   "w": 868.25,
+   "h": 49.421875
+  },
+  {
+   "x": 932.828125,
+   "y": 1224.15625,
+   "w": 868.25,
+   "h": 49.421875
+  },
+  {
+   "x": 932.828125,
+   "y": 1273.578125,
+   "w": 868.25,
+   "h": 49.421875
+  },
+  {
+   "x": 932.828125,
+   "y": 1323,
+   "w": 868.25,
+   "h": 49.421875
+  },
+  {
+   "x": 932.828125,
+   "y": 1372.421875,
+   "w": 868.25,
+   "h": 49.421875
+  },
+  {
+   "x": 932.828125,
+   "y": 1421.84375,
+   "w": 868.25,
+   "h": 49.421875
+  },
+  {
+   "x": 932.828125,
+   "y": 1471.265625,
+   "w": 868.25,
+   "h": 49.421875
+  },
+  {
+   "x": 932.828125,
+   "y": 1520.6875,
+   "w": 868.25,
+   "h": 49.421875
+  },
+  {
+   "x": 932.828125,
+   "y": 1570.109375,
+   "w": 868.25,
+   "h": 49.421875
+  },
+  {
+   "x": 932.828125,
+   "y": 1619.53125,
+   "w": 868.25,
+   "h": 49.421875
+  },
+  {
+   "x": 932.828125,
+   "y": 1668.953125,
+   "w": 868.25,
+   "h": 49.421875
+  },
+  {
+   "x": 932.828125,
+   "y": 1718.375,
+   "w": 868.25,
+   "h": 49.421875
+  },
+  {
+   "x": 932.828125,
+   "y": 1767.796875,
+   "w": 868.25,
+   "h": 49.421875
+  },
+  {
+   "x": 932.828125,
+   "y": 1817.21875,
+   "w": 868.25,
+   "h": 49.421875
+  },
+  {
+   "x": 932.828125,
+   "y": 1866.640625,
+   "w": 868.25,
+   "h": 49.421875
+  },
+  {
+   "x": 932.828125,
+   "y": 1916.0625,
+   "w": 868.25,
+   "h": 49.421875
+  },
+  {
+   "x": 932.828125,
+   "y": 1965.484375,
+   "w": 868.25,
+   "h": 49.421875
+  },
+  {
+   "x": 932.828125,
+   "y": 2014.90625,
+   "w": 868.25,
+   "h": 49.421875
+  },
+  {
+   "x": 932.828125,
+   "y": 2064.328125,
+   "w": 868.25,
+   "h": 48.921875
+  }
+ ],
+ "record": {
+  "x": 932.828125,
+  "y": 2131.25,
+  "w": 868.25,
+  "h": 21.6875
+ },
+ "record-text": [
+  "{\n  \"ticket\": {\n    \"key\": \"FACT-1\",\n    \"title\": \"Task titles keep surrounding spaces\",\n    \"description\": \"A title typed as '  Plan  ' is stored with the spaces. It should be trimmed, and a blank title rejected.\",\n    \"type\": \"Bug\",\n    \"repo\": \"pilot-tasktracker\",\n    \"creator\": \"alice\"\n  },\n  \"round\": 1,\n  \"lessons\": []\n}",
+  "{\n  \"questions\": [\n    {\n      \"text\": \"What should the user see when this works as intended?\",\n      \"predicted\": \"the updated list with the change applied\",\n      \"confidence\": 0.55,\n      \"options\": [],\n      \"design_changing\": true\n    },\n    {\n      \"text\": \"Which users should be able to use this?\",\n      \"predicted\": \"members of the project\",\n      \"confidence\": 0.7,\n      \"options\": [],\n      \"design_changing\": true\n    }\n  ],\n  \"notes\": \"\"\n}",
+  "You are the PM on a software team. You read one ticket and find the BUSINESS ambiguity a good engineer would ask\nabout before building. For each question you also write your own predicted answer and a confidence from 0 to 1.\nYour prediction is sealed: it is stored before the question is posted and is never shown to the creator.\nQuestions must be neutral and open (\"Which days can a reminder be snoozed to?\", never \"Weekdays only, right?\").\nAsk only what changes what gets built. At most 5 questions together with the TPM.\nFor the spec stage: turn the ticket and the creator's answers into a spec of at most 15 lines, with acceptance\ncriteria written as Given / When / Then. Label anything you assumed as an assumption.\n\n---\n\n---\nname: brevity\ndescription: Hard length limits and fixed templates for everything the factory posts to people (tracker questions, spec comments, plan comments, PR descriptions).\n---\n# Brevity\n\nThe orchestrator builds every posted comment from these templates; agents return structured data, never free text\nfor the thread. Limits are enforced in code (`swfactory.brevity`), not just asked for.\n\n| Comment | Template | Limits |\n|---|---|---|\n| Questions | `@creator` + numbered questions, one line each | at most 5 questions, 200 characters each; no predicted answers, no \"I assume\", no default or recommended option |\n| Spec | the spec + \"Reply /approve, or reply with changes\" | at most 15 spec lines |\n| Plan | numbered subtasks with owner + \"Reply /approve-plan, or r",
+  "[\n  {\n    \"role\": \"system\",\n    \"content\": \"You are the PM on a software team. You read one ticket and find the BUSINESS ambiguity a good engineer would ask\\nabout before building. For each question you also write your own predicted answer and a confidence from 0 to 1.\\nYour prediction is sealed: it is stored before the question is posted and is never shown to the creator.\\nQuestions must be neutral and open (\\\"Which days can a reminder be snoozed to?\\\", never \\\"Weekdays only, right?\\\").\\nAsk only what changes what gets built. At most 5 questions together with the TPM.\\nFor the spec stage: turn the ticket and the creator's answers into a spec of at most 15 lines, with acceptance\\ncriteria written as Given / When / Then. Label anything you assumed as an assumption.\\n\\n---\\n\\n---\\nname: brevity\\ndescription: Hard length limits and fixed templates for everything the factory posts to people (tracker questions, spec comments, plan comments, PR descriptions).\\n---\\n# Brevity\\n\\nThe orchestrator builds every posted comment from these templates; agents return structured data, never free text\\nfor the thread. Limits are enforced in code (`swfactory.brevity`), not just asked for.\\n\\n| Comment | Template | Limits |\\n|---|---|---|\\n| Questions | `@creator` + numbered questions, one line each | at most 5 questions, 200 characters each; no predicted answers, no \\\"I assume\\\", no default or recommended option |\\n| Spec | the spec + \\\"Reply /approve, or reply with changes\\\" | at most 15 spec "
+ ],
+ "agent-row-0": {
+  "x": 932.828125,
+  "y": 1026.46875,
+  "w": 868.25,
+  "h": 49.421875
+ },
+ "agent-row-1": {
+  "x": 932.828125,
+  "y": 1075.890625,
+  "w": 868.25,
+  "h": 49.421875
+ },
+ "agent-row-2": {
+  "x": 932.828125,
+  "y": 1125.3125,
+  "w": 868.25,
+  "h": 49.421875
+ },
+ "agent-row-3": {
+  "x": 932.828125,
+  "y": 1174.734375,
+  "w": 868.25,
+  "h": 49.421875
+ },
+ "agent-row-4": {
+  "x": 932.828125,
+  "y": 1224.15625,
+  "w": 868.25,
+  "h": 49.421875
+ },
+ "agent-row-5": {
+  "x": 932.828125,
+  "y": 1273.578125,
+  "w": 868.25,
+  "h": 49.421875
+ },
+ "agent-row-6": {
+  "x": 932.828125,
+  "y": 1323,
+  "w": 868.25,
+  "h": 49.421875
+ },
+ "agent-row-7": {
+  "x": 932.828125,
+  "y": 1372.421875,
+  "w": 868.25,
+  "h": 49.421875
+ },
+ "agent-row-8": {
+  "x": 932.828125,
+  "y": 1421.84375,
+  "w": 868.25,
+  "h": 49.421875
+ },
+ "agent-row-9": {
+  "x": 932.828125,
+  "y": 1471.265625,
+  "w": 868.25,
+  "h": 49.421875
+ },
+ "agent-row-10": {
+  "x": 932.828125,
+  "y": 1520.6875,
+  "w": 868.25,
+  "h": 49.421875
+ },
+ "agent-row-11": {
+  "x": 932.828125,
+  "y": 1570.109375,
+  "w": 868.25,
+  "h": 49.421875
+ },
+ "agent-row-12": {
+  "x": 932.828125,
+  "y": 1619.53125,
+  "w": 868.25,
+  "h": 49.421875
+ },
+ "agent-row-13": {
+  "x": 932.828125,
+  "y": 1668.953125,
+  "w": 868.25,
+  "h": 49.421875
+ },
+ "agent-row-14": {
+  "x": 932.828125,
+  "y": 1718.375,
+  "w": 868.25,
+  "h": 49.421875
+ },
+ "agent-row-15": {
+  "x": 932.828125,
+  "y": 1767.796875,
+  "w": 868.25,
+  "h": 49.421875
+ },
+ "agent-row-16": {
+  "x": 932.828125,
+  "y": 1817.21875,
+  "w": 868.25,
+  "h": 49.421875
+ },
+ "agent-row-17": {
+  "x": 932.828125,
+  "y": 1866.640625,
+  "w": 868.25,
+  "h": 49.421875
+ },
+ "agent-row-18": {
+  "x": 932.828125,
+  "y": 1916.0625,
+  "w": 868.25,
+  "h": 49.421875
+ },
+ "agent-row-19": {
+  "x": 932.828125,
+  "y": 1965.484375,
+  "w": 868.25,
+  "h": 49.421875
+ },
+ "agent-row-20": {
+  "x": 932.828125,
+  "y": 2014.90625,
+  "w": 868.25,
+  "h": 49.421875
+ },
+ "agent-row-21": {
+  "x": 932.828125,
+  "y": 2064.328125,
+  "w": 868.25,
+  "h": 48.921875
+ },
+ "dash-spend": {
+  "pageH": 2026
+ },
+ "spend-chart": {
+  "x": 89.90625,
+  "y": 637.15625,
+  "w": 1153.453125,
+  "h": 379.140625
+ },
+ "spend-chart-4x": {
+  "x": 89.90625,
+  "y": 637.15625,
+  "w": 1153.453125,
+  "h": 379.140625
+ },
+ "scorers": {
+  "pageH": 1713
+ },
+ "matrix": {
+  "x": 118.90625,
+  "y": 413.421875,
+  "w": 1682.1875,
+  "h": 177
+ },
+ "matrix-rows": [
+  {
+   "x": 118.90625,
+   "y": 449.921875,
+   "w": 1682.1875,
+   "h": 47
+  },
+  {
+   "x": 118.90625,
+   "y": 496.921875,
+   "w": 1682.1875,
+   "h": 47
+  },
+  {
+   "x": 118.90625,
+   "y": 543.921875,
+   "w": 1682.1875,
+   "h": 46.5
+  }
+ ],
+ "matrix-fails": [
+  {
+   "x": 245.828125,
+   "y": 449.921875,
+   "w": 177.5,
+   "h": 47
+  },
+  {
+   "x": 245.828125,
+   "y": 496.921875,
+   "w": 177.5,
+   "h": 47
+  },
+  {
+   "x": 245.828125,
+   "y": 543.921875,
+   "w": 177.5,
+   "h": 46.5
+  }
+ ],
+ "matrix-row-4x": {
+  "x": 118.90625,
+  "y": 449.921875,
+  "w": 1682.1875,
+  "h": 47
+ },
+ "route-size": {
+  "w": 1539.0,
+  "h": 53.0
+ }
+}

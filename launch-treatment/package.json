@@ -1,0 +1,12 @@
+{
+  "name": "software-factory-treatment-film",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "remotion studio src/index.ts",
+    "render": "remotion render src/index.ts Treatment out/software-factory-2m.mp4",
+    "render:nomusic": "remotion render src/index.ts Treatment out/software-factory-2m-nomusic.mp4 --props=props-nomusic.json"
+  },
+  "dependencies": { "@remotion/cli": "4.0.484", "react": "19.2.7", "react-dom": "19.2.7", "remotion": "4.0.484" },
+  "devDependencies": { "@types/react": "19.2.17", "typescript": "6.0.3" }
+}
