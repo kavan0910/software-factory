@@ -4,7 +4,6 @@ on:
   push:
     paths: ["factory/**", ".github/workflows/factory.yml"]
   pull_request:
-    paths: ["factory/**", ".github/workflows/factory.yml"]
 
 jobs:
   test:
