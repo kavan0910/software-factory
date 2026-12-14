@@ -160,6 +160,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         db.set_control(self.con, "runner_heartbeat", str(time.time()))
 
     def _tick(self) -> dict:
+        self._comments, self._metrics = {}, None  # per-tick caches (PERF-1)
         delay = float(db.get_control(self.con, "step_delay", "0") or 0)  # demo pacing; 0 in normal runs
         new = self.intake()
         try:
@@ -483,6 +484,15 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
                     )
                     raise WorkspaceError(f"the {r.hook} hook rejected the edit to {e.path}: {last}")
 
+    def comments_since(self, t: Ticket) -> list:
+        """The ticket's comments after the last one handled, fetched once per tick (PERF-1): handle_commands and
+        replies both read them on every step, which was one tracker request per step per ticket."""
+        cache = self.__dict__.setdefault("_comments", {})
+        k = (t.key, t.last_comment_id)
+        if k not in cache:
+            cache[k] = self.tracker.comments(t.key, after_id=t.last_comment_id)
+        return cache[k]
+
     def approval_ok(self, t: Ticket, c, command: str) -> bool:
         """Only the ticket's creator or a listed approver may approve (SEC-3). Anyone else's approval is recorded,
         answered once, and otherwise ignored."""
@@ -511,7 +521,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
     def replies(self, t: Ticket, consume: bool = True) -> list[Comment]:
         """New comments by people (not the factory's own posts) since the last one handled."""
         ours = {r["comment_id"] for r in self.con.execute("SELECT comment_id FROM posted WHERE ticket = ?", (t.key,))}
-        new = self.tracker.comments(t.key, after_id=t.last_comment_id)
+        new = self.comments_since(t)
         people = [c for c in new if c.id not in ours]
         if consume and new:
             self.con.execute("UPDATE tickets SET last_comment_id = ? WHERE key = ?", (new[-1].id, t.key))
@@ -534,7 +544,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
 
     def handle_commands(self, t: Ticket) -> None:
         """/trust, /ask-me and /no-questions work in any state; /approve and /approve-plan are read by their state."""
-        rows = self.tracker.comments(t.key, after_id=t.last_comment_id)
+        rows = self.comments_since(t)
         for c in rows:
             cmd = brevity.command(c.body)
             idem = f"{t.key}:cmd:{c.id}"

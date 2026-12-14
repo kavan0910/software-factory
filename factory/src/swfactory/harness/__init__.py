@@ -17,6 +17,7 @@ from pydantic import BaseModel, ValidationError
 
 from .. import db
 from ..config import Factory
+from ..retention import redact
 from ..schemas import SCHEMAS
 from .base import AgentCall, AgentOutputInvalid, DailyBudgetExceeded, Harness, OverBudget, RealCallsDisabled, Usage
 from .fake import FakeHarness
@@ -103,18 +104,18 @@ def run_agent(
         run_dir = f.path(f.spec.paths.runs) / ticket / role / str(attempt)
         run_dir.mkdir(parents=True, exist_ok=True)
         started = ctx.clock()
-        (run_dir / "input.json").write_text(json.dumps(inputs, indent=2, default=str))
-        (run_dir / "system_prompt.md").write_text(prompt)
+        (run_dir / "input.json").write_text(redact(json.dumps(inputs, indent=2, default=str)))
+        (run_dir / "system_prompt.md").write_text(redact(prompt))
         raw = ctx.harness.run(call, agent, model, prompt)
         _write_transcript(run_dir, raw.transcript)
         (run_dir / "usage.json").write_text(json.dumps(asdict(raw.usage), indent=2))
         try:
             out = schema.model_validate(raw.output)
             status = "ok"
-            (run_dir / "output.json").write_text(out.model_dump_json(indent=2))
+            (run_dir / "output.json").write_text(redact(out.model_dump_json(indent=2)))
         except ValidationError as e:
             out, status, last_error = None, "invalid-output", e
-            (run_dir / "output.invalid.json").write_text(json.dumps(raw.output, indent=2, default=str))
+            (run_dir / "output.invalid.json").write_text(redact(json.dumps(raw.output, indent=2, default=str)))
             (run_dir / "error.txt").write_text(str(e))
         _record(ctx.con, ticket, role, stage, attempt, ctx.harness.name, raw.usage, status, run_dir, started)
         db.event(
@@ -162,7 +163,7 @@ def check_daily(ctx: HarnessContext) -> None:
 def _write_transcript(run_dir: Path, transcript: list[dict]) -> None:
     with (run_dir / "transcript.jsonl").open("w") as fh:
         for item in transcript:
-            fh.write(json.dumps(item, default=str) + "\n")
+            fh.write(redact(json.dumps(item, default=str)) + "\n")
 
 
 def _record(con, ticket, role, stage, attempt, harness, u: Usage, status, run_dir: Path, started) -> None:

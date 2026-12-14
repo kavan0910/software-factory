@@ -146,7 +146,9 @@ class CharterHandlers:
             if not r.ok:
                 res["evidence"] = [{"signal": f"command:{o.id}", "title": o.desc, "detail": r.tail(15)}]
         else:
-            value = _dotted(M.compute(self.con), o.metric)
+            if getattr(self, "_metrics", None) is None:  # computed once per tick, however many charters ask (PERF-1)
+                self._metrics = M.compute(self.con)
+            value = _dotted(self._metrics, o.metric)
             res["value"] = value
             if not _met(value, o.op, o.target):
                 res["evidence"] = [

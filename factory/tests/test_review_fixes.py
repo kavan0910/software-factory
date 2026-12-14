@@ -610,3 +610,48 @@ def test_lrn3_review_rework_on_a_trust_approved_plan_demotes(build_line):
     line.tick()
     level = trust.get(line.con, "alice", "pilot-tasktracker", line.f.spec.trust, line.clock())["level"]
     assert level == "L0"
+
+
+# ---------------------------------------------------------------- OPS-1: redaction and retention
+
+
+def test_ops1_run_records_are_redacted(make_line):
+    fake_key = "ghp_" + "A1b2C3d4" * 5
+    line = make_line()
+    key = line.ticket(desc=f"The token {fake_key} keeps failing in CI.")
+    line.tick()
+    runs = line.f.path(line.f.spec.paths.runs) / key
+    written = "".join(p.read_text() for p in runs.rglob("*") if p.is_file())
+    assert written and fake_key not in written and "[redacted]" in written
+
+
+def test_ops1_prune_is_a_dry_run_unless_applied_and_keeps_benchmark_tickets(make_line):
+    from swfactory.retention import prune
+
+    line = make_line()
+    for title in ("One", "Two"):
+        line.ticket(title=title)
+    line.tick()
+    runs = line.f.path(line.f.spec.paths.runs)
+    line.con.execute("UPDATE runs SET started_at = 0")  # everything is old
+    line.con.execute(
+        "INSERT INTO improvements (scorer, tickets_json, title, status, detail, at)"
+        " VALUES ('v', ?, 't', 'open', '', 0)",
+        ('["FACT-2"]',),
+    )
+    dry = prune(line.con, runs, line.f.root, 90, line.clock(), apply=False)
+    assert dry["runs"] > 0 and (runs / "FACT-1").exists()
+    done = prune(line.con, runs, line.f.root, 90, line.clock(), apply=True)
+    assert done["runs"] == dry["runs"] and done["protected"] > 0
+    # agent run folders go; the ticket's own artifacts (spec, sealed predictions, report) are small and stay
+    assert not any((runs / "FACT-1" / "pm").rglob("*.json")) and any((runs / "FACT-2" / "pm").rglob("*.json"))
+
+
+def test_perf1_tracker_comments_are_read_once_per_ticket_state_per_tick(line, monkeypatch):
+    keys = [line.ticket(title=f"T{i}") for i in range(3)]
+    line.tick()
+    calls = []
+    real = line.tracker.comments
+    monkeypatch.setattr(line.tracker, "comments", lambda k, **kw: (calls.append(k), real(k, **kw))[1])
+    line.tick()  # every ticket waits on its creator: nothing new to read
+    assert sorted(set(calls)) == sorted(keys) and len(calls) == len(keys)

@@ -244,6 +244,21 @@ def cmd_budget(args) -> int:
     return 0
 
 
+def cmd_runs(args) -> int:
+    """`factory runs prune`: old run folders, as a dry run unless --apply (OPS-1)."""
+    from .retention import prune
+
+    f, con = _setup(args)
+    days = args.days if args.days is not None else f.spec.runs_retention_days
+    out = prune(con, f.path(f.spec.paths.runs), f.root, days, time.time(), apply=args.apply)
+    verb = "removed" if out["applied"] else "would remove (dry run; --apply to delete)"
+    print(
+        f"{verb}: {out['runs']} run folders older than {days:g} days, {out['bytes'] / 1e6:.1f} MB;"
+        f" kept {out['protected']} that benchmark cases or open improver PRs use"
+    )
+    return 0
+
+
 def cmd_backup(args) -> int:
     """Copy the state and tracker databases with SQLite's online backup (safe while the runner writes) (OPS-2)."""
     import sqlite3
@@ -968,6 +983,12 @@ def main(argv: list[str] | None = None) -> int:
     hn.add_argument("key")
     hn.add_argument("note")
     hn.add_argument("--by", default="operator")
+    ru = sub.add_parser("runs", help="run records: prune old ones (a dry run unless --apply)")
+    rusub = ru.add_subparsers(dest="rcmd", required=True)
+    rp2 = rusub.add_parser("prune")
+    rp2.add_argument("--days", type=float, help="older than this (default: runs_retention_days in factory.yaml)")
+    rp2.add_argument("--apply", action="store_true", help="really delete; without it, only report")
+    ru.set_defaults(fn=cmd_runs)
     bk = sub.add_parser("backup", help="copy the state and tracker databases (safe while the runner writes)")
     bk.add_argument("--to", help="folder for dated backups (default .factory-backups.nosync/)")
     bk.add_argument("--keep", type=int, default=0, help="keep only the newest N backups in that folder")
