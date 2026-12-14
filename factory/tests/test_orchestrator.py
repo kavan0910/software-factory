@@ -289,6 +289,17 @@ def test_trust_override_rules(line):
     assert line.con.execute("SELECT level FROM trust WHERE user = 'carol'").fetchone()[0] == "L0"
     trust.record_plan_outcome(
         line.con, "carol", "pilot-tasktracker", approved_without_edits=True, pattern_pass_rate=0.95, now=0, spec=t
+    )  # and reviews must agree with the plans too (LRN-3): no review evidence yet, so still L0
+    assert line.con.execute("SELECT level FROM trust WHERE user = 'carol'").fetchone()[0] == "L0"
+    trust.record_plan_outcome(
+        line.con,
+        "carol",
+        "pilot-tasktracker",
+        approved_without_edits=True,
+        pattern_pass_rate=0.95,
+        review_pass_rate=0.9,
+        now=0,
+        spec=t,
     )
     assert line.con.execute("SELECT level FROM trust WHERE user = 'carol'").fetchone()[0] == "L1"
 

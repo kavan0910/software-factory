@@ -71,6 +71,7 @@ def record_plan_outcome(
     pattern_pass_rate: float | None,
     now: float,
     spec: TrustSpec,
+    review_pass_rate: float | None = None,
 ) -> None:
     """Called when a plan is approved. Grows or resets the streak and graduates L0 → L1 when earned."""
     row = get(con, user, repo, spec, now)
@@ -84,6 +85,8 @@ def record_plan_outcome(
         and streak >= spec.l1_streak
         and pattern_pass_rate is not None
         and pattern_pass_rate >= spec.l1_pattern_pass_rate
+        and review_pass_rate is not None
+        and review_pass_rate >= spec.l1_review_pass_rate
     )
     if earned:
         set_level(
@@ -91,7 +94,8 @@ def record_plan_outcome(
             user,
             repo,
             "L1",
-            f"{streak} plans approved with no edits, pattern pass rate {pattern_pass_rate:.0%}",
+            f"{streak} plans approved with no edits, pattern pass rate {pattern_pass_rate:.0%},"
+            f" review pass rate {review_pass_rate:.0%}",
             now,
             spec,
         )

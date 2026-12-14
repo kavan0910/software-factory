@@ -1153,12 +1153,16 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
     def approve_plan(self, t: Ticket, by: str, record_trust: bool = True) -> None:
         if not record_trust:  # no person saw this plan (a mission child): it is not trust evidence
             return self.transition(t, "implement", "plan_approved", why=f"plan approved by {by}")
+        if by.startswith(("L1", "L2")):  # approved by earned trust, not by a person: a review rework demotes (LRN-3)
+            self.set_flags(t, plan_trusted=by)
+            t = self.ticket(t.key)
         trust.record_plan_outcome(
             self.con,
             t.creator,
             t.repo,
             approved_without_edits=t.flags.get("plan_revisions", 0) == 0,
             pattern_pass_rate=scoring.pass_rate(self.con, "pattern_conformance", t.creator, t.repo),
+            review_pass_rate=scoring.pass_rate(self.con, "human_feedback", t.creator, t.repo),
             now=self.clock(),
             spec=self.f.spec.trust,
         )

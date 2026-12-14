@@ -244,6 +244,30 @@ def cmd_budget(args) -> int:
     return 0
 
 
+def cmd_backup(args) -> int:
+    """Copy the state and tracker databases with SQLite's online backup (safe while the runner writes) (OPS-2)."""
+    import sqlite3
+
+    f, _ = _setup(args)
+    dest = Path(args.to or f.path(".factory-backups.nosync")) / time.strftime("%Y%m%d-%H%M%S")
+    dest.mkdir(parents=True, exist_ok=True)
+    for name in ("state_db", "tracker_db"):
+        src = f.path(getattr(f.spec.paths, name))
+        if not src.exists():
+            continue
+        with sqlite3.connect(str(src)) as a, sqlite3.connect(str(dest / src.name)) as b:
+            a.backup(b)
+        print(f"{name}: {dest / src.name}")
+    if args.keep:
+        old = sorted((p for p in dest.parent.iterdir() if p.is_dir()), reverse=True)[args.keep :]
+        for p in old:
+            for x in p.iterdir():
+                x.unlink()
+            p.rmdir()
+    print(f"run records are files: copy {f.path(f.spec.paths.runs)} with your usual backup tool")
+    return 0
+
+
 def cmd_hold(args) -> int:
     f, con = _setup(args)
     held = {x for x in db.get_control(con, "hold").split(",") if x}
@@ -340,7 +364,10 @@ def cmd_lessons(args) -> int:
         if not con.execute("SELECT 1 FROM lessons WHERE id = ?", (args.id,)).fetchone():
             print(f"no lesson {args.id}")
             return 1
-        ls.set_status(args.id, status, f"{args.lcmd}d by the operator", time.time())
+        if args.lcmd == "approve":
+            ls.approve(args.id, "operator", time.time())
+        else:
+            ls.set_status(args.id, status, "retired by the operator", time.time())
         print(f"lesson L{args.id}: {status}")
         return 0
     q = "SELECT * FROM lessons" + (" WHERE status = ?" if args.status else "") + " ORDER BY id"
@@ -941,6 +968,10 @@ def main(argv: list[str] | None = None) -> int:
     hn.add_argument("key")
     hn.add_argument("note")
     hn.add_argument("--by", default="operator")
+    bk = sub.add_parser("backup", help="copy the state and tracker databases (safe while the runner writes)")
+    bk.add_argument("--to", help="folder for dated backups (default .factory-backups.nosync/)")
+    bk.add_argument("--keep", type=int, default=0, help="keep only the newest N backups in that folder")
+    bk.set_defaults(fn=cmd_backup)
     bu = sub.add_parser("budget", help="show spend, raise a ticket's budget (KEY --add N) or set --daily N")
     bu.add_argument("key", nargs="?")
     bu.add_argument("--add", type=float, help="dollars to add to the ticket's hard budget")

@@ -108,6 +108,11 @@ class Lessons:
         )
         return cur.lastrowid, True
 
+    def approve(self, lesson_id: int, by: str, now: float) -> None:
+        """A person approves a lesson: live, and served to every creator's tickets (SEC-6)."""
+        self.set_status(lesson_id, "live", f"approved by {by}", now)
+        self.con.execute("UPDATE lessons SET approved_by = ? WHERE id = ?", (by, lesson_id))
+
     def set_status(self, lesson_id: int, status: str, why: str, now: float) -> None:
         if status not in ("pending", "live", "retired"):
             raise ValueError(f"unknown lesson status {status!r}")
@@ -120,9 +125,13 @@ class Lessons:
     def _candidates(self, query: str, creator: str | None, repo: str | None, kinds: tuple[str, ...] | None):
         qv = self.emb.embed(query)
         rows = self.con.execute(
-            "SELECT * FROM lessons WHERE status IN ('live', 'pending')"
-            " AND (creator IS NULL OR creator = ?) AND (repo IS NULL OR repo = ?)",
-            (creator, repo),
+            # A factory-wide lesson (no creator) reaches other people's tickets only once a person approved it
+            # (SEC-6): until then it serves only the creator whose ticket it came from, so a lesson learned from one
+            # person's text can't steer everyone's agents.
+            "SELECT * FROM lessons WHERE status IN ('live', 'pending') AND (repo IS NULL OR repo = ?)"
+            " AND (creator = ? OR (creator IS NULL AND (approved_by IS NOT NULL"
+            " OR (SELECT t.creator FROM tickets t WHERE t.key = lessons.source_ticket) IS ?)))",
+            (repo, creator, creator),
         ).fetchall()
         out = []
         for r in rows:
@@ -205,8 +214,10 @@ class Lessons:
             if r["status"] == "pending" and r["helped"] >= self.spec.live_after_helped:
                 self.set_status(lid, "live", f"helped {r['helped']} tickets", now)
                 promoted.append(lid)
-            elif r["helped"] == 0 and r["unhelpful"] >= self.spec.retire_after_unhelpful:
-                self.set_status(lid, "retired", f"served {r['unhelpful']} times, never helped", now)
+            elif r["unhelpful"] >= self.spec.retire_after_unhelpful and (
+                r["helped"] / (r["helped"] + r["unhelpful"]) < self.spec.retire_below_rate
+            ):  # LRN-4: one early help no longer keeps a lesson forever
+                self.set_status(lid, "retired", f"helped {r['helped']} of {r['helped'] + r['unhelpful']} tickets", now)
                 retired.append(lid)
         return {"promoted": promoted, "retired": retired, "settled": len(rows)}
 

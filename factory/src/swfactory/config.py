@@ -277,6 +277,8 @@ class TrustSpec(Strict):
     default_level: Literal["L0", "L1", "L2"] = "L0"
     l1_streak: int = 5
     l1_pattern_pass_rate: float = 0.9
+    # LRN-3: L1 also needs reviews to agree with the plans: the human_feedback pass rate (review rounds, reverts).
+    l1_review_pass_rate: float = 0.8
     l2_after_l1_tickets: int = 10
     veto_window_h: float = 2
 
@@ -292,6 +294,9 @@ class ClarificationSpec(Strict):
     c1_max_correction_rate: float = 0.2  # assumptions corrected at /approve less than 1 time in 5
     c2_after_clean_c1: int = 3  # tickets at C1 with no corrected assumption
     gap_days: float = 60  # no ticket in the combination for this long: drop one level
+    # Levels go UP on the lower confidence bound of the hit rate, not the raw rate (LRN-2): 4/4 lucky guesses are not
+    # 100% evidence. 0 turns it off. Step-downs still use the raw rate, so the factory backs off fast.
+    promotion_confidence_z: float = Field(1.5, ge=0, le=3)
 
 
 class ScorerSpec(Strict):
@@ -316,6 +321,7 @@ class LessonsSpec(Strict):
     max_tokens: int = 1000
     live_after_helped: int = 2
     retire_after_unhelpful: int = 5
+    retire_below_rate: float = Field(0.2, ge=0, le=1)  # helped / served, once served retire_after_unhelpful times
     trial_per_call: int = 1  # pending lessons served on trial, so they can prove themselves
 
 

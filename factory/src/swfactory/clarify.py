@@ -233,6 +233,19 @@ def corrected(assumptions: list[str], feedback: str) -> list[str]:
     return hits
 
 
+def wilson_lower(hits: float, total: float, z: float) -> float:
+    """Lower bound of the Wilson score interval: the hit rate we can be fairly sure of, given how little evidence."""
+    if total <= 0:
+        return 0.0
+    if z <= 0:
+        return hits / total
+    p = hits / total
+    denom = 1 + z * z / total
+    centre = p + z * z / (2 * total)
+    margin = z * ((p * (1 - p) / total + z * z / (4 * total * total)) ** 0.5)
+    return max(0.0, (centre - margin) / denom)
+
+
 def record_ticket(
     con: sqlite3.Connection,
     *,
@@ -273,14 +286,18 @@ def record_ticket(
     if prof["pinned"]:
         return cur
     corr_rate = w_corr / len(rows) if rows else 0.0
-    why = f"hit rate {rate:.0%} over {len(rows)} tickets ({w_hits}/{w_total}), corrections {w_corr}/{len(rows)}"
-    if cur == "C0" and len(rows) >= spec.min_window and rate >= spec.c1_hit_rate:
+    sure = wilson_lower(w_hits, w_total, spec.promotion_confidence_z)  # what promotions are judged on
+    why = (
+        f"hit rate {rate:.0%} (at least {sure:.0%} with confidence) over {len(rows)} tickets ({w_hits}/{w_total}),"
+        f" corrections {w_corr}/{len(rows)}"
+    )
+    if cur == "C0" and len(rows) >= spec.min_window and sure >= spec.c1_hit_rate:
         if corr_rate < spec.c1_max_correction_rate:
             set_level(con, creator, repo, work_type, "C1", why, now, spec)
     elif cur == "C1":
         if rate < spec.c1_hit_rate:
             step_down(con, creator, repo, work_type, f"below the C1 threshold: {why}", now, spec)
-        elif c1_clean >= spec.c2_after_clean_c1 and rate >= spec.c2_hit_rate:
+        elif c1_clean >= spec.c2_after_clean_c1 and sure >= spec.c2_hit_rate:
             set_level(con, creator, repo, work_type, "C2", f"{why}, {c1_clean} clean tickets at C1", now, spec)
     elif cur == "C2" and rate < spec.c2_hit_rate:
         step_down(con, creator, repo, work_type, f"below the C2 threshold: {why}", now, spec)

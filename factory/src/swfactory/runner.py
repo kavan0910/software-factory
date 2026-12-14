@@ -5,8 +5,8 @@ for tests and for repos that can't run in the sandbox. Both return the same Exec
 
 from __future__ import annotations
 
-import importlib.util
 import contextlib
+import importlib.util
 import os
 import subprocess
 import time

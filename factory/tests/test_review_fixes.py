@@ -475,3 +475,138 @@ def test_sec7_local_runner_does_not_pass_host_secrets(tmp_path, monkeypatch):
     r.prepare("T", tmp_path)
     out = r.run("T", "env").stdout
     assert "ghp_should_never_reach_agent_code" not in out and "PATH=" in out
+
+
+def test_sec5_console_writes_need_the_session_cookie(factory_root):
+    from fastapi.testclient import TestClient
+
+    from swfactory.console.app import create_app
+
+    fresh = TestClient(create_app(factory_root))
+    assert fresh.post("/api/line/pause", headers={"X-Factory": "1"}).status_code == 403  # no cookie yet
+    fresh.get("/api/blueprint")  # loading the console sets it
+    assert fresh.post("/api/line/pause", headers={"X-Factory": "1"}).status_code != 403
+
+
+# ---------------------------------------------------------------- REL-4: schema migrations
+
+
+def test_rel4_migrations_run_once_in_order(tmp_path, monkeypatch):
+    from swfactory import db
+
+    path = tmp_path / "state.db"
+    con = db.connect(path)
+    latest = max([db.BASELINE, *db.MIGRATIONS])
+    assert con.execute("PRAGMA user_version").fetchone()[0] == latest  # a new DB gets every migration
+    con.close()
+    ran = []
+
+    def add_note(c):
+        ran.append(latest + 1)
+        c.execute("ALTER TABLE tickets ADD COLUMN note TEXT")
+
+    monkeypatch.setitem(db.MIGRATIONS, latest + 1, add_note)
+    monkeypatch.setitem(db.MIGRATIONS, latest + 2, lambda c: ran.append(latest + 2))
+    con = db.connect(path)
+    assert ran == [latest + 1, latest + 2] and con.execute("PRAGMA user_version").fetchone()[0] == latest + 2
+    con.close()
+    db.connect(path).close()
+    assert ran == [latest + 1, latest + 2]  # never twice
+
+
+def test_rel4_an_existing_database_without_a_version_is_the_baseline(tmp_path):
+    import sqlite3
+
+    from swfactory import db
+
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.executescript(db.SCHEMA)  # what a factory made before migrations existed: user_version 0
+    old.close()
+    con = db.connect(path)
+    assert "approved_by" in {r[1] for r in con.execute("PRAGMA table_info(lessons)")}
+    assert con.execute("PRAGMA user_version").fetchone()[0] == max([db.BASELINE, *db.MIGRATIONS])
+
+
+def test_ops2_backup_copies_both_databases(factory_root, tmp_path, capsys):
+    import sqlite3
+
+    from test_cli import run
+
+    run(factory_root, "tracker", "create", "--title", "Filter tasks", "--reporter", "alice", "--assign")
+    run(factory_root, "tick")
+    code, out = run(factory_root, "backup", "--to", str(tmp_path / "bk"), capsys=capsys)
+    assert code == 0
+    [snap] = list((tmp_path / "bk").iterdir())
+    dbs = {p.name for p in snap.iterdir()}
+    assert len(dbs) == 2
+    state = next(p for p in snap.iterdir() if "tracker" not in p.name)
+    assert sqlite3.connect(state).execute("SELECT COUNT(*) FROM tickets").fetchone()[0] == 1
+
+
+# ---------------------------------------------------------------- SEC-6 / LRN-4: lessons
+
+
+def _lessons():
+    from swfactory import db
+    from swfactory.config import LessonsSpec
+    from swfactory.lessons import Lessons
+
+    con = db.connect(":memory:")
+    for key, creator in (("FACT-1", "alice"), ("FACT-2", "bob")):
+        con.execute(
+            "INSERT INTO tickets (key, title, description, creator, repo, work_type, state, created_at, updated_at,"
+            " state_since) VALUES (?, 't', 'd', ?, 'r', 'small feature', 'done', 0, 0, 0)",
+            (key, creator),
+        )
+    return con, Lessons(con, LessonsSpec())
+
+
+def test_sec6_a_factory_wide_lesson_reaches_others_only_once_a_person_approves_it(monkeypatch):
+    con, ls = _lessons()
+    lid, _ = ls.add("Always paginate list endpoints", "plan", 0, source_ticket="FACT-1", status="live")
+    q = dict(agent="lead", now=1, repo="r")
+    assert [x["id"] for x in ls.retrieve("paginate list endpoints", ticket="FACT-1", creator="alice", **q)] == [lid]
+    assert ls.retrieve("paginate list endpoints", ticket="FACT-2", creator="bob", **q) == []
+    ls.approve(lid, "operator", 2)
+    assert [x["id"] for x in ls.retrieve("paginate list endpoints", ticket="FACT-2", creator="bob", **q)] == [lid]
+
+
+def test_lrn4_a_lesson_that_helped_once_still_retires_when_it_stops_helping():
+    con, ls = _lessons()
+    lid, _ = ls.add("x", "plan", 0, creator="alice", status="live")
+    con.execute("UPDATE lessons SET helped = 1, unhelpful = 4 WHERE id = ?", (lid,))
+    con.execute("INSERT INTO lesson_uses (lesson_id, ticket, agent, at) VALUES (?, 'FACT-1', 'lead', 0)", (lid,))
+    out = ls.settle("FACT-1", set(), 1)  # 1 of 6 helped: below the 20% floor after 5 unhelpful uses
+    assert out["retired"] == [lid]
+
+
+def test_lrn2_promotion_needs_enough_evidence_not_a_lucky_streak():
+    from swfactory.clarify import wilson_lower
+
+    assert wilson_lower(4, 4, 1.5) < 0.8  # four hits in four is not yet 80% evidence
+    assert wilson_lower(24, 24, 1.5) >= 0.9  # a full window of hits is
+    assert wilson_lower(3, 4, 0) == 0.75  # z=0 turns it off
+
+
+def test_lrn3_review_rework_on_a_trust_approved_plan_demotes(build_line):
+    from test_build import SUB, dev, drive_to_implement
+
+    from swfactory import trust
+
+    line = build_line(
+        {
+            ("dev", "implement"): [
+                dev(SUB),
+                {"edits": [{"path": "calc/__init__.py", "action": "append", "content": "\n# reviewed\n"}]},
+            ]
+        }
+    )
+    key = drive_to_implement(line)
+    trust.override(line.con, "alice", "pilot-tasktracker", "L1", 0, line.f.spec.trust, by="alice")
+    line.orch.set_flags(line.orch.ticket(key), plan_trusted="L1 veto window (2h) passed")
+    pr = line.githost.prs[1]
+    pr["review"], pr["comments"] = "CHANGES_REQUESTED", ["This is not what the plan should have been."]
+    line.tick()
+    level = trust.get(line.con, "alice", "pilot-tasktracker", line.f.spec.trust, line.clock())["level"]
+    assert level == "L0"

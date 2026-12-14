@@ -131,13 +131,22 @@ def create_app(root: str | Path = ".", port: int = 8787) -> FastAPI:
 
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 
+    import secrets
+
+    token = secrets.token_urlsafe(24)  # new on every start; the page receives it as a SameSite=Strict cookie (SEC-5)
+
     @app.middleware("http")
     async def guard_writes(request: Request, call_next):
         if request.method not in ("GET", "HEAD", "OPTIONS") and request.url.path.startswith("/api/"):
             origin = request.headers.get("origin")
             if request.headers.get("x-factory") != "1" or (origin and origin not in allowed_origins):
                 return JSONResponse({"error": "writes need X-Factory: 1 from the console's own origin"}, 403)
-        return await call_next(request)
+            if not secrets.compare_digest(request.cookies.get("factory_token", ""), token):
+                return JSONResponse({"error": "reload the console: its session token is missing or stale"}, 403)
+        response = await call_next(request)
+        if request.cookies.get("factory_token") != token:
+            response.set_cookie("factory_token", token, httponly=True, samesite="strict", path="/")
+        return response
 
     def cost(key: str) -> float:
         return round(db.spent_usd(con, key), 4)

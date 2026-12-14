@@ -646,6 +646,17 @@ class BuildHandlers:
                     "review rework traced to an assumption",
                     flag="assumptions_review_traced",
                 )
+                if t.flags.get("plan_trusted") and not t.flags.get("trust_demoted_for_review"):
+                    # The plan skipped a person on earned trust and the reviewer still asked for rework (LRN-3).
+                    trust.demote(
+                        self.con,
+                        t.creator,
+                        t.repo,
+                        f"review asked for rework on a plan approved by {t.flags['plan_trusted']}",
+                        self.clock(),
+                        self.f.spec.trust,
+                    )
+                    self.set_flags(self.ticket(t.key), trust_demoted_for_review=True)
                 return self.transition(self.ticket(t.key), "implement", "changes_requested", why="review changes")
         return None
 
