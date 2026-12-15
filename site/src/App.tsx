@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import AgentNetwork from './hero/AgentNetwork'
-import FactoryRun from './hero/FactoryRun'
+import ConsoleShot from './hero/ConsoleShot'
 import Clarify from './sections/Clarify'
 import Lifecycle from './sections/Lifecycle'
 
 type Theme = 'light' | 'dark'
+
+// The console runs on the operator's own machine (`factory console --run`, port 8787 by default).
+const CONSOLE_URL = 'http://127.0.0.1:8787/'
 
 const NAV = [
   { href: '#blueprint', label: 'The blueprint' },
@@ -98,6 +100,17 @@ const FAQ = [
   ['Are these results yet?', 'Not yet. This is the design for a proof of concept. Its numbers will come from seeded runs on the pilot app; the figures quoted from Warp are theirs, from Zach Lloyd’s talk.'],
 ]
 
+function useMedia(q: string): boolean {
+  const [m, setM] = useState(() => matchMedia(q).matches)
+  useEffect(() => {
+    const mq = matchMedia(q)
+    const on = () => setM(mq.matches)
+    mq.addEventListener('change', on)
+    return () => mq.removeEventListener('change', on)
+  }, [q])
+  return m
+}
+
 function useTheme(): [Theme, () => void] {
   const [t, setT] = useState<Theme>(() => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'))
   const toggle = () => {
@@ -116,15 +129,15 @@ function useTheme(): [Theme, () => void] {
   return [t, toggle]
 }
 
-function Mark({ size = 20 }: { size?: number }) {
-  // a belt through two stations, ending at the orange gate
+function Mark({ size = 18 }: { size?: number }) {
+  // the console's mark: the line rising to a station, and the person who acts there (orange)
   return (
-    <svg width={size} height={size} viewBox="0 0 20 20" aria-hidden="true">
-      <rect x="1.5" y="11.5" width="17" height="3" rx="1.5" fill="none" stroke="var(--plan)" strokeWidth="1.4" />
-      <path d="M5 11.5V6h4v5.5" fill="none" stroke="var(--plan)" strokeWidth="1.4" />
-      <path d="M12.5 11.5V5.5" stroke="var(--gate)" strokeWidth="1.6" />
-      <circle cx="12.5" cy="4" r="1.7" fill="var(--gate)" />
-    </svg>
+    <span className="mark" aria-hidden="true">
+      <svg width={size} height={size} viewBox="0 0 20 20">
+        <path d="M2 14h4.5L10 6l3.5 8H18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        <circle cx="10" cy="5.5" r="2.4" fill="var(--person)" />
+      </svg>
+    </span>
   )
 }
 
@@ -138,10 +151,10 @@ function Label({ children, person }: { children: string; person?: boolean }) {
 
 export default function App() {
   const [theme, toggleTheme] = useTheme()
+  const narrow = useMedia('(max-width: 640px)')
   const [menu, setMenu] = useState(false)
   const [scrolled, setScrolled] = useState(false)
   const [current, setCurrent] = useState('')
-  const [runKey, setRunKey] = useState(0)
 
   // ---------- the blueprint walk: scroll moves a ticket through the declared states ----------
   const bpTrackRef = useRef<HTMLDivElement>(null)
@@ -255,7 +268,7 @@ export default function App() {
             {NAV.map((n, i) => (
               <li key={n.href}><a href={n.href} aria-current={current === n.href.slice(1) ? 'true' : undefined} style={{ '--i': i } as CSSProperties} onClick={() => setMenu(false)}>{n.label}</a></li>
             ))}
-            <li className="menu-cta" style={{ '--i': NAV.length } as CSSProperties}><a className="btn btn-primary" href="./plan.html">Read the build plan</a></li>
+            <li className="menu-cta" style={{ '--i': NAV.length } as CSSProperties}><a className="btn btn-primary" href={CONSOLE_URL}>Open the console</a></li>
           </ul>
         </nav>
         <div className="nav-actions">
@@ -266,7 +279,7 @@ export default function App() {
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z" /></svg>
             )}
           </button>
-          <a className="btn btn-ghost btn-sm nav-cta" href="./plan.html">Read the build plan</a>
+          <a className="btn btn-primary btn-sm nav-cta" href={CONSOLE_URL} title="The console runs on your machine: factory console --run">Open the console</a>
           <button className="icon-btn menu-btn" type="button" aria-controls="nav-links" aria-expanded={menu} aria-label={menu ? 'Close menu' : 'Open menu'} onClick={() => setMenu(m => !m)}>
             <span className="bars" aria-hidden="true"><span /><span /><span /></span>
           </button>
@@ -282,14 +295,14 @@ export default function App() {
                 <span className="line"><span>Tickets in.</span></span>
                 <span className="line quiet"><span>Reviewed PRs out.</span></span>
               </h1>
-              <p className="lede">A Jira-driven team of AI agents that clarifies, builds, tests and reports on every ticket. Every step is recorded, and it stops for a person at <a className="gate-link" href="#gates">the gates that matter</a>.</p>
+              <p className="lede">A team of AI agents that clarifies, builds, tests and reports on every ticket. You watch every ticket at its station in the console, and the line stops for a person at <a className="gate-link" href="#gates">the gates that matter</a>.</p>
               <div className="actions">
-                <a className="btn btn-primary" href="#blueprint">Follow a ticket<Arrow /></a>
-                <a className="btn btn-ghost" href="#console">Watch the example run</a>
+                <a className="btn btn-primary" href={CONSOLE_URL} title="The console runs on your machine: factory console --run">Open the console<Arrow /></a>
+                <a className="btn btn-ghost" href="#blueprint">Follow a ticket</a>
               </div>
             </div>
             <div className="hero-live">
-              <AgentNetwork />
+              <ConsoleShot />
             </div>
           </div>
         </section>
@@ -305,21 +318,6 @@ export default function App() {
                 </span>
               ))}
             </p>
-          </div>
-        </section>
-
-        {/* ---------- the console ---------- */}
-        <section className="section console-section" id="console" aria-labelledby="console-title">
-          <div className="wrap console-grid">
-            <div className="head reveal">
-              <Label>The console</Label>
-              <h2 id="console-title">Every run, on one&nbsp;screen.</h2>
-              <p className="sub">The factory console shows where each ticket is, what it is waiting for and who it is waiting on. One example run, from the Answers gate to a pull&nbsp;request.</p>
-              <button className="btn btn-ghost btn-sm replay" type="button" onClick={() => setRunKey(k => k + 1)}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7" /><path d="M3 4v5h5" /></svg>Replay the run</button>
-            </div>
-            <div className="console-shot" role="img" aria-label="The factory console, an example run: ticket FACT-12 waits at the /approve gate, then moves through plan, build and four verifiers. Perf fails once and passes on the second attempt, and a pull request opens and waits for a reviewer.">
-              <div aria-hidden="true"><FactoryRun key={runKey} theme={theme} /></div>
-            </div>
           </div>
         </section>
 
@@ -365,7 +363,12 @@ export default function App() {
                   <ol className="bp-stops" aria-label="States">
                     {STATES.map((s, i) => (
                       <li key={s.key} data-done={i < bpAt || undefined} data-at={i === bpAt || undefined} data-human={s.human || undefined}>
-                        <button type="button" onClick={() => jumpTo(i)} aria-label={`${i + 1}. ${s.name}`} aria-current={i === bpAt ? 'step' : undefined} title={s.name}><i /></button>
+                        {narrow ? (
+                          // phones: the stops are too close to tap; Previous and Next move along the route instead
+                          <span className="stop" aria-hidden="true"><i /></span>
+                        ) : (
+                          <button type="button" onClick={() => jumpTo(i)} aria-label={`${i + 1}. ${s.name}`} aria-current={i === bpAt ? 'step' : undefined} title={s.name}><i /></button>
+                        )}
                       </li>
                     ))}
                   </ol>
@@ -683,8 +686,8 @@ export default function App() {
                 <div>
                   <h2 id="final-title" className="reveal">Follow one ticket from Jira to a reviewed pull&nbsp;request.</h2>
                   <div className="actions reveal">
-                    <a className="btn btn-primary" href="./plan.html">Read the build plan<Arrow /></a>
-                    <a className="btn btn-ghost" href="#console">Watch the example run</a>
+                    <a className="btn btn-primary" href={CONSOLE_URL} title="The console runs on your machine: factory console --run">Open the console<Arrow /></a>
+                    <a className="btn btn-ghost" href="./plan.html">Read the build plan</a>
                   </div>
                 </div>
                 <figure className="report reveal lit" aria-labelledby="report-cap">
