@@ -12,7 +12,7 @@ ticket ─▶ clarify ─▶ spec ─▶ plan ─▶ implement ─▶ verify ─
                     approve  approve   (sandbox)    Security
 ```
 
-- **A blueprint, not a prompt.** The line is declared as code in [`factory/stages/blueprint.yaml`](factory/stages/blueprint.yaml) (26 states, 45 transitions). The engine enforces it, so a run can be paused, resumed and replayed.
+- **A blueprint, not a prompt.** The line is declared as code in [`factory/stages/blueprint.yaml`](factory/stages/blueprint.yaml) (26 states, 49 transitions). The engine enforces it, so a run can be paused, resumed and replayed.
 - **People at the gates.** Specs and plans need a person's approval (trust levels L0 to L2 decide how much). A person always merges the PR.
 - **Sandboxed agents.** Agents return typed JSON. The orchestrator applies it. Every command runs in a per-ticket Docker container that can reach only allowlisted hosts, with no credentials inside.
 - **Verification the Dev can't game.** QA writes sealed acceptance scenarios before the Dev's first call. The Dev learns only which criterion failed, never the scenario.
