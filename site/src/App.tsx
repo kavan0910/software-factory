@@ -257,7 +257,6 @@ export default function App() {
 
   const statement = 'An agent you can’t inspect is a liability. A factory is a system you can measure, steer and improve.'
   const st = STATES[bpAt]
-  const totalDays = PHASES.reduce((n, p) => n + p[1], 0)
 
   return (
     <>
@@ -493,58 +492,28 @@ export default function App() {
           </div>
         </section>
 
-        {/* ---------- learning loops ---------- */}
+        {/* ---------- how it learns, and what it does past the merge: one section ---------- */}
         <section className="section" id="learn" aria-labelledby="learn-title">
-          <div className="wrap learn">
-            <div className="learn-copy">
-              <div className="head reveal">
-                <Label>How it learns</Label>
-                <h2 id="learn-title">Three loops, at three&nbsp;speeds.</h2>
-                <p className="sub">Only the slowest loop changes the factory, and always through a pull request a person merges.</p>
-              </div>
-              <ol className="loops">
-                <li className="loop reveal" style={{ '--i': 0 } as CSSProperties}>
-                  <p className="speed"><i aria-hidden="true" />Within a ticket, in minutes</p>
-                  <h3>Fix this ticket.</h3>
-                  <p>When verification fails, only the failing evidence goes back to Dev, and it tries again, up to three times.</p>
-                </li>
-                <li className="loop reveal" style={{ '--i': 1 } as CSSProperties}>
-                  <p className="speed"><i aria-hidden="true" />Across tickets, over hours</p>
-                  <h3>Remember what worked.</h3>
-                  <p>The Lead writes lessons after each ticket. A lesson goes live once approved or after helping twice, and is retired if it never helps.</p>
-                </li>
-                <li className="loop reveal" style={{ '--i': 2 } as CSSProperties}>
-                  <p className="speed"><i aria-hidden="true" />The factory itself, over days</p>
-                  <h3>Re-engineer the factory.</h3>
-                  <p>Scorers and metrics surface patterns; the improver opens a PR against prompts, skills, the blueprint or model choices. It merges only if a benchmark shows no drop in quality.</p>
-                </li>
-              </ol>
-            </div>
-            <figure className="orbits reveal" aria-labelledby="orbits-cap">
-              <svg viewBox="-220 -220 440 440" aria-hidden="true">
-                <circle r="200" className="ring r3" /><circle r="138" className="ring r2" /><circle r="78" className="ring r1" />
-                <g className="orbit o3"><circle cx="0" cy="-200" r="7" className="dot d3" /></g>
-                <g className="orbit o2"><circle cx="0" cy="-138" r="7" className="dot d2" /></g>
-                <g className="orbit o1"><circle cx="0" cy="-78" r="7" className="dot d1" /></g>
-                <rect x="-26" y="-18" width="52" height="36" rx="6" className="core" />
-                <text y="5" textAnchor="middle" className="core-t">ticket</text>
-                <text x="0" y="-86" textAnchor="middle" className="lbl">retry</text>
-                <text x="0" y="-146" textAnchor="middle" className="lbl">lessons</text>
-                <text x="0" y="-208" textAnchor="middle" className="lbl">improver PR</text>
-              </svg>
-              <figcaption id="orbits-cap">One lap each: the inner loop turns in minutes, the middle in hours, the outer in days.</figcaption>
-            </figure>
-          </div>
-        </section>
-
-        {/* ---------- past the pull request (Round 6) ---------- */}
-        <section className="section" id="lifecycle" aria-labelledby="lifecycle-title">
           <div className="wrap">
             <div className="head reveal">
-              <Label>Past the pull request</Label>
-              <h2 id="lifecycle-title">The same line, past the merge and beyond one&nbsp;ticket.</h2>
-              <p className="sub">It ships, watches and takes on bigger work, through the same gates.</p>
+              <Label>How it learns</Label>
+              <h2 id="learn-title">It learns at three speeds, and keeps going past the&nbsp;merge.</h2>
+              <p className="sub">Only the slowest loop changes the factory, and always through a pull request a person merges.</p>
             </div>
+            <ol className="loops">
+              {[
+                ['Within a ticket, in minutes', 'Fix this ticket.', 'When verification fails, only the failing evidence goes back to Dev, up to three times.'],
+                ['Across tickets, over hours', 'Remember what worked.', 'The Lead writes lessons after each ticket; a lesson goes live once it helps, and retires when it stops helping.'],
+                ['The factory itself, over days', 'Improve the factory.', 'Repeated low scores become an improver pull request, checked against a benchmark before anyone sees it.'],
+              ].map(([speed, h, p], i) => (
+                <li key={h} className="loop reveal" style={{ '--i': i } as CSSProperties}>
+                  <p className="speed"><i aria-hidden="true" />{speed}</p>
+                  <h3>{h}</h3>
+                  <p>{p}</p>
+                </li>
+              ))}
+            </ol>
+            <h3 className="sub-head reveal" id="lifecycle">Past the pull request</h3>
             <Lifecycle />
           </div>
         </section>
@@ -626,41 +595,6 @@ export default function App() {
           </div>
         </section>
 
-        {/* ---------- layers ---------- */}
-        <section className="section" aria-labelledby="layers-title">
-          <div className="wrap">
-            <div className="head reveal">
-              <Label>Architecture</Label>
-              <h2 id="layers-title">Seven layers, one repository. Change the repo and you change the&nbsp;factory.</h2>
-            </div>
-            <ol className="layers reveal">
-              {LAYERS.map(([n, t, d]) => <li key={n}><span className="n">{n}</span><span className="t">{t}</span><span className="d">{d}</span></li>)}
-            </ol>
-          </div>
-        </section>
-
-        {/* ---------- phases ---------- */}
-        <section className="section" aria-labelledby="phases-title">
-          <div className="wrap">
-            <div className="head reveal">
-              <Label>The build</Label>
-              <h2 id="phases-title">Twelve phases, each ending in something you can&nbsp;demo.</h2>
-              <p className="sub">About ten to eleven weeks for one engineer working with Claude Code, a rough estimate. Each bar is as long as its phase. Demo readiness (phase 6) runs last, so the demo can show the lifecycle phases.</p>
-            </div>
-            <ol className="phases reveal" aria-label="Build phases">
-              {PHASES.map(([n, days, t, x], i) => (
-                <li key={n} className="phase" style={{ '--days': days, '--i': i } as CSSProperties}>
-                  <span className="bar" aria-hidden="true" />
-                  <p className="ph"><span>Phase {n}</span><span>about {days} days</span></p>
-                  <h3>{t}</h3>
-                  <p>{x}</p>
-                </li>
-              ))}
-            </ol>
-            <p className="sr-only">In total, about {totalDays} working days.</p>
-          </div>
-        </section>
-
         {/* ---------- faq ---------- */}
         <section className="section" id="faq" aria-labelledby="faq-title">
           <div className="wrap faq">
@@ -674,6 +608,20 @@ export default function App() {
               {FAQ.map(([q, a]) => (
                 <details key={q}><summary>{q}</summary><p>{a}</p></details>
               ))}
+              <details>
+                <summary>How is it built?</summary>
+                <p>Seven layers in one repository. Change the repo and you change the factory.</p>
+                <ol className="faq-rows">
+                  {LAYERS.map(([n, t, d]) => <li key={n}><span className="n">{n}</span><b>{t}</b><span>{d}</span></li>)}
+                </ol>
+              </details>
+              <details>
+                <summary>How long does it take to build?</summary>
+                <p>About ten to eleven weeks for one engineer working with Claude Code, in twelve phases that each end in something you can demo. Demo readiness runs last.</p>
+                <ol className="faq-rows">
+                  {PHASES.map(([n, days, t]) => <li key={n}><span className="n">Phase {n}</span><b>{t}</b><span>about {days} days</span></li>)}
+                </ol>
+              </details>
             </div>
           </div>
         </section>
