@@ -7,9 +7,27 @@ import lineSvg from './console-line.svg?raw'
 import './console-shot.css'
 
 const DESIGN_W = 1440 // the console was captured at this width
-const CROP_H = 1140 // shown down to the line's first row and its sidings; the rest fades, like a device shot
+const CROP_H = 1010 // shown down to the line's first row and its sidings; the rest fades, like a device shot
 
-const NAV: [string, string?][] = [['The line'], ['Runs', '3'], ['Dashboard'], ['Scorers'], ['Benchmarks'], ['Definition']]
+// the console's own icons (factory/console-web/src/ui.tsx), 24px grid, stroke 1.5
+const ICON: Record<string, string> = {
+  line: 'M3 12h4l3-7 4 14 3-7h4',
+  runs: 'M4 6h16M4 12h16M4 18h10',
+  dashboard: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
+  scorers: 'M5 13l4 4L19 7',
+  benchmarks: 'M4 20l5-6 4 3 7-9M20 8V4h-4',
+  definition: 'M8 4H5v16h3M16 4h3v16h-3M10 9h4M10 15h4',
+  person: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c1.5-4 4.5-6 8-6s6.5 2 8 6',
+}
+function Icon({ name, size = 16 }: { name: string; size?: number }) {
+  return (
+    <svg className="icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={ICON[name]} />
+    </svg>
+  )
+}
+
+const NAV: [string, string, string?][] = [['The line', 'line'], ['Runs', 'runs', '3'], ['Dashboard', 'dashboard'], ['Scorers', 'scorers'], ['Benchmarks', 'benchmarks'], ['Definition', 'definition']]
 
 function Mark() {
   return (
@@ -83,8 +101,8 @@ export default function ConsoleShot() {
             <div className="top-in">
               <span className="brand"><Mark /><span className="word">Software Factory</span></span>
               <nav className="nav">
-                {NAV.map(([n, c], k) => (
-                  <a key={n} aria-current={k === 0 ? 'page' : undefined}>{n}{c && <span className="count">● {c}</span>}</a>
+                {NAV.map(([n, icon, c], k) => (
+                  <a key={n} aria-current={k === 0 ? 'page' : undefined}><Icon name={icon} />{n}{c && <span className="count"><Icon name="person" size={11} />{c}</span>}</a>
                 ))}
               </nav>
             </div>
@@ -103,7 +121,7 @@ export default function ConsoleShot() {
               <div className="stat lead"><div className="v">3</div><div className="k">Waiting on a person</div><div className="s">longest: FACT-4, 4 d</div><span className="btn person">Answer FACT-4</span></div>
               <div className="stat"><div className="v">6<small>of 7</small></div><div className="k">On the line</div><div className="s">the rest finished, or left it</div></div>
               <div className="stat"><div className="v">3</div><div className="k">Merged by people</div><div className="s">the factory never merges</div></div>
-              <div className="stat"><div className="v">$0.52</div><div className="k">Spent in all</div><div className="s">scorers and improver counted apart</div></div>
+              <div className="stat"><div className="v">$0.523</div><div className="k">Spent in all</div><div className="s">scorers and improver counted apart</div></div>
             </div>
             <Stage />
           </div>

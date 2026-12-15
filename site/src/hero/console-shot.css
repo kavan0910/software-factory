@@ -183,7 +183,7 @@
 
 /* ---- the frame around the shot (landing only) ---- */
 .cs { --page: 36px; --gap: 16px; --maxw: 99999px; font-family: var(--sans); color: var(--ink); font-size: 14px; line-height: 1.55; font-variant-numeric: tabular-nums; text-align: left; }
-.cs-window { transform-origin: 0 0; border-radius: 18px; overflow: hidden; background: var(--haze), var(--bg); background-repeat: no-repeat; box-shadow: 0 0 0 1px var(--hair-2), var(--shadow-float); pointer-events: none; user-select: none; }
+.cs-window { transform-origin: 0 0; border-radius: 16px; overflow: hidden; background: var(--haze), var(--bg); background-repeat: no-repeat; border: 1px solid var(--hair-2); pointer-events: none; user-select: none; }
 .cs .top { position: static; background: color-mix(in srgb, var(--bg) 82%, transparent); border-bottom: 1px solid var(--hair); }
 .cs .nav a { cursor: default; }
 .cs .card { position: relative; border: 1px solid var(--hair); border-radius: var(--r); }
@@ -196,7 +196,7 @@
 .cs-page { padding: 40px var(--page) var(--page); }
 .cs-kicker { display: flex; align-items: center; gap: 9px; margin: 0 0 14px; font: 400 13px var(--mono); color: var(--ink-2); }
 .cs-kicker i { width: 7px; height: 7px; border-radius: 50%; background: var(--pass); }
-.cs-h1 { margin: 0; font: 400 52px/1.05 var(--sans); letter-spacing: -0.045em; }
+.cs .cs-h1 { margin: 0; max-width: none; font: 400 44px/1.05 var(--sans); letter-spacing: -0.04em; } /* beats the hero's own h1 rule */
 .cs-sub { margin: 14px 0 28px; color: var(--ink-2); font-size: 15px; }
 .cs .ledger .btn { min-height: 34px; font-size: 13px; }
 .cs .map-card .map-head h2 { font: 500 15px var(--sans); letter-spacing: -0.01em; display: flex; align-items: baseline; gap: 10px; }
@@ -210,7 +210,7 @@
   .shot-wide { display: none; }
   .shot-narrow { display: block; }
   .shot-narrow .map-card { margin-top: 0; }
-  .shot-narrow .legend { display: none; }
+  .shot-narrow .legend, .shot-narrow .map-head h2 small { display: none; }
   .shot-narrow .map-scroll svg { width: 900px; height: auto; }
   .shot figcaption::after { content: " Scroll the line sideways."; }
 }
@@ -222,4 +222,4 @@
 .cs .btn { height: auto; min-height: 36px; padding: 0 14px; font: 500 13px var(--sans); text-transform: none; }
 .cs-actions { margin-left: auto; display: flex; gap: 8px; }
 .cs .legend { margin-left: auto; }
-.shot-wide { position: relative; overflow: hidden; -webkit-mask-image: linear-gradient(#000 82%, transparent); mask-image: linear-gradient(#000 82%, transparent); }
+.shot-wide { position: relative; overflow: hidden; -webkit-mask-image: linear-gradient(#000 76%, transparent); mask-image: linear-gradient(#000 76%, transparent); }
