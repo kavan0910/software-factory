@@ -2,8 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
-import "./styles.css";
-import App from "./App";
+import Root from "./Root";
 
 // Surfaces light up where the pointer is (hover-capable devices only; see .lit in styles.css).
 window.addEventListener("pointermove", (e) => {
@@ -17,7 +16,7 @@ window.addEventListener("pointermove", (e) => {
 
 // Regions that scroll sideways (wide tables on a phone) take keyboard focus, so they can be scrolled without a mouse.
 const focusScrollers = () =>
-  document.querySelectorAll<HTMLElement>(".table-wrap, .map-scroll, .tabs, .board-filter").forEach((el) => {
+  document.querySelectorAll<HTMLElement>(".shell :is(.table-wrap, .map-scroll, .tabs, .board-filter)").forEach((el) => {
     const scrollable = el.scrollWidth > el.clientWidth + 1;
     if (scrollable && !el.hasAttribute("tabindex")) el.setAttribute("tabindex", "0");
     el.toggleAttribute("data-overflow", scrollable);
@@ -31,13 +30,18 @@ const focusScrollers = () =>
 new MutationObserver(() => requestAnimationFrame(focusScrollers)).observe(document.getElementById("root")!, { childList: true, subtree: true });
 window.addEventListener("resize", focusScrollers);
 // The page nav says when more pages sit past its edge (it is links, so it never needs its own tab stop).
-const navFade = () => document.querySelectorAll<HTMLElement>(".nav").forEach((n) => n.toggleAttribute("data-overflow", n.scrollWidth > n.clientWidth + 1 && n.scrollLeft + n.clientWidth < n.scrollWidth - 2));
+const navFade = () => document.querySelectorAll<HTMLElement>("[data-shell] .nav").forEach((n) => n.toggleAttribute("data-overflow", n.scrollWidth > n.clientWidth + 1 && n.scrollLeft + n.clientWidth < n.scrollWidth - 2));
 new MutationObserver(() => requestAnimationFrame(navFade)).observe(document.getElementById("root")!, { childList: true, subtree: true });
 window.addEventListener("resize", navFade);
 document.addEventListener("scroll", (e) => { if ((e.target as HTMLElement).classList?.contains("nav")) navFade(); }, true);
 
+document.documentElement.classList.add("js");
+// film mode for the product video: ?film=floor hides the page chrome over the hero
+const film = new URLSearchParams(window.location.search).get("film");
+if (film) document.documentElement.classList.add("film", "film-" + film);
+
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <App />
+    <Root />
   </React.StrictMode>,
 );

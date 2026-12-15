@@ -402,9 +402,9 @@ Tickets resume where they were: every comment is posted idempotently, so nothing
 
 ---
 
-## 12. Rebuilding the console UI
+## 12. Rebuilding the app's UI
 
-The built console is checked in (`src/swfactory/console/static`), so running it needs no Node. To change it:
+The built app (overview and console) is checked in (`src/swfactory/console/static`), so running it needs no Node. To change it:
 
 ```bash
 cd console-web
@@ -412,6 +412,19 @@ npm ci
 npm run dev        # http://127.0.0.1:5173, proxies the API to 8787
 npm run build      # writes into ../src/swfactory/console/static
 ```
+
+### Opening it from your other devices (Tailscale)
+
+The console only answers on this machine. To reach it from your own tailnet, tell it the one address to accept and
+put `tailscale serve` in front (pick an HTTPS port that `tailscale serve status` does not already show):
+
+```bash
+uv run factory console --run --public-url https://<machine>.<tailnet>.ts.net:8446
+tailscale serve --bg --https=8446 http://127.0.0.1:8787
+```
+
+The console has no login: everyone who can open that address can start tickets, reply and approve. Never expose it
+with `tailscale funnel` or a public tunnel. To take it down: `tailscale serve --https=8446 off`.
 
 ---
 

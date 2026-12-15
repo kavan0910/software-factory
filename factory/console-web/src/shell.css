@@ -1,0 +1,56 @@
+/* The app's shell, loaded by BOTH the landing page (/) and the console (/console/): one header, one menu, one theme
+   control, and a slim second row for whatever belongs to the page you are on. Change it here and both change. */
+:root { --page: clamp(16px, 2.6vw, 56px); --maxw: 1560px; }
+@media (min-width: 1700px) { :root { --maxw: 1840px; } }
+@media (min-width: 2200px) { :root { --maxw: 2240px; } }
+
+/* Every rule is tied to [data-shell]: the landing page also draws a miniature of the console with the same class
+   names, and the shell must not reach into it. */
+
+/* The two pages cross over instead of reloading to a blank frame, with the header held still. */
+
+.top[data-shell] { position: sticky; top: 0; z-index: 40; background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(14px) saturate(1.3); -webkit-backdrop-filter: blur(14px) saturate(1.3); border-bottom: 1px solid var(--hair); }
+[data-shell] .top-in { view-transition-name: app-header; display: flex; align-items: center; gap: 24px; min-height: 60px; font-size: 14px; }
+[data-shell] .top-in, .status-strip[data-shell] { padding-inline: max(var(--page), calc((100% - var(--maxw)) / 2 + var(--page))); }
+[data-shell] .brand { display: flex; align-items: center; gap: 10px; font: 500 15px/1 var(--sans); letter-spacing: -0.02em; text-decoration: none; color: var(--ink); white-space: nowrap; }
+[data-shell] .brand .mark { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px; background: var(--ink); color: var(--on-ink); flex: none; }
+
+.top[data-shell] .nav { display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+.top[data-shell] .nav a { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 12px; border-radius: var(--r-s); font: 400 12.5px var(--mono); letter-spacing: -0.01em; text-decoration: none; white-space: nowrap; color: var(--ink-2); transition: background-color 160ms var(--ease), color 160ms var(--ease); }
+.top[data-shell] .nav a .icon { width: 15px; height: 15px; opacity: 0.8; }
+.top[data-shell] .nav a:hover { background: var(--surface-2); color: var(--ink); }
+.top[data-shell] .nav a:active { transform: scale(0.98); }
+/* .nav scrolls sideways, which clips anything drawn outside a link: keep the ring and focus outline inside. */
+.top[data-shell] .nav a[aria-current="page"] { background: var(--surface); color: var(--ink); box-shadow: inset 0 0 0 1px var(--hair-2); }
+.top[data-shell] .nav a:focus-visible { outline-offset: -2px; }
+.top[data-shell] .nav .count { display: inline-flex; align-items: center; gap: 3px; font: 500 11.5px var(--mono); color: var(--person-text); }
+[data-shell] .top-right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+
+.seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--hair); }
+.seg button { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 28px; padding: 0 10px; border-radius: 7px; font: 400 12px var(--mono); color: var(--ink-2); cursor: pointer; transition: background-color 160ms var(--ease), color 160ms var(--ease), box-shadow 160ms var(--ease); white-space: nowrap; }
+.seg button:hover { color: var(--ink); }
+.seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 0 0 1px var(--hair-2), var(--shadow); }
+.seg button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+.seg button .faint { color: var(--muted); }
+[data-shell] .top-right .seg button span { display: none; }
+
+/* the second row: the page's own controls */
+.status-strip[data-shell] { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-height: 53px; padding-block: 8px; border-bottom: 1px solid var(--hair); font-size: 13px; }
+.status-strip[data-shell] .actions { margin-left: auto; display: flex; gap: 8px; }
+
+@media (max-width: 1180px) {
+  [data-shell] .top-in { flex-wrap: wrap; padding-top: 10px; row-gap: 6px; }
+  .top[data-shell] .nav { order: 3; flex-basis: 100%; margin: 0 calc(var(--page) * -1); padding: 0 var(--page) 8px; }
+  .top[data-shell] .nav a { height: 40px; }
+}
+@media (max-width: 860px) {
+  .top[data-shell] { position: static; }
+  .top[data-shell] .nav { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
+  .seg button, .top[data-shell] .nav a { min-height: 44px; }
+}
+@media (max-width: 640px) { [data-shell] .brand .word { display: none; } }
+@media (prefers-reduced-transparency: reduce) { .top[data-shell] { background: var(--bg); backdrop-filter: none; -webkit-backdrop-filter: none; } }
+/* read out, not drawn: the waiting count's words */
+[data-shell] .sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* icons never shrink away when the row is tight */
+[data-shell] svg { flex: none; max-width: none; }

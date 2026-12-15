@@ -146,8 +146,8 @@ handed to the ticket's next agent as `operator_notes` and marked read; it never 
 handoff` parks a ticket in the global `handed-off` state with `.factory-handoff/HANDOFF.md` in its worktree (excluded
 from every commit). `factory resume --handoff` sends the person's changes to verify and their notes to the next
 agent. The console binds to 127.0.0.1, refuses writes without `X-Factory: 1` from its own origin, and serves files
-only from runs/ and the definition. Its UI is built from `console-web/` into `src/swfactory/console/static`, so
-running it needs no Node.
+only from runs/ and the definition. The overview (`/`) and the console (`/console/`) are one app, built from
+`console-web/` into `src/swfactory/console/static`, so running it needs no Node.
 
 ## Why `.nosync`
 
