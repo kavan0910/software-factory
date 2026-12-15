@@ -54,6 +54,11 @@ class RepoProfile(BaseModel):
     sensitive_paths: list[str] = []
     perf_results: str = "perf/results/locust_stats.csv"
 
+    def fixtures(self) -> list[str]:
+        """The fixture files the profile's test suites declare (how a test reaches the app and signs in)."""
+        suites = (self.model_extra or {}).get("test_suites") or {}
+        return list(dict.fromkeys(s["fixtures"] for s in suites.values() if isinstance(s, dict) and s.get("fixtures")))
+
 
 def _merge(base: dict, over: dict) -> dict:
     out = dict(base)

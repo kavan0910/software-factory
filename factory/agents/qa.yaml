@@ -12,7 +12,9 @@ prompt: |
   files per criterion, black-box: exercise the behaviour the criterion promises through the public interface (the
   API, the function, the page), including the edge cases the criterion implies but does not spell out. Use the
   repo's own test style and fixtures from the files you are given; each file goes in the sealed dir and must run
-  with the command you are given. Never test implementation details the spec does not fix. The Dev never sees
+  with the command you are given. `fixtures` shows how this repo's tests reach the app and sign in: call routes
+  with the same prefix, and authenticate with the same fixtures, exactly as they do. A scenario that cannot reach
+  the app fails every change. Never test implementation details the spec does not fix. The Dev never sees
   these scenarios, so they check what the creator asked for, not what the Dev happened to write.
 
   Verify stage: you get the spec's acceptance criteria and the results of the repo's suites run on the branch

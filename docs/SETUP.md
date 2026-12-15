@@ -205,7 +205,7 @@ To go live:
 harness:
   default: gemini
   allow_real_calls: true
-  max_output_tokens: 16384           # per Gemini call, so one reply can't blow a budget
+  max_output_tokens: 32768           # per Gemini call, so one reply can't blow a budget
   max_call_usd: 2                    # per Claude call (Agent SDK and claude -p)
 budget_usd: { soft: 15, hard: 30, daily: 100 }
 # soft/hard: per ticket (a warning, then that ticket stops as over-budget).
@@ -214,7 +214,7 @@ budget_usd: { soft: 15, hard: 30, daily: 100 }
 # `factory budget --daily N`, then `factory resume`. `factory budget KEY --add N` raises one over-budget ticket.
 ```
 
-For a first run, lower the budgets (for example `{ soft: 2, hard: 5, daily: 10 }`). A full small ticket on Gemini costs well under a dollar.
+For a first run, lower the daily cap (for example `{ soft: 15, hard: 30, daily: 10 }`; `soft` and `hard` must match the blueprint's `policies.budget_usd`, or `factory validate` rejects them). One small ticket on Gemini cost about $1.50 in a test run.
 
 Model tiers per agent are in `agents/*.yaml` (`model: opus | sonnet | haiku`); prices per tier are under `models:` (Claude) and `harness.gemini` (Gemini). Benchmarks (`factory bench`) are how you change them with evidence.
 
@@ -236,7 +236,7 @@ To run real models only inside the instance, add to `.factory-demo-1.nosync/over
 
 ```yaml
 harness: { default: gemini, allow_real_calls: true }
-budget_usd: { soft: 2, hard: 5 }
+budget_usd: { soft: 15, hard: 30, daily: 10 }
 ```
 
 In a second terminal (same `FACTORY_INSTANCE`):
@@ -337,6 +337,7 @@ All are off or on a stand-in by default. Turn them on in `factory.yaml`.
 | **Charters** (standing goals on a heartbeat) | `enabled: true` in `charters/<name>.yaml` | its objectives' signals (e.g. Sentry) |
 | **Recipes** (chores: dependency bump, lint autofix, docs sync, secret scan, API drift) | `enabled: true` in `automations/<name>.yaml`; run now with `factory recipe run <name>` | nothing extra |
 | **Hooks** (policy on transitions and edits) | `hooks:` in `factory.yaml` or `repos.<name>.hooks` | the hook scripts in `hooks/` |
+| **Formatters** (run on the Dev's changed files before verify) | `repos.<name>.format` in `factory.yaml`: path glob → command, `{files}` is the matches | the formatter the repo already uses |
 | **Red team** | `factory redteam run --plant idor-tasks` | Docker; staging runs on an internal network with no internet |
 | **Benchmarks** | `factory bench case FACT-2`, then `factory bench run implement-models` | merged tickets; real calls for real quality numbers |
 

@@ -139,6 +139,11 @@ def run_agent(
             return out, raw.usage
         if budgeted and spent >= hard:
             raise OverBudget(ticket, spent, hard)
+        if isinstance(raw.output, dict) and raw.output.get("_finish") == "MAX_TOKENS":
+            # The same call would be cut off again: don't pay for a second one.
+            raise AgentOutputInvalid(
+                f"{role}/{stage} was cut off at the output limit; raise harness.max_output_tokens in factory.yaml"
+            )
     raise AgentOutputInvalid(f"{role}/{stage} returned output that does not match {schema_name}: {last_error}")
 
 

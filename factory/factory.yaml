@@ -98,6 +98,8 @@ repos:
     url: https://github.com/kavan0910/pilot-tasktracker
     profile: .factory/profile.yaml   # read from the repo itself
     default_branch: main
+    format:
+      "backend/*.py": uv run --project backend ruff format {files}
     hooks:
       - name: migration-needs-tpm-note
         desc: A change that touches a database migration needs a TPM note (rollout, backfill, rollback).

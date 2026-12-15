@@ -69,6 +69,7 @@ FIXTURE_FILES = {
         "  perf: 'true'\n"
         "sensitive_paths: [calc/secret.py]\n"
         "sealed:\n  dir: tests/sealed\n  command: python3 -m unittest -q {path}\n"
+        "test_suites:\n  unit: { fixtures: tests/test_calc.py }\n"
         "release:\n  start: python3 server.py {port}\n  health: /health\n"
         "  traffic: ['/api/add?a=2&b=3', '/api/sub?a=5&b=3', '/api/div?a=1&b=0', '/api/div?a=8&b=2']\n"
     ),

@@ -12,6 +12,8 @@ import contextlib
 import json
 import posixpath
 import re
+import shlex
+from fnmatch import fnmatch
 from pathlib import Path
 
 from . import artifacts as A
@@ -130,6 +132,28 @@ class BuildHandlers:
         d.mkdir(parents=True, exist_ok=True)
         return d
 
+    def base_files(self, t, path: Path, rels: list[str]) -> dict[str, str]:
+        """Files as the ticket's base commit has them (reviewed code, not what an agent has since edited)."""
+        base = self.ticket(t.key).flags["profile_base"]  # re-read: ensure_workspace pins it after `t` was loaded
+        out = {}
+        for rel in rels:
+            try:
+                out[rel] = _git(path, "show", f"{base}:{rel}")[:MAX_FILE_CHARS]
+            except Exception:  # a profile that names a file the branch does not have: QA goes without it
+                db.event(self.con, t.key, "fixture_missing", self.clock(), file=rel)
+        return out
+
+    def format_changed(self, t, path: Path, changed: list[str]) -> None:
+        """Run the repo's formatters on the files this turn changed, so layout never costs a rework loop. Only those
+        files are passed: a repo-wide format would rewrite paths the sensitive-path gate and edit hooks never saw.
+        A formatter that fails is recorded and left to lint."""
+        for pattern, cmd in self.repo_spec(t).format.items():
+            files = [f for f in changed if fnmatch(f, pattern) and (path / f).is_file()]
+            if not files:
+                continue
+            run = self.runner.run(t.key, cmd.replace("{files}", shlex.join(files)), self.f.spec.runner.timeout_s)
+            db.event(self.con, t.key, "format", self.clock(), ok=run.ok, pattern=pattern, files=len(files))
+
     def rework(self, t, evidence: list[dict], why: str) -> None:
         """A failed loop: back to implement with only the failing evidence, or a draft PR after the limit."""
         loops = t.flags.get("rework", 0) + 1
@@ -165,6 +189,7 @@ class BuildHandlers:
                 "spec": spec,
                 "patterns": patterns,
                 "files": files,
+                "fixtures": self.base_files(t, path, profile.fixtures()),
                 "sealed_dir": profile.sealed.dir,
                 "run_with": profile.sealed.command,
             },
@@ -303,6 +328,7 @@ class BuildHandlers:
             changed = Workspace.apply(
                 path, change.edits, profile.sensitive_paths, allow_sensitive=plan.touches_sensitive, reserved=reserved
             )
+            self.format_changed(t, path, changed)
         except SensitivePathError as e:
             # Not a Dev mistake: the plan missed a sensitive file. Back to the Lead with it, then a person approves.
             db.event(self.con, t.key, "edit_rejected", self.clock(), error=str(e), sensitive=e.paths)

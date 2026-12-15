@@ -160,7 +160,7 @@ class GeminiHarness:
         timeout_s: float = 600,
         retries: int = 4,
         client=None,
-        max_output_tokens: int = 16384,
+        max_output_tokens: int = 32768,
     ):
         self.allow, self.models, self.service = allow_real_calls, models, keychain_service
         self.timeout, self.retries, self._client = timeout_s, retries, client

@@ -53,7 +53,7 @@ uv run factory release exercise --plant bad-summary   # a canary drill on Docker
 uv run factory release                    # releases (canary results) and incidents (MTTR)
 uv run factory hooks                      # declared hooks, recent runs, tickets a hook is holding
 uv run factory hooks note FACT-4 "Migrate first; no backfill; drop the column to roll back"   # TPM note + retry
-uv run pytest                             # 237 tests
+uv run pytest                             # 240 tests
 ```
 
 `factory pause | resume [KEY] | stop`, `factory hold STATE... [--release]` (stop the line at a state, for step-by-step demos), `factory trust show | set USER L0|L1|L2`,

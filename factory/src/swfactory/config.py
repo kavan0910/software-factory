@@ -130,7 +130,7 @@ class HarnessSpec(Strict):
     allow_real_calls: bool = False
     fake_scripts: str | None = None  # folder of scripted outputs for the fake model (demo and benchmark seeds)
     gemini: dict[str, ModelSpec] = {}  # tier (opus / sonnet / haiku) -> the Gemini model and price used for it
-    max_output_tokens: int = Field(16384, ge=1024, le=65536)  # per Gemini call, so one reply can't blow a budget
+    max_output_tokens: int = Field(32768, ge=1024, le=65536)  # per Gemini call, so one reply can't blow a budget
     max_call_usd: float = Field(2.0, gt=0, le=30)  # per Claude call (Agent SDK and claude -p) (COST-1)
 
 
@@ -271,6 +271,8 @@ class RepoSpec(Strict):
     profile: str = ".factory/profile.yaml"
     default_branch: str = "main"
     hooks: list[HookSpec] = []
+    # Path glob -> formatter command, run in the sandbox on the Dev's changed files that match; "{files}" is them.
+    format: dict[str, str] = {}
     # Besides the ticket's creator, who may /approve a spec or /approve-plan a plan on this repo (tracker user ids).
     approvers: list[str] = []
 
