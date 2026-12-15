@@ -777,7 +777,7 @@ def cmd_mcp(args) -> int:  # pragma: no cover - stdio loop
 def cmd_console(args) -> int:  # pragma: no cover - server loop
     from .console.app import serve
 
-    serve(_root(args), port=args.port, run=args.run, step_delay=args.step_delay)
+    serve(_root(args), port=args.port, run=args.run, step_delay=args.step_delay, public_url=args.public_url)
     return 0
 
 
@@ -1018,6 +1018,7 @@ def main(argv: list[str] | None = None) -> int:
     co.add_argument("--port", type=int, default=8787)
     co.add_argument("--run", action="store_true", help="also run the line (the one runner) in this process")
     co.add_argument("--step-delay", type=float, default=0, help="seconds between state changes (demo pacing)")
+    co.add_argument("--public-url", help="also answer at this https address (tailscale serve); it has no login")
     co.set_defaults(fn=cmd_console)
 
     args = p.parse_args(argv)

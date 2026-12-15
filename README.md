@@ -42,18 +42,15 @@ Requirements: macOS 14+ or Linux, 16 GB RAM, Docker, `uv`, `git` and `gh`. The f
 | `docs/software-factory-competitive.html` | Competitive review and the gaps adopted into Round 6. |
 | `docs/software-factory-grill.html` | The original grilling session that shaped the plan. |
 | `docs/history/` | Earlier versions of the plan and the competitive review. |
-| `site/` | The landing page (Vite, React 18, TypeScript, three.js, GSAP). |
 | `video/` | The demo film (Remotion). Rendered cuts are in `video/out/`. |
 | `skills/agent-ready/` | A Claude Code skill that indexes a repo for agents (TOON index under `.factory/index/`). |
 | `factory/` | The factory engine (Python 3.12): factory-as-code definition, blueprint engine, tracker, harness, clarify loop, trust gate, sandbox. All phases built (0–11); see `factory/README.md`, and `docs/SETUP.md` to run it. The pilot app lives in the private `kavan0910/pilot-tasktracker` repo. |
 
-## Landing page
+## The app
 
-```bash
-cd site
-npm install
-npm run dev        # or: npm run build && npm run preview
-```
+The overview page and the console are one React app in `factory/console-web/`, served by `factory console` on one port
+(the overview at `/`, the console at `/console/`). It is built into the Python package, so running it needs no Node.
+To change it, see `docs/SETUP.md` §12.
 
 ## Demo video
 

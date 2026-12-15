@@ -1,97 +1,36 @@
 import { useEffect, useRef, useState } from "react";
-import { flushSync } from "react-dom";
-import { LineState, post, useLine } from "./api";
+import { LineState, post } from "./api";
 import { Blueprint } from "./pages/Blueprint";
 import { Runs } from "./pages/Runs";
 import { Dashboard } from "./pages/Dashboard";
 import { Scorers } from "./pages/Scorers";
 import { Benchmarks } from "./pages/Benchmarks";
 import { Definition } from "./pages/Definition";
-import { ENTERING, Icon, type IconName } from "./ui";
+import { ENTERING, Icon } from "./ui";
+import { Header } from "./header";
+import { PAGES, type Page } from "./routes";
+import type { Theme } from "./theme";
 
-export type Page = "blueprint" | "runs" | "dashboard" | "scorers" | "benchmarks" | "definition";
+export type { Page };
 export type Go = (page: Page, ticket?: string) => void;
 
-const PAGES: { id: Page; name: string; icon: IconName }[] = [
-  { id: "blueprint", name: "The line", icon: "line" },
-  { id: "runs", name: "Runs", icon: "runs" },
-  { id: "dashboard", name: "Dashboard", icon: "dashboard" },
-  { id: "scorers", name: "Scorers", icon: "scorers" },
-  { id: "benchmarks", name: "Benchmarks", icon: "benchmarks" },
-  { id: "definition", name: "Definition", icon: "definition" },
-];
+let entered = false; // the entrance plays once, not every time someone comes back from the overview
 
-function parseHash(): { page: Page; ticket?: string } {
-  const [p, t] = window.location.hash.replace(/^#\/?/, "").split("/");
-  const page = (PAGES.find((x) => x.id === p)?.id ?? "blueprint") as Page;
-  return { page, ticket: t ? decodeURIComponent(t) : undefined };
-}
+type Props = {
+  page: Page;
+  ticket?: string;
+  state: LineState | null;
+  error: string | null;
+  theme: Theme;
+  setTheme: (t: Theme) => void;
+};
 
-type Theme = "dark" | "light" | "auto";
-function useTheme() {
-  const [theme, setTheme] = useState<Theme>(() => {
-    try {
-      return (localStorage.getItem("theme") as Theme) || "light";
-    } catch {
-      return "light";
-    }
-  });
-  useEffect(() => {
-    const mq = window.matchMedia("(prefers-color-scheme: light)");
-    const apply = () => {
-      const t = theme === "auto" ? (mq.matches ? "light" : "dark") : theme;
-      document.documentElement.dataset.theme = t;
-      document.querySelector('meta[name="color-scheme"]')?.setAttribute("content", t);
-    };
-    apply();
-    try {
-      localStorage.setItem("theme", theme);
-    } catch {
-      /* private mode */
-    }
-    mq.addEventListener("change", apply);
-    return () => mq.removeEventListener("change", apply);
-  }, [theme]);
-  // The choice is shared with the landing page: follow it when another tab changes it, or on coming Back to this page.
-  useEffect(() => {
-    const sync = () => {
-      try {
-        setTheme((localStorage.getItem("theme") as Theme) || "light");
-      } catch {
-        /* private mode */
-      }
-    };
-    window.addEventListener("storage", sync);
-    window.addEventListener("pageshow", sync);
-    return () => {
-      window.removeEventListener("storage", sync);
-      window.removeEventListener("pageshow", sync);
-    };
-  }, []);
-  return [theme, setTheme] as const;
-}
-
-export default function App() {
-  const [{ page, ticket }, setRoute] = useState(parseHash);
-  const { state, error } = useLine();
+export default function App({ page, ticket, state, error, theme, setTheme }: Props) {
   const [toast, setToast] = useState<string | null>(null);
-  const [theme, setTheme] = useTheme();
-  const [entering, setEntering] = useState(ENTERING);
+  const [entering, setEntering] = useState(() => ENTERING && !entered);
   const startRef = useRef<HTMLDialogElement>(null);
-  const navRef = useRef<HTMLElement>(null);
 
-  useEffect(() => {
-    // Page changes cross-fade (View Transitions where the browser has them); the entrance never replays.
-    const on = () => {
-      const next = parseHash();
-      const doc = document as Document & { startViewTransition?: (cb: () => void) => void };
-      if (doc.startViewTransition && !window.matchMedia("(prefers-reduced-motion: reduce)").matches)
-        doc.startViewTransition(() => flushSync(() => setRoute(next)));
-      else setRoute(next);
-    };
-    window.addEventListener("hashchange", on);
-    return () => window.removeEventListener("hashchange", on);
-  }, []);
+  useEffect(() => () => { entered = true; }, []);
   useEffect(() => {
     if (!entering) return;
     const id = window.setTimeout(() => setEntering(false), 2400);
@@ -103,10 +42,6 @@ export default function App() {
     return () => window.clearTimeout(id);
   }, [toast]);
   useEffect(() => {
-    // On a phone the nav scrolls sideways: keep the current page in view.
-    const cur = navRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
-    const nav = navRef.current;
-    if (cur && nav && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = cur.offsetLeft - (nav.clientWidth - cur.offsetWidth) / 2;
     window.scrollTo({ top: 0 });
   }, [page]);
 
@@ -122,42 +57,7 @@ export default function App() {
   return (
     <div className={`shell${entering ? " entering" : ""}`}>
       <a className="skip" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById("main")?.focus(); }}>Skip to content</a>
-      <header className="top" data-shell>
-        <div className="top-in">
-          <a className="brand" href="/" aria-label="Software Factory, overview">
-            <span className="mark" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 20 20">
-                <path d="M2 14h4.5L10 6l3.5 8H18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-                <circle cx="10" cy="5.5" r="2.4" fill="var(--person)" />
-              </svg>
-            </span>
-            <span className="word">Software Factory</span>
-          </a>
-          <nav className="nav" ref={navRef} aria-label="Pages">
-            <a href="/"><Icon name="home" size={16} />Overview</a>
-            {PAGES.map((p) => (
-              <a key={p.id} href={`#/${p.id}`} aria-current={p.id === page ? "page" : undefined}>
-                <Icon name={p.icon} size={16} />
-                {p.name}
-                {p.id === "runs" && waiting > 0 && (
-                  <span className="count" title={`${waiting} ${waiting === 1 ? "ticket waits" : "tickets wait"} on a person`}>
-                    <Icon name="person" size={11} />{waiting}<span className="sr"> waiting on a person</span>
-                  </span>
-                )}
-              </a>
-            ))}
-          </nav>
-          <div className="top-right">
-            <div className="seg" role="group" aria-label="Theme">
-              {([["light", "sun", "Day"], ["dark", "moon", "Night"], ["auto", "auto", "System"]] as const).map(([t, icon, name]) => (
-                <button key={t} type="button" aria-pressed={theme === t} onClick={() => setTheme(t)} aria-label={`${name} theme`} title={`${name} theme`}>
-                  <Icon name={icon} size={14} /><span>{name}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      </header>
+      <Header current={page} waiting={waiting} theme={theme} setTheme={setTheme} />
       <div className="status-strip" data-shell>
         <div className="row status-row" role="status" aria-live="polite">
           <Runner state={state} error={error} />

@@ -4,6 +4,10 @@ Tailscale and ngrok. Writes need the `X-Factory: 1` header and a same-origin (or
 the browser can't POST to it. Files are served only from inside runs/ and the definition folders.
 
     factory console [--port 8787] [--run]      # --run: this process is also the one runner
+    factory console --public-url https://machine.tailnet.ts.net    # also answer behind `tailscale serve`
+
+The console has no login. `--public-url` lets everyone who can reach that address operate the factory, so use it only
+for an address private to you (a tailnet, never a public tunnel).
 """
 
 from __future__ import annotations
@@ -14,6 +18,7 @@ import threading
 import time
 from collections import deque
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
@@ -27,8 +32,7 @@ from ..hooks import runs as hook_runs
 from ..missions import view as mission_view
 from ..service import Operator
 
-STATIC = Path(__file__).parent / "static"  # the console (console-web build), served at /console/
-SITE = Path(__file__).parent / "site"  # the landing page (site/ build), served at /: one app, one port
+STATIC = Path(__file__).parent / "static"  # the app (console-web build): overview at /, console at /console/
 DEFINITION_DIRS = ("agents", "skills", "stages", "tools", "scorers", "benchmarks/suites", "benchmarks/variants")
 HIDDEN_FLAGS = {"answers", "unanswered", "unanswered_assumed"}  # shown elsewhere, or large
 MAX_TEXT = 400_000
@@ -120,7 +124,15 @@ class AnswerBody(BaseModel):
     text: str
 
 
-def create_app(root: str | Path = ".", port: int = 8787) -> FastAPI:
+def _public(url: str) -> tuple[str, str]:
+    """(origin, host) of the one outside address the console may also answer to, e.g. a `tailscale serve` URL."""
+    u = urlsplit(url)
+    if u.scheme != "https" or not u.hostname or u.path not in ("", "/") or u.query or u.fragment or "*" in u.netloc:
+        raise ValueError(f"--public-url must look like https://machine.tailnet.ts.net[:port], not {url!r}")
+    return f"https://{u.netloc.lower().removesuffix(':443')}", u.hostname
+
+
+def create_app(root: str | Path = ".", port: int = 8787, public_url: str | None = None) -> FastAPI:
     f = load_factory(root)
     con = db.connect(f.path(f.spec.paths.state_db))
     ops = Operator(f, con=con)
@@ -138,7 +150,13 @@ def create_app(root: str | Path = ".", port: int = 8787) -> FastAPI:
     # "testserver" is Starlette's TestClient host; nothing on a network can send it to a loopback-bound server.
     from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+    hosts = ["127.0.0.1", "localhost", "testserver"]
+    if public_url:
+        origin, host = _public(public_url)
+        allowed_origins.add(origin)
+        hosts.append(host)
+
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
 
     import secrets
 
@@ -623,7 +641,7 @@ def create_app(root: str | Path = ".", port: int = 8787) -> FastAPI:
 
     # ------------------------------------------------------------------ the UI
 
-    # One app on one port: the landing page at /, the console at /console/, its API at /api/.
+    # One app on one port: a single page that shows the overview at / and the console at /console/; its API at /api/.
     def _file(base: Path, path: str):
         p = (base / path).resolve()
         return p if path and p.is_file() and base.resolve() in p.parents else None
@@ -633,8 +651,8 @@ def create_app(root: str | Path = ".", port: int = 8787) -> FastAPI:
         # console used to live at /); their assets have hashed names and can be cached as usual.
         return FileResponse(p, headers={"Cache-Control": "no-cache"} if p.suffix == ".html" else None)
 
-    if STATIC.exists() and (STATIC / "index.html").exists():
-        app.mount("/console/assets", StaticFiles(directory=STATIC / "assets"), name="console-assets")
+    if (STATIC / "index.html").exists():
+        app.mount("/assets", StaticFiles(directory=STATIC / "assets"), name="assets")
 
         @app.get("/console")
         def console_bare():
@@ -644,26 +662,24 @@ def create_app(root: str | Path = ".", port: int = 8787) -> FastAPI:
         def console_spa(path: str):
             return _send(_file(STATIC, path) or STATIC / "index.html")
 
-    if SITE.exists() and (SITE / "index.html").exists():
-        if (SITE / "assets").exists():
-            app.mount("/assets", StaticFiles(directory=SITE / "assets"), name="site-assets")
-
         @app.get("/{path:path}")
         def site(path: str):
-            hit = _file(SITE, path)
-            if hit:
+            if hit := _file(STATIC, path):
                 return _send(hit)
-            if path in ("", "index.html"):
-                return _send(SITE / "index.html")
+            if path == "":
+                return _send(STATIC / "index.html")
             raise HTTPException(404, "not found")
 
     return app
 
 
-def serve(root: str | Path = ".", port: int = 8787, run: bool = False, step_delay: float | None = None) -> None:
+def serve(
+    root: str | Path = ".", port: int = 8787, run: bool = False, step_delay: float | None = None,
+    public_url: str | None = None,
+) -> None:
     import uvicorn
 
-    app = create_app(root, port)
+    app = create_app(root, port, public_url)
     if run:
         from ..cli import run_loop
         from ..harness import make_harness
