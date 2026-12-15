@@ -10,7 +10,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, recordVideo: { dir: out, size: { width: 1440, height: 900 } } });
   const page = await ctx.newPage();
-  const go = async (hash, ms = 4000) => { await page.goto(`${base}/#/${hash}`); await sleep(ms); };
+  const go = async (hash, ms = 4000) => { await page.goto(`${base}/console/#/${hash}`); await sleep(ms); };
   const tab = async (name, ms = 3000) => { const t = page.getByRole("tab", { name: new RegExp(`^${name}`) }); if (await t.count()) { await t.first().click(); await sleep(ms); } };
   const state = async () => (await (await fetch(`${base}/api/tickets/${ticket}`)).json()).state;
   const end = Date.now() + Number(minutes) * 60_000;

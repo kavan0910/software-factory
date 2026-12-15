@@ -5,8 +5,8 @@ import Lifecycle from './sections/Lifecycle'
 
 type Theme = 'light' | 'dark'
 
-// The console runs on the operator's own machine (`factory console --run`, port 8787 by default).
-const CONSOLE_URL = 'http://127.0.0.1:8787/'
+// The console is served by the same app, beside this page: one server, one port (`factory console --run`).
+const CONSOLE_URL = './console/'
 
 const NAV = [
   { href: '#blueprint', label: 'The blueprint' },
@@ -278,7 +278,7 @@ export default function App() {
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z" /></svg>
             )}
           </button>
-          <a className="btn btn-primary btn-sm nav-cta" href={CONSOLE_URL} title="The console runs on your machine: factory console --run">Open the console</a>
+          <a className="btn btn-primary btn-sm nav-cta" href={CONSOLE_URL}>Open the console</a>
           <button className="icon-btn menu-btn" type="button" aria-controls="nav-links" aria-expanded={menu} aria-label={menu ? 'Close menu' : 'Open menu'} onClick={() => setMenu(m => !m)}>
             <span className="bars" aria-hidden="true"><span /><span /><span /></span>
           </button>
@@ -296,7 +296,7 @@ export default function App() {
               </h1>
               <p className="lede">A team of AI agents that clarifies, builds, tests and reports on every ticket. You watch every ticket at its station in the console, and the line stops for a person at <a className="gate-link" href="#gates">the gates that matter</a>.</p>
               <div className="actions">
-                <a className="btn btn-primary" href={CONSOLE_URL} title="The console runs on your machine: factory console --run">Open the console<Arrow /></a>
+                <a className="btn btn-primary" href={CONSOLE_URL}>Open the console<Arrow /></a>
                 <a className="btn btn-ghost" href="#blueprint">Follow a ticket</a>
               </div>
             </div>
@@ -634,7 +634,7 @@ export default function App() {
                 <div>
                   <h2 id="final-title" className="reveal">Follow one ticket from Jira to a reviewed pull&nbsp;request.</h2>
                   <div className="actions reveal">
-                    <a className="btn btn-primary" href={CONSOLE_URL} title="The console runs on your machine: factory console --run">Open the console<Arrow /></a>
+                    <a className="btn btn-primary" href={CONSOLE_URL}>Open the console<Arrow /></a>
                     <a className="btn btn-ghost" href="./plan.html">Read the build plan</a>
                   </div>
                 </div>

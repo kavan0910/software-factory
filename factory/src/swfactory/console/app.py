@@ -16,7 +16,7 @@ from collections import deque
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -27,7 +27,8 @@ from ..hooks import runs as hook_runs
 from ..missions import view as mission_view
 from ..service import Operator
 
-STATIC = Path(__file__).parent / "static"
+STATIC = Path(__file__).parent / "static"  # the console (console-web build), served at /console/
+SITE = Path(__file__).parent / "site"  # the landing page (site/ build), served at /: one app, one port
 DEFINITION_DIRS = ("agents", "skills", "stages", "tools", "scorers", "benchmarks/suites", "benchmarks/variants")
 HIDDEN_FLAGS = {"answers", "unanswered", "unanswered_assumed"}  # shown elsewhere, or large
 MAX_TEXT = 400_000
@@ -622,15 +623,39 @@ def create_app(root: str | Path = ".", port: int = 8787) -> FastAPI:
 
     # ------------------------------------------------------------------ the UI
 
+    # One app on one port: the landing page at /, the console at /console/, its API at /api/.
+    def _file(base: Path, path: str):
+        p = (base / path).resolve()
+        return p if path and p.is_file() and base.resolve() in p.parents else None
+
+    def _send(p: Path):
+        # Pages are revalidated on every visit, so a browser never keeps showing an old page after an update (the
+        # console used to live at /); their assets have hashed names and can be cached as usual.
+        return FileResponse(p, headers={"Cache-Control": "no-cache"} if p.suffix == ".html" else None)
+
     if STATIC.exists() and (STATIC / "index.html").exists():
-        app.mount("/assets", StaticFiles(directory=STATIC / "assets"), name="assets")
+        app.mount("/console/assets", StaticFiles(directory=STATIC / "assets"), name="console-assets")
+
+        @app.get("/console")
+        def console_bare():
+            return RedirectResponse("/console/", status_code=308)
+
+        @app.get("/console/{path:path}")
+        def console_spa(path: str):
+            return _send(_file(STATIC, path) or STATIC / "index.html")
+
+    if SITE.exists() and (SITE / "index.html").exists():
+        if (SITE / "assets").exists():
+            app.mount("/assets", StaticFiles(directory=SITE / "assets"), name="site-assets")
 
         @app.get("/{path:path}")
-        def spa(path: str):
-            p = (STATIC / path).resolve()
-            if path and p.is_file() and STATIC.resolve() in p.parents:
-                return FileResponse(p)
-            return FileResponse(STATIC / "index.html")
+        def site(path: str):
+            hit = _file(SITE, path)
+            if hit:
+                return _send(hit)
+            if path in ("", "index.html"):
+                return _send(SITE / "index.html")
+            raise HTTPException(404, "not found")
 
     return app
 
@@ -661,7 +686,10 @@ def serve(root: str | Path = ".", port: int = 8787, run: bool = False, step_dela
         threading.Thread(
             target=run_loop, args=(orch, f.spec.tracker.poll_minutes * 60, stopping, logline), daemon=True
         ).start()
-    print(f"Software Factory console: http://127.0.0.1:{port}  (runner {'in this process' if run else 'separate'})")
+    print(
+        f"Software Factory: http://127.0.0.1:{port}/  ·  console: http://127.0.0.1:{port}/console/"
+        f"  (runner {'in this process' if run else 'separate'})"
+    )
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning", access_log=False)
 
 

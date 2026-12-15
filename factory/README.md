@@ -38,7 +38,7 @@ uv run factory metrics                    # cost per merged PR, revert rate, cyc
 uv run factory improve --dry-run          # what the improver would change, from failing scores
 uv run factory bench case FACT-2          # a merged ticket becomes a benchmark case
 uv run factory bench run implement-models # replay; writes the cost vs quality scatter
-uv run factory console --run              # http://127.0.0.1:8787, and this process is the runner
+uv run factory console --run              # http://127.0.0.1:8787/ (landing) and /console/; this process is the runner
 uv run factory start --title "Export tasks as CSV" --reporter alice
 uv run factory steer FACT-4 "Keep the columns in list order"
 uv run factory handoff FACT-4             # then: factory resume FACT-4 --handoff
