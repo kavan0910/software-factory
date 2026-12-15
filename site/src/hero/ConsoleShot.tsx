@@ -11,6 +11,7 @@ const CROP_H = 1010 // shown down to the line's first row and its sidings; the r
 
 // the console's own icons (factory/console-web/src/ui.tsx), 24px grid, stroke 1.5
 const ICON: Record<string, string> = {
+  home: 'M4 11l8-7 8 7M6 10v10h12V10',
   line: 'M3 12h4l3-7 4 14 3-7h4',
   runs: 'M4 6h16M4 12h16M4 18h10',
   dashboard: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
@@ -27,7 +28,7 @@ function Icon({ name, size = 16 }: { name: string; size?: number }) {
   )
 }
 
-const NAV: [string, string, string?][] = [['The line', 'line'], ['Runs', 'runs', '3'], ['Dashboard', 'dashboard'], ['Scorers', 'scorers'], ['Benchmarks', 'benchmarks'], ['Definition', 'definition']]
+const NAV: [string, string, string?][] = [['Overview', 'home'], ['The line', 'line'], ['Runs', 'runs', '3'], ['Dashboard', 'dashboard'], ['Scorers', 'scorers'], ['Benchmarks', 'benchmarks'], ['Definition', 'definition']]
 
 function Mark() {
   return (
@@ -102,7 +103,7 @@ export default function ConsoleShot() {
               <span className="brand"><Mark /><span className="word">Software Factory</span></span>
               <nav className="nav">
                 {NAV.map(([n, icon, c], k) => (
-                  <a key={n} aria-current={k === 0 ? 'page' : undefined}><Icon name={icon} />{n}{c && <span className="count"><Icon name="person" size={11} />{c}</span>}</a>
+                  <a key={n} aria-current={k === 1 ? 'page' : undefined}><Icon name={icon} />{n}{c && <span className="count"><Icon name="person" size={11} />{c}</span>}</a>
                 ))}
               </nav>
             </div>

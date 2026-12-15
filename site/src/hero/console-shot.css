@@ -20,7 +20,7 @@
 .cs .plate {
   display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: var(--r-xs);
   font: 500 11.5px/1 var(--mono); letter-spacing: 0.01em; white-space: nowrap;
-  background: var(--stage); color: var(--stage-ink); border: 1px solid var(--stage);
+  background: var(--stage); color: var(--stage-ink); border: 1px solid var(--hair-2);
 }
 .cs .plate.person { color: var(--stage-person); border-color: var(--stage-person); }
 .cs .plate.done { background: transparent; color: var(--ink-2); border-color: var(--hair-2); }
@@ -65,15 +65,15 @@
 .cs .stat.lead .k::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--person); margin-right: 8px; vertical-align: 1px; }
 .cs .stat.lead .btn { justify-self: start; margin-top: 16px; }
 .cs .ledger.paper .stat .v { font-size: clamp(30px, 2.5vw, 48px); }
-.cs .map-card { padding: 0; overflow: hidden; background: var(--stage); color: var(--stage-ink); border-color: var(--stage); border-radius: 16px; margin-top: var(--gap); }
+.cs .map-card { padding: 0; overflow: hidden; background: var(--stage); color: var(--stage-ink); border-color: var(--hair); box-shadow: var(--shadow); border-radius: 16px; margin-top: var(--gap); }
 :root[data-theme="dark"] .cs .map-card { border-color: var(--hair-2); }
-.cs .map-card::before { 
+:root[data-theme="dark"] .cs .map-card::before { 
   content: ""; position: absolute; inset: 0; pointer-events: none;
   background:
     radial-gradient(900px 420px at 78% 0%, rgba(255, 255, 255, 0.07), transparent 70%),
     radial-gradient(700px 360px at 12% 100%, rgba(240, 113, 49, 0.06), transparent 70%);
 }
-.cs .map-card::after { 
+:root[data-theme="dark"] .cs .map-card::after { 
   content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0.35; mix-blend-mode: overlay;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .5 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
 }
@@ -98,7 +98,7 @@
 .cs .line-map .station.person .ring { stroke: var(--stage-person); stroke-width: 2; }
 .cs .line-map .station.unbuilt .ring { stroke: var(--stage-muted); stroke-dasharray: 2 3; }
 .cs .line-map .station.terminal .ring { fill: var(--stage-ink); }
-.cs .line-map .station .halo { fill: rgba(255, 255, 255, 0.06); }
+.cs .line-map .station .halo { fill: color-mix(in srgb, var(--stage-ink) 6%, transparent); }
 .cs .line-map .station.person .halo { fill: rgba(240, 113, 49, 0.16); animation: cs-breathe 3.2s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
 @keyframes cs-breathe { 0%, 100% { opacity: 0.55; transform: scale(0.9); } 50% { opacity: 1; transform: scale(1.12); } }
 .cs .line-map .station text, .cs .line-map .row-label {
@@ -223,3 +223,10 @@
 .cs-actions { margin-left: auto; display: flex; gap: 8px; }
 .cs .legend { margin-left: auto; }
 .shot-wide { position: relative; overflow: hidden; -webkit-mask-image: linear-gradient(#000 76%, transparent); mask-image: linear-gradient(#000 76%, transparent); }
+
+/* The miniature console follows the theme as the real one does. Scoped to it: the page's own dark blocks
+   (the closing card, the lamps) use the same token names and stay dark. */
+:root:not([data-theme="dark"]) .shot {
+  --stage: #ffffff; --stage-2: #f2f1ef; --stage-ink: #0b0b0a; --stage-muted: #69655f;
+  --stage-hair: rgba(11, 11, 10, 0.12); --stage-track: #d8d5d0; --stage-person: #b84a0c;
+}

@@ -3,10 +3,21 @@ import ConsoleShot from './hero/ConsoleShot'
 import Clarify from './sections/Clarify'
 import Lifecycle from './sections/Lifecycle'
 
-type Theme = 'light' | 'dark'
+type Theme = 'light' | 'dark' | 'auto'
 
 // The console is served by the same app, beside this page: one server, one port (`factory console --run`).
 const CONSOLE_URL = './console/'
+
+// The app's menu, as the console has it: this page is "Overview".
+const PAGES = [
+  ['./', 'Overview', 'M4 11l8-7 8 7M6 10v10h12V10'],
+  ['./console/#/blueprint', 'The line', 'M3 12h4l3-7 4 14 3-7h4'],
+  ['./console/#/runs', 'Runs', 'M4 6h16M4 12h16M4 18h10'],
+  ['./console/#/dashboard', 'Dashboard', 'M4 20V10M10 20V4M16 20v-7M22 20H2'],
+  ['./console/#/scorers', 'Scorers', 'M5 13l4 4L19 7'],
+  ['./console/#/benchmarks', 'Benchmarks', 'M4 20l5-6 4 3 7-9M20 8V4h-4'],
+  ['./console/#/definition', 'Definition', 'M8 4H5v16h3M16 4h3v16h-3M10 9h4M10 15h4'],
+] as const
 
 const NAV = [
   { href: '#blueprint', label: 'The blueprint' },
@@ -111,23 +122,50 @@ function useMedia(q: string): boolean {
   return m
 }
 
-function useTheme(): [Theme, () => void] {
-  const [t, setT] = useState<Theme>(() => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'))
-  const toggle = () => {
-    const next: Theme = t === 'dark' ? 'light' : 'dark'
+// The same Day / Night / System choice as the console, saved under the same key.
+function useTheme(): [Theme, (next: Theme) => void] {
+  const read = (): Theme => {
+    try { const s = localStorage.getItem('theme'); if (s === 'dark' || s === 'auto') return s } catch { /* private window */ }
+    return 'light'
+  }
+  const [pref, setPref] = useState<Theme>(read)
+  const paint = (p: Theme) => {
+    const dark = p === 'dark' || (p === 'auto' && !matchMedia('(prefers-color-scheme: light)').matches)
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+    window.dispatchEvent(new Event('sf-theme'))
+  }
+  const choose = (next: Theme) => {
     const apply = () => {
-      document.documentElement.dataset.theme = next
-      try { localStorage.setItem('sf-theme-v2', next) } catch { /* private window */ }
-      setT(next)
-      window.dispatchEvent(new Event('sf-theme'))
+      try { localStorage.setItem('theme', next) } catch { /* private window */ }
+      setPref(next)
+      paint(next)
     }
     // the page changes like a light switch, not a fade of every token
     const d = document as Document & { startViewTransition?: (cb: () => void) => unknown }
     if (d.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) d.startViewTransition(apply)
     else apply()
   }
-  return [t, toggle]
+  // Follow the choice made in the console (another tab, or coming Back here) and the system, when it is "System".
+  useEffect(() => {
+    const sync = () => { const p = read(); setPref(p); paint(p) }
+    const mq = matchMedia('(prefers-color-scheme: light)')
+    window.addEventListener('storage', sync)
+    window.addEventListener('pageshow', sync)
+    mq.addEventListener('change', sync)
+    return () => {
+      window.removeEventListener('storage', sync)
+      window.removeEventListener('pageshow', sync)
+      mq.removeEventListener('change', sync)
+    }
+  }, [])
+  return [pref, choose]
 }
+
+const THEMES = [
+  ['light', 'Day', <><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></>],
+  ['dark', 'Night', <path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z" />],
+  ['auto', 'System', <><rect x="3" y="4" width="18" height="13" rx="2" /><path d="M8 21h8M12 17v4" /></>],
+] as const
 
 function Mark({ size = 18 }: { size?: number }) {
   // the console's mark: the line rising to a station, and the person who acts there (orange)
@@ -150,10 +188,8 @@ function Label({ children, person }: { children: string; person?: boolean }) {
 }
 
 export default function App() {
-  const [theme, toggleTheme] = useTheme()
+  const [theme, setTheme] = useTheme()
   const narrow = useMedia('(max-width: 640px)')
-  const [menu, setMenu] = useState(false)
-  const [scrolled, setScrolled] = useState(false)
   const [current, setCurrent] = useState('')
 
   // ---------- the blueprint walk: scroll moves a ticket through the declared states ----------
@@ -203,7 +239,7 @@ export default function App() {
       const line = innerHeight * 0.4
       let id = ''
       for (const el of els) { const r = el.getBoundingClientRect(); if (r.top <= line && r.bottom > line) id = el.id }
-      setCurrent(id); setScrolled(scrollY > 12)
+      setCurrent(id)
     }
     const on = () => { if (!raf) raf = requestAnimationFrame(tick) }
     tick()
@@ -244,46 +280,41 @@ export default function App() {
     return () => { removeEventListener('scroll', on); removeEventListener('resize', on) }
   }, [])
 
-  // mobile menu: lock scroll, close on Escape, link and resize
-  useEffect(() => {
-    document.documentElement.classList.toggle('menu-open', menu)
-    document.body.style.overflow = menu ? 'hidden' : ''
-    if (!menu) return
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setMenu(false)
-    const rs = () => innerWidth > 960 && setMenu(false)
-    addEventListener('keydown', esc); addEventListener('resize', rs)
-    return () => { removeEventListener('keydown', esc); removeEventListener('resize', rs) }
-  }, [menu])
 
   const statement = 'An agent you can’t inspect is a liability. A factory is a system you can measure, steer and improve.'
   const st = STATES[bpAt]
 
   return (
     <>
-      <header className="nav" data-scrolled={scrolled || undefined}>
-        <a className="wordmark" href="#top" aria-label="Software Factory, back to top"><Mark />Software Factory</a>
-        <nav aria-label="Primary" className="nav-main">
-          <ul className="nav-links" id="nav-links">
-            {NAV.map((n, i) => (
-              <li key={n.href}><a href={n.href} aria-current={current === n.href.slice(1) ? 'true' : undefined} style={{ '--i': i } as CSSProperties} onClick={() => setMenu(false)}>{n.label}</a></li>
+      {/* the app's header: the same as the console's (console-web/src/shell.css) */}
+      <header className="top" data-shell>
+        <div className="top-in">
+          <a className="brand" href="#top" aria-label="Software Factory, back to top"><Mark /><span className="word">Software Factory</span></a>
+          <nav className="nav" aria-label="Pages">
+            {PAGES.map(([href, name, d]) => (
+              <a key={name} href={href} aria-current={href === './' ? 'page' : undefined}>
+                <svg className="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
+                {name}
+              </a>
             ))}
-            <li className="menu-cta" style={{ '--i': NAV.length } as CSSProperties}><a className="btn btn-primary" href={CONSOLE_URL}>Open the console</a></li>
-          </ul>
-        </nav>
-        <div className="nav-actions">
-          <button className="icon-btn" type="button" onClick={toggleTheme} aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}>
-            {theme === 'dark' ? (
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></svg>
-            ) : (
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z" /></svg>
-            )}
-          </button>
-          <a className="btn btn-primary btn-sm nav-cta" href={CONSOLE_URL}>Open the console</a>
-          <button className="icon-btn menu-btn" type="button" aria-controls="nav-links" aria-expanded={menu} aria-label={menu ? 'Close menu' : 'Open menu'} onClick={() => setMenu(m => !m)}>
-            <span className="bars" aria-hidden="true"><span /><span /><span /></span>
-          </button>
+          </nav>
+          <div className="top-right">
+            <div className="seg" role="group" aria-label="Theme">
+              {THEMES.map(([t, name, icon]) => (
+                <button key={t} type="button" aria-pressed={theme === t} onClick={() => setTheme(t)} aria-label={`${name} theme`} title={`${name} theme`}>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{icon}</svg>
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       </header>
+      {/* this page's own row, where the console shows its runner status */}
+      <nav className="status-strip section-strip" data-shell aria-label="On this page">
+        {NAV.map((n) => (
+          <a key={n.href} href={n.href} aria-current={current === n.href.slice(1) ? 'true' : undefined}>{n.label}</a>
+        ))}
+      </nav>
 
       <main id="main">
         {/* ---------- hero: one ticket becoming a reviewed PR, worked by the agents ---------- */}

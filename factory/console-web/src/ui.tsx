@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
    from their last value, and the charts. */
 
 const ICONS = {
+  home: "M4 11l8-7 8 7M6 10v10h12V10",
   line: "M3 12h4l3-7 4 14 3-7h4",
   runs: "M4 6h16M4 12h16M4 18h10",
   dashboard: "M4 20V10M10 20V4M16 20v-7M22 20H2",

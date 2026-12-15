@@ -52,6 +52,22 @@ function useTheme() {
     mq.addEventListener("change", apply);
     return () => mq.removeEventListener("change", apply);
   }, [theme]);
+  // The choice is shared with the landing page: follow it when another tab changes it, or on coming Back to this page.
+  useEffect(() => {
+    const sync = () => {
+      try {
+        setTheme((localStorage.getItem("theme") as Theme) || "light");
+      } catch {
+        /* private mode */
+      }
+    };
+    window.addEventListener("storage", sync);
+    window.addEventListener("pageshow", sync);
+    return () => {
+      window.removeEventListener("storage", sync);
+      window.removeEventListener("pageshow", sync);
+    };
+  }, []);
   return [theme, setTheme] as const;
 }
 
@@ -106,9 +122,9 @@ export default function App() {
   return (
     <div className={`shell${entering ? " entering" : ""}`}>
       <a className="skip" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById("main")?.focus(); }}>Skip to content</a>
-      <header className="top">
+      <header className="top" data-shell>
         <div className="top-in">
-          <a className="brand" href="#/blueprint" aria-label="Software Factory console, the line">
+          <a className="brand" href="/" aria-label="Software Factory, overview">
             <span className="mark" aria-hidden="true">
               <svg width="18" height="18" viewBox="0 0 20 20">
                 <path d="M2 14h4.5L10 6l3.5 8H18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
@@ -118,6 +134,7 @@ export default function App() {
             <span className="word">Software Factory</span>
           </a>
           <nav className="nav" ref={navRef} aria-label="Pages">
+            <a href="/"><Icon name="home" size={16} />Overview</a>
             {PAGES.map((p) => (
               <a key={p.id} href={`#/${p.id}`} aria-current={p.id === page ? "page" : undefined}>
                 <Icon name={p.icon} size={16} />
@@ -140,30 +157,30 @@ export default function App() {
             </div>
           </div>
         </div>
-        <div className="status-strip">
-          <div className="row status-row" role="status" aria-live="polite">
-            <Runner state={state} error={error} />
-            {state && <LineChip state={state} />}
-            {state?.held.length ? <HoldChip held={state.held} onDone={setToast} /> : null}
-            {state && !state.runner.alive && (
-              <span className="stopped">
-                <Icon name="terminal" size={14} />Nothing moves until the runner starts: <code>factory run</code> or <code>factory console --run</code>
-              </span>
-            )}
-            {state && state.harness === "fake" && (
-              <span className="chip quiet" title="Real model calls are off; outputs are scripted and priced at real rates">Scripted model</span>
-            )}
-          </div>
-          <div className="actions">
-            <LineToggle state={state} onDone={setToast} />
-            <button className={`btn small${waiting || error ? "" : " primary"}`} onClick={start} disabled={!!error}
-              title={error ? "The console can't reach the factory" : waiting ? `${waiting} tickets wait on a person first` : undefined}>
-              <Icon name="plus" size={16} />
-              Start a ticket
-            </button>
-          </div>
-        </div>
       </header>
+      <div className="status-strip" data-shell>
+        <div className="row status-row" role="status" aria-live="polite">
+          <Runner state={state} error={error} />
+          {state && <LineChip state={state} />}
+          {state?.held.length ? <HoldChip held={state.held} onDone={setToast} /> : null}
+          {state && !state.runner.alive && (
+            <span className="stopped">
+              <Icon name="terminal" size={14} />Nothing moves until the runner starts: <code>factory run</code> or <code>factory console --run</code>
+            </span>
+          )}
+          {state && state.harness === "fake" && (
+            <span className="chip quiet" title="Real model calls are off; outputs are scripted and priced at real rates">Scripted model</span>
+          )}
+        </div>
+        <div className="actions">
+          <LineToggle state={state} onDone={setToast} />
+          <button className={`btn small${waiting || error ? "" : " primary"}`} onClick={start} disabled={!!error}
+            title={error ? "The console can't reach the factory" : waiting ? `${waiting} tickets wait on a person first` : undefined}>
+            <Icon name="plus" size={16} />
+            Start a ticket
+          </button>
+        </div>
+      </div>
       <main className="content" id="main" tabIndex={-1} aria-label={current.name}>
         {page === "blueprint" && <Blueprint version={v} go={go} now={state?.now} live={live} paused={state?.line === "paused"} start={start} />}
         {page === "runs" && <Runs version={v} go={go} selected={ticket} toast={setToast} now={state?.now} start={start} />}

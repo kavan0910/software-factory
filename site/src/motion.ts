@@ -15,7 +15,7 @@ export function startMotion(): () => void {
   if (calm) return () => {}
 
   // smooth scroll, one clock with GSAP (libraries.md)
-  const lenis = new Lenis({ autoRaf: false, anchors: { offset: -88 } })
+  const lenis = new Lenis({ autoRaf: false, anchors: { offset: matchMedia('(max-width: 860px)').matches ? 0 : matchMedia('(max-width: 1180px)').matches ? -101 : -113 } })
   lenis.on('scroll', ScrollTrigger.update)
   const tick = (t: number) => lenis.raf(t * 1000)
   gsap.ticker.add(tick); gsap.ticker.lagSmoothing(0)
