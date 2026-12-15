@@ -2,10 +2,10 @@
    The same family as the product's site: Geist for words, Geist Mono for labels and figures, warm neutrals,
    1px hairlines, soft corners, and one signal colour.
    Colour meanings (each has one job, in both themes):
-     --work    the factory at work: ink. The line, its stations and its tickets are ink (light on the dark stage).
+     --work    the factory at work: ink. The line, its stations and its tickets are ink (dark on light, light on dark).
      --person  a person acts here: a human gate, a ticket waiting on someone. The only colour on the screen.
      --pass / --fail  check results, always beside a word or an icon
-   Richness is spent once: the line itself, drawn on a dark stage panel, with one light that travels it while the
+   Richness is spent once: the line itself, drawn on its own stage panel, with one light that travels it while the
    runner ticks. Everything else is still, light and quiet. */
 
 :root, :root[data-theme="light"] {
@@ -33,14 +33,18 @@
   --lit: rgba(11, 11, 10, 0.035);
   --shadow: 0 1px 2px rgba(11, 11, 10, 0.04), 0 8px 24px -12px rgba(11, 11, 10, 0.08);
   --shadow-float: 0 24px 48px -16px rgba(11, 11, 10, 0.22), 0 2px 6px rgba(11, 11, 10, 0.06);
-  /* the stage: the one dark panel the line is drawn on */
-  --stage: #121211;
-  --stage-2: #1b1b19;
-  --stage-ink: #efede9;
-  --stage-muted: #a29e97;
-  --stage-hair: rgba(255, 255, 255, 0.08);
-  --stage-track: #3d3b38;
-  --stage-person: #f07131;
+  /* the stage: the panel the line is drawn on. It follows the theme. */
+  --stage: #ffffff;
+  --stage-2: #f2f1ef;
+  --stage-ink: #0b0b0a;
+  --stage-muted: #69655f;
+  --stage-hair: rgba(11, 11, 10, 0.12);
+  --stage-track: #d8d5d0;
+  --stage-person: #b84a0c;
+  --stage-halo: rgba(11, 11, 10, 0.06);
+  --stage-hover: #e9e7e4;
+  --stage-arrive: #dcdad5;
+  --plate-edge: var(--hair-2);
   --haze: radial-gradient(1200px 520px at 70% -260px, rgba(11, 11, 10, 0.05), transparent 70%);
 }
 :root[data-theme="dark"] {
@@ -75,6 +79,10 @@
   --stage-hair: rgba(255, 255, 255, 0.07);
   --stage-track: #3b3936;
   --stage-person: #f26a24;
+  --stage-halo: rgba(255, 255, 255, 0.06);
+  --stage-hover: #3a3a36;
+  --stage-arrive: #3a3935;
+  --plate-edge: var(--stage);
   --haze: radial-gradient(1200px 520px at 70% -260px, rgba(242, 106, 36, 0.06), transparent 70%);
 }
 
@@ -132,7 +140,9 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .nav a .icon { width: 15px; height: 15px; opacity: 0.8; }
 .nav a:hover { background: var(--surface-2); color: var(--ink); }
 .nav a:active { transform: scale(0.98); }
-.nav a[aria-current="page"] { background: var(--surface); color: var(--ink); box-shadow: 0 0 0 1px var(--hair-2), var(--shadow); }
+/* .nav scrolls sideways, which clips anything drawn outside a link: keep the ring and focus outline inside. */
+.nav a[aria-current="page"] { background: var(--surface); color: var(--ink); box-shadow: inset 0 0 0 1px var(--hair-2); }
+.nav a:focus-visible { outline-offset: -2px; }
 .nav .count { display: inline-flex; align-items: center; gap: 3px; font: 500 11.5px var(--mono); color: var(--person-text); }
 .top-right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
 .status-strip { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px var(--page); border-top: 1px solid var(--hair); font-size: 13px; }
@@ -174,7 +184,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .plate {
   display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: var(--r-xs);
   font: 500 11.5px/1 var(--mono); letter-spacing: 0.01em; white-space: nowrap;
-  background: var(--stage); color: var(--stage-ink); border: 1px solid var(--stage);
+  background: var(--stage); color: var(--stage-ink); border: 1px solid var(--plate-edge);
 }
 .plate.person { color: var(--stage-person); border-color: var(--stage-person); }
 .plate.done { background: transparent; color: var(--ink-2); border-color: var(--hair-2); }
@@ -304,15 +314,15 @@ pre.block.code { white-space: pre; overflow-wrap: normal; }
 
 /* ---------------------------------------------------------------- the line, on its stage */
 
-.map-card { padding: 0; overflow: hidden; background: var(--stage); color: var(--stage-ink); border-color: var(--stage); border-radius: 16px; margin-top: var(--gap); }
+.map-card { padding: 0; overflow: hidden; background: var(--stage); color: var(--stage-ink); border-color: var(--hair); box-shadow: var(--shadow); border-radius: 16px; margin-top: var(--gap); }
 :root[data-theme="dark"] .map-card { border-color: var(--hair-2); }
-.map-card::before { /* soft light in the panel, like a lit factory floor seen from above */
+:root[data-theme="dark"] .map-card::before { /* soft light in the panel, like a lit factory floor seen from above */
   content: ""; position: absolute; inset: 0; pointer-events: none;
   background:
     radial-gradient(900px 420px at 78% 0%, rgba(255, 255, 255, 0.07), transparent 70%),
     radial-gradient(700px 360px at 12% 100%, rgba(240, 113, 49, 0.06), transparent 70%);
 }
-.map-card::after { /* fine grain, so the dark panel reads as a material, not a flat fill */
+:root[data-theme="dark"] .map-card::after { /* fine grain, so the dark panel reads as a material, not a flat fill */
   content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0.35; mix-blend-mode: overlay;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .5 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
 }
@@ -338,7 +348,7 @@ pre.block.code { white-space: pre; overflow-wrap: normal; }
 .line-map .station.person .ring { stroke: var(--stage-person); stroke-width: 2; }
 .line-map .station.unbuilt .ring { stroke: var(--stage-muted); stroke-dasharray: 2 3; }
 .line-map .station.terminal .ring { fill: var(--stage-ink); }
-.line-map .station .halo { fill: rgba(255, 255, 255, 0.06); }
+.line-map .station .halo { fill: var(--stage-halo); }
 .line-map .station.person .halo { fill: rgba(240, 113, 49, 0.16); animation: breathe 3.2s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
 @keyframes breathe { 0%, 100% { opacity: 0.55; transform: scale(0.9); } 50% { opacity: 1; transform: scale(1.12); } }
 .line-map .station text, .line-map .row-label {
@@ -364,7 +374,7 @@ pre.block.code { white-space: pre; overflow-wrap: normal; }
 .line-map .token.person text { fill: var(--stage-person); }
 .line-map .token.paused { opacity: 0.6; }
 .line-map .token.paused rect { stroke: var(--stage-muted); }
-.line-map .token:hover rect { fill: #2a2a27; stroke: rgba(255, 255, 255, 0.3); }
+.line-map .token:hover rect { fill: var(--stage-hover); stroke: var(--stage-muted); }
 .line-map .token.person:hover rect { stroke: var(--stage-person); fill: rgba(240, 113, 49, 0.12); }
 .line-map .token .extra { fill: var(--stage-muted); }
 .line-map .token.more { cursor: default; transition: transform 320ms var(--ease) 420ms, opacity 320ms var(--ease) 420ms; }
@@ -373,11 +383,17 @@ pre.block.code { white-space: pre; overflow-wrap: normal; }
 .line-map .token:focus-visible { outline: none; }
 .line-map .token:focus-visible rect { stroke: var(--stage-ink); stroke-width: 2; }
 .line-map .token.arrived rect { animation: settle 1.4s var(--ease) 800ms both; }
-@keyframes settle { from { fill: #3a3935; } to { fill: var(--stage-2); } }
+@keyframes settle { from { fill: var(--stage-arrive); } to { fill: var(--stage-2); } }
 
 /* The entrance (once per session): words rise out of a soft blur, the line draws, stations light in order. */
 .entering .line-map .station { animation: rise 420ms var(--ease) both; animation-delay: calc(260ms + var(--o, 0) * 50ms); }
 .entering .line-map .token-in { animation: drop 520ms var(--ease) both; animation-delay: calc(900ms + var(--o, 0) * 50ms); }
+/* A drop on water: one ring leaves the plate and fades, then the surface rests.
+   Only tickets still in play have it; paused and finished tickets are still. */
+.line-map .token rect.ripple { fill: none !important; /* hover and focus colour the plate, never the rings */ stroke: var(--stage-ink); stroke-width: 2; vector-effect: non-scaling-stroke; opacity: 0; pointer-events: none;
+  transform-box: fill-box; transform-origin: center; animation: ripple 2.2s cubic-bezier(0.2, 0.6, 0.35, 1) infinite; }
+.line-map .token.person rect.ripple { stroke: var(--stage-person); }
+@keyframes ripple { 0% { transform: scale(1); opacity: 0.9; } 70%, 100% { transform: scale(var(--sx), var(--sy)); opacity: 0; } }
 @keyframes rise { from { opacity: 0; } to { opacity: 1; } }
 @keyframes drop { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
 .entering .reveal { animation: reveal 720ms var(--ease) both; animation-delay: calc(var(--d, 0) * 60ms); }
@@ -698,9 +714,9 @@ details[open] > summary::before { transform: rotate(45deg); }
 .stat.lead .v { font-size: clamp(44px, 4vw, 80px); }
 
 /* Tokens answer the pointer and the keyboard plainly on the dark stage. */
-.line-map .token:hover rect { fill: #33332f; stroke: var(--stage-ink); }
+.line-map .token:hover rect { fill: var(--stage-hover); stroke: var(--stage-ink); }
 .line-map .token:focus-visible rect { stroke: var(--stage-ink); stroke-width: 2.5; }
-.line-map .token:focus-visible { filter: drop-shadow(0 0 0 #fff) drop-shadow(0 0 6px rgba(255, 255, 255, 0.35)); }
+.line-map .token:focus-visible { filter: drop-shadow(0 0 6px var(--stage-hair)); }
 
 /* The route opens on the current station and fades at its scroll edges. */
 .route { -webkit-mask-image: linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 24px), transparent); padding-inline: 12px; }
@@ -762,7 +778,7 @@ form.row > input[type="text"], form.row > .btn { min-height: 40px; }
   .counts span { font-size: 10.5px; }
 }
 
-.line-map .token:hover rect { fill: #3a3a36; stroke: var(--stage-ink); }
+.line-map .token:hover rect { fill: var(--stage-hover); stroke: var(--stage-ink); }
 
 /* A run's reply is the panel's main action: ink-filled, dimmed until there is something to send. */
 .yours .btn.person:not(:disabled) .icon { color: var(--person); }

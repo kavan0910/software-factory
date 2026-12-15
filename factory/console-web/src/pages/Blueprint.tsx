@@ -415,6 +415,11 @@ function LineMap({ bp, geo, W, go, fresh, live }: { bp: BP; geo: ReturnType<type
             <title>{`${t.key}: ${t.title}`}</title>
             <g className="token-in" style={{ ["--o" as string]: t.o }}>
               <rect className="hit" x={-4} y={-9} width={w + 8} height={44} fill="transparent" />
+              {/* water-drop ring: the plate's own border travels out and fades. Drawn first, so the plate covers it. */}
+              {!t.paused && !bp.states[t.state]?.terminal && (
+                <rect className="ripple" width={w} height={TOKEN_H} rx={6} aria-hidden="true"
+                  style={{ ["--sx" as string]: (w + 52) / w, ["--sy" as string]: (TOKEN_H + 36) / TOKEN_H }} />
+              )}
               <rect width={w} height={TOKEN_H} rx={6} />
               <text x={TOKEN_W / 2} y={17.5} textAnchor="middle">{t.key}</text>
               {t.extra ? <text className="extra" x={TOKEN_W + 12} y={17.5} textAnchor="middle">+{t.extra}</text> : null}

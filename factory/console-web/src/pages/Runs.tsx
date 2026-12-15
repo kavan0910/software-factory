@@ -36,7 +36,7 @@ const YOUR_MOVE: Record<string, { title: string; how: string; command?: string }
   "awaiting-mission-approval": { title: "Approve the mission", how: "The ticket is too big for one pull request, so it was split into milestones (below). Approve them, or reply to revise.", command: "/approve-mission" },
   "awaiting-review": { title: "Review the pull request", how: "Review it where it lives. Requested changes come back to the Dev; merging is yours alone." },
   blocked: { title: "Unblock it", how: "Nobody replied in time, so the ticket stopped. Reply in the thread and it picks up where it left off." },
-  escalated: { title: "Decide what happens next", how: "The factory hit something it shouldn't decide alone. Read the latest comment, then steer or reply." },
+  escalated: { title: "Decide what happens next", how: "The factory stopped here. A reply or a note does not restart it: read the latest comment, then run `factory resume <ticket> --here` to carry on where it stopped, or `factory resume <ticket>` to start again from clarify." },
   "over-budget": { title: "Raise the budget or stop", how: "The ticket reached its hard budget. Steer it with a narrower plan, or leave it stopped." },
   "handed-off": { title: "It is in your session", how: "The ticket was handed to a person's own Claude Code session. Hand it back when you're done." },
 };
