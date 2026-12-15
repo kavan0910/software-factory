@@ -583,11 +583,3 @@ h3 { font-size: clamp(18px, 1.3vw, 22px); line-height: 1.25; letter-spacing: -0.
 .faq-rows b { font-weight: 500; }
 .faq-rows span:last-child { color: var(--text-2); }
 @media (max-width: 640px) { .faq-rows li { grid-template-columns: 64px minmax(0, 1fr); } .faq-rows span:last-child { grid-column: 2; } }
-
-/* shown when "Open the console" finds no console running: the console's own toast, one quiet sentence */
-.console-note { position: fixed; z-index: 60; left: 50%; bottom: 24px; transform: translateX(-50%); width: min(560px, calc(100% - 32px)); display: flex; align-items: flex-start; gap: 12px; padding: 14px 10px 14px 18px; border-radius: var(--r); background: var(--surface); box-shadow: 0 0 0 1px var(--hair-2), var(--shadow-float); font-size: 14.5px; color: var(--ink-2); }
-.console-note b { font-weight: 500; color: var(--ink); }
-.console-note code { color: var(--ink); white-space: nowrap; }
-.console-note .icon-btn { flex: none; margin-top: -8px; }
-@media (prefers-reduced-motion: no-preference) { .console-note { animation: note-in 280ms var(--ease) both; } }
-@keyframes note-in { from { opacity: 0; transform: translate(-50%, 8px); } }

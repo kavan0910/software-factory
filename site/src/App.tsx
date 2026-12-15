@@ -1,31 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import ConsoleShot from './hero/ConsoleShot'
 import Clarify from './sections/Clarify'
 import Lifecycle from './sections/Lifecycle'
 
 type Theme = 'light' | 'dark'
 
-// The console runs on the operator's own machine: the real line on 8787 (`factory console --run`), a demo instance
-// usually on 8788. "Open the console" opens whichever is running, and says how to start one when neither is.
-const CONSOLE_URL = 'http://127.0.0.1:8787/'
-const CONSOLE_URLS = ['http://127.0.0.1:8787/', 'http://127.0.0.1:8788/']
-
-async function findConsole(): Promise<string | null> {
-  for (const url of CONSOLE_URLS) {
-    const ctl = new AbortController()
-    const timer = setTimeout(() => ctl.abort(), 900)
-    try {
-      // an opaque no-cors request still fails fast when nothing listens on the port, which is all we need to know
-      await fetch(url, { mode: 'no-cors', cache: 'no-store', signal: ctl.signal })
-      return url
-    } catch {
-      /* not running here; try the next */
-    } finally {
-      clearTimeout(timer)
-    }
-  }
-  return null
-}
+// The console is served by the same app, beside this page: one server, one port (`factory console --run`).
+const CONSOLE_URL = './console/'
 
 const NAV = [
   { href: '#blueprint', label: 'The blueprint' },
@@ -170,15 +151,6 @@ function Label({ children, person }: { children: string; person?: boolean }) {
 
 export default function App() {
   const [theme, toggleTheme] = useTheme()
-  const [noConsole, setNoConsole] = useState(false)
-  const openConsole = async (e: MouseEvent<HTMLAnchorElement>) => {
-    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return // let the browser handle new-tab clicks
-    e.preventDefault()
-    setMenu(false)
-    const url = await findConsole()
-    if (url) window.location.assign(url)
-    else setNoConsole(true)
-  }
   const narrow = useMedia('(max-width: 640px)')
   const [menu, setMenu] = useState(false)
   const [scrolled, setScrolled] = useState(false)
@@ -295,7 +267,7 @@ export default function App() {
             {NAV.map((n, i) => (
               <li key={n.href}><a href={n.href} aria-current={current === n.href.slice(1) ? 'true' : undefined} style={{ '--i': i } as CSSProperties} onClick={() => setMenu(false)}>{n.label}</a></li>
             ))}
-            <li className="menu-cta" style={{ '--i': NAV.length } as CSSProperties}><a className="btn btn-primary" href={CONSOLE_URL} onClick={openConsole}>Open the console</a></li>
+            <li className="menu-cta" style={{ '--i': NAV.length } as CSSProperties}><a className="btn btn-primary" href={CONSOLE_URL}>Open the console</a></li>
           </ul>
         </nav>
         <div className="nav-actions">
@@ -306,7 +278,7 @@ export default function App() {
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z" /></svg>
             )}
           </button>
-          <a className="btn btn-primary btn-sm nav-cta" href={CONSOLE_URL} onClick={openConsole} title="The console runs on your machine: factory console --run">Open the console</a>
+          <a className="btn btn-primary btn-sm nav-cta" href={CONSOLE_URL}>Open the console</a>
           <button className="icon-btn menu-btn" type="button" aria-controls="nav-links" aria-expanded={menu} aria-label={menu ? 'Close menu' : 'Open menu'} onClick={() => setMenu(m => !m)}>
             <span className="bars" aria-hidden="true"><span /><span /><span /></span>
           </button>
@@ -324,7 +296,7 @@ export default function App() {
               </h1>
               <p className="lede">A team of AI agents that clarifies, builds, tests and reports on every ticket. You watch every ticket at its station in the console, and the line stops for a person at <a className="gate-link" href="#gates">the gates that matter</a>.</p>
               <div className="actions">
-                <a className="btn btn-primary" href={CONSOLE_URL} onClick={openConsole} title="The console runs on your machine: factory console --run">Open the console<Arrow /></a>
+                <a className="btn btn-primary" href={CONSOLE_URL}>Open the console<Arrow /></a>
                 <a className="btn btn-ghost" href="#blueprint">Follow a ticket</a>
               </div>
             </div>
@@ -662,7 +634,7 @@ export default function App() {
                 <div>
                   <h2 id="final-title" className="reveal">Follow one ticket from Jira to a reviewed pull&nbsp;request.</h2>
                   <div className="actions reveal">
-                    <a className="btn btn-primary" href={CONSOLE_URL} onClick={openConsole} title="The console runs on your machine: factory console --run">Open the console<Arrow /></a>
+                    <a className="btn btn-primary" href={CONSOLE_URL}>Open the console<Arrow /></a>
                     <a className="btn btn-ghost" href="./plan.html">Read the build plan</a>
                   </div>
                 </div>
@@ -693,14 +665,6 @@ export default function App() {
           </div>
         </section>
       </main>
-      {noConsole && (
-        <div className="console-note" role="status">
-          <p><b>The console isn’t running on this machine.</b> Start it from the factory folder with <code>uv run factory console --run</code>, then try again.</p>
-          <button type="button" className="icon-btn" aria-label="Dismiss" onClick={() => setNoConsole(false)}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
-          </button>
-        </div>
-      )}
     </>
   )
 }

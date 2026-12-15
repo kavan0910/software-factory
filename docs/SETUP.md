@@ -13,7 +13,7 @@ All commands run from the `factory/` folder of this repo unless a step says othe
  ├─ factory runner (Python)      the orchestrator: ticks the blueprint, calls agents, owns every credential
  │   ├─ state DB (SQLite)        tickets, runs, scores, lessons, trust, releases (.factory-state.nosync/)
  │   ├─ runs/                    every agent call: input, prompt, transcript, output, usage (runs.nosync/)
- │   └─ console                  http://127.0.0.1:8787 (Runs, Blueprint, Dashboard, Scorers, Benchmarks)
+ │   └─ the app                  http://127.0.0.1:8787/ (landing page) and /console/ (Runs, Blueprint, Dashboard, …)
  ├─ Docker
  │   ├─ factory-sbx-<ticket>     one sandbox per ticket: the worktree mounted in, no credentials
  │   ├─ factory-egress-proxy     the only way out of a sandbox, allowlisted hosts only
@@ -250,13 +250,13 @@ uv run factory tracker comment FACT-1 --author alice "/approve-plan"   # the pla
 uv run factory demo merge FACT-1                                 # you, the reviewer, merge the local PR
 ```
 
-Watch it move on http://127.0.0.1:8788. `factory demo seed` fills the dashboards with ten days of history (on the fake model), and `factory demo rehearse --runs 2` runs the golden ticket twice end to end, timed. Unset `FACTORY_INSTANCE` to go back to the real line.
+Watch it move on http://127.0.0.1:8788/console/ (the landing page is at http://127.0.0.1:8788/). `factory demo seed` fills the dashboards with ten days of history (on the fake model), and `factory demo rehearse --runs 2` runs the golden ticket twice end to end, timed. Unset `FACTORY_INSTANCE` to go back to the real line.
 
 ### Option B: the real line
 
 ```bash
 unset FACTORY_INSTANCE
-uv run factory console --run          # http://127.0.0.1:8787; this process is also the runner
+uv run factory console --run          # http://127.0.0.1:8787/ and /console/; this process is also the runner
 uv run factory start --title "Filter tasks by status" --reporter alice
 ```
 

@@ -1014,7 +1014,7 @@ def main(argv: list[str] | None = None) -> int:
     bu.add_argument("--add", type=float, help="dollars to add to the ticket's hard budget")
     bu.add_argument("--daily", type=float, help="the cap over every agent call in 24h (overrides factory.yaml)")
     bu.set_defaults(fn=cmd_budget)
-    co = sub.add_parser("console", help="the local console at http://127.0.0.1:8787")
+    co = sub.add_parser("console", help="the app: landing page at http://127.0.0.1:8787/, console at /console/")
     co.add_argument("--port", type=int, default=8787)
     co.add_argument("--run", action="store_true", help="also run the line (the one runner) in this process")
     co.add_argument("--step-delay", type=float, default=0, help="seconds between state changes (demo pacing)")
