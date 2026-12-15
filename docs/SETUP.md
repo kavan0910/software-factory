@@ -66,7 +66,7 @@ gh auth refresh -s repo,workflow                # the factory pushes branches an
 gh repo clone kavan0910/software-factory
 cd software-factory/factory
 uv sync                                         # creates .venv with Python 3.12 and every dependency
-uv run factory validate                         # -> factory validate: OK (26 states, 45 transitions, ...)
+uv run factory validate                         # -> factory validate: OK (26 states, 49 transitions, ...)
 uv run pytest -q                                # optional: the whole suite, about 90 s
 ```
 
