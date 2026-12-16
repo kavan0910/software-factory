@@ -1,12 +1,13 @@
-export type Page = "blueprint" | "runs" | "dashboard" | "scorers" | "benchmarks" | "definition";
+export type Page = "blueprint" | "runs" | "dashboard" | "scorers" | "benchmarks" | "knowledge" | "definition";
 export type Route = { view: "overview" } | { view: "console"; page: Page; ticket?: string };
 
-export const PAGES: { id: Page; name: string; icon: "line" | "runs" | "dashboard" | "scorers" | "benchmarks" | "definition" }[] = [
+export const PAGES: { id: Page; name: string; icon: "line" | "runs" | "dashboard" | "scorers" | "benchmarks" | "doc" | "definition" }[] = [
   { id: "blueprint", name: "The line", icon: "line" },
   { id: "runs", name: "Runs", icon: "runs" },
   { id: "dashboard", name: "Dashboard", icon: "dashboard" },
   { id: "scorers", name: "Scorers", icon: "scorers" },
   { id: "benchmarks", name: "Benchmarks", icon: "benchmarks" },
+  { id: "knowledge", name: "Knowledge", icon: "doc" },
   { id: "definition", name: "Definition", icon: "definition" },
 ];
 

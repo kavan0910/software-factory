@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 from . import artifacts as A
-from . import brevity, clarify, db, scoring, trust
+from . import brevity, clarify, db, rag, scoring, trust
 from . import hooks as H
 from .build import BuildHandlers
 from .charters import CharterHandlers
@@ -736,6 +736,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         ).fetchall()
         if notes:  # live steering: an operator's note reaches the agent's next turn (never the tracker)
             inputs = {**inputs, "operator_notes": [f"{n['by']}: {n['note']}" for n in notes]}
+        inputs = self.with_knowledge(t, role, stage, inputs)
         comments = A.unread(self.con, t.key, role, stage)
         if comments:  # comments on this agent's artifacts (R6.5), typed and anchored to a line
             inputs = {**inputs, "artifact_comments": comments}
@@ -753,6 +754,30 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         if notes:
             db.event(self.con, t.key, "steer_read", self.clock(), agent=role, stage=stage, notes=len(notes))
         return out
+
+    def with_knowledge(self, t: Ticket, role: str, stage: str, inputs: dict) -> dict:
+        """RAG: the passages of the uploaded documents closest to this ticket, as a `knowledge` input for the agents
+        that read requirements. The ticket itself stays the source of truth: knowledge is background, cited by name."""
+        spec = self.f.spec.rag
+        if not spec.enabled or role not in spec.agents or "ticket" not in inputs:
+            return inputs
+        store = rag.Store(self.con, rag.make_embedder(spec.embedder, spec.dim), spec)
+        tk = inputs["ticket"]
+        answers = " ".join(str(a) for a in inputs.get("answers", []))
+        hits = store.search(f"{tk.get('title', '')}\n{tk.get('description', '')}\n{answers}")
+        out, used = [], 0
+        for h in hits:
+            if used + len(h.text) > spec.max_chars and out:
+                break
+            out.append(h.as_input())
+            used += len(h.text)
+        if not out:
+            return inputs
+        db.event(
+            self.con, t.key, "knowledge_used", self.clock(), agent=role, stage=stage,
+            sources=sorted({h["source"] for h in out}), chunks=len(out),
+        )  # fmt: skip
+        return {**inputs, "knowledge": out}
 
     # ------------------------------------------------------------------ operator steering (Phase 5)
 

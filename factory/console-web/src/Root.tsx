@@ -12,9 +12,10 @@ import overviewCss from "./overview/overview.css?inline";
 import shotCss from "./overview/hero/console-shot.css?inline";
 import clarifyCss from "./overview/sections/clarify.css?inline";
 import lifecycleCss from "./overview/sections/lifecycle.css?inline";
+import featuresCss from "./overview/sections/features.css?inline";
 
 const SHEETS = {
-  overview: [shotCss, clarifyCss, lifecycleCss, overviewCss, shell].join("\n"),
+  overview: [shotCss, clarifyCss, lifecycleCss, featuresCss, overviewCss, shell].join("\n"),
   console: [shell, consoleCss].join("\n"),
 };
 const TITLES = { overview: "Software Factory — tickets in, reviewed pull requests out", console: "Software Factory console" };

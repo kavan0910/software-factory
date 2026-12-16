@@ -422,7 +422,14 @@ def _m2_lesson_approval(con: sqlite3.Connection) -> None:
         con.execute("ALTER TABLE lessons ADD COLUMN approved_by TEXT")
 
 
-MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {2: _m2_lesson_approval}
+def _m3_knowledge_base(con: sqlite3.Connection) -> None:
+    """The RAG knowledge base: uploaded documents and their embedded chunks (rag.py)."""
+    from .rag import migrate as kb_migrate
+
+    kb_migrate(con)
+
+
+MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {2: _m2_lesson_approval, 3: _m3_knowledge_base}
 
 
 def migrate(con: sqlite3.Connection) -> int:

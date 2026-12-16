@@ -153,3 +153,20 @@ only from runs/ and the definition. The overview (`/`) and the console (`/consol
 
 The state databases (`.factory-state.nosync/`) and `runs.nosync/` keep the `.nosync` suffix from when this repo
 lived in iCloud-synced `~/Documents` (iCloud skips such folders). The repo now lives in `~/code`.
+
+## Input guardrails and the knowledge base
+
+**Guardrails** (`guardrails:` in `factory.yaml`, on by default). Every agent call passes through one mask in
+`run_agent`, so the ticket, creator replies, steering notes and retrieved passages reach a model with personal data
+replaced by stable placeholders (`[EMAIL_1]`, `[PHONE_2]`). Covers email, phone, SSN, card numbers (Luhn-checked), IBAN,
+IP, date of birth, credentials in URLs, passwords and tokens, and (best effort, cue-based) names and street addresses.
+Code-carrying inputs (`files`, `diff`, ...) are skipped so edits still anchor. Only counts are logged (`pii_masked`
+event), never values. Preview with `factory guard "text"` or the Knowledge page.
+
+**Knowledge base** (`rag:`). Upload `.md .txt .rst .csv .json .yaml .html .docx` (`.pdf` with `pypdf` installed) on the
+console's Knowledge page or with `factory kb add FILE...`. Pipeline: extract, mask, chunk (heading-aware, 1200 chars,
+150 overlap), embed, store in the state SQLite DB. The PM, TPM and Lead get the closest passages as a `knowledge`
+input. `factory kb list|search|rm|reindex`.
+The default `hash` embedder is local and deterministic (no network, no spend) but matches words, not meaning; add a
+model-backed `Embedder` in `rag.py` and run `factory kb reindex` for semantic search. Search is brute-force cosine,
+fine to tens of thousands of passages.

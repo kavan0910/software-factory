@@ -15,7 +15,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
 
-from .. import db
+from .. import db, guardrails
 from ..config import Factory
 from ..retention import redact
 from ..schemas import SCHEMAS
@@ -94,6 +94,12 @@ def run_agent(
     if budgeted and spent >= hard:
         raise OverBudget(ticket, spent, hard)
     check_daily(ctx)
+
+    # Input guardrail: personal data never reaches the model, the run record or the transcript. One choke point for
+    # every agent and stage, so a new agent or input is covered without anyone remembering to mask it.
+    inputs, masked = guardrails.mask_inputs(inputs, f.spec.guardrails)
+    if masked.total:
+        db.event(ctx.con, ticket, "pii_masked", ctx.clock(), agent=role, stage=stage, **masked.counts)
 
     model = f.model_for(role)
     prompt = system_prompt(f, role)

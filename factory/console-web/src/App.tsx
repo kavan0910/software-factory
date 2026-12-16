@@ -3,6 +3,7 @@ import { LineState, post } from "./api";
 import { Blueprint } from "./pages/Blueprint";
 import { Runs } from "./pages/Runs";
 import { Dashboard } from "./pages/Dashboard";
+import { Knowledge } from "./pages/Knowledge";
 import { Scorers } from "./pages/Scorers";
 import { Benchmarks } from "./pages/Benchmarks";
 import { Definition } from "./pages/Definition";
@@ -87,6 +88,7 @@ export default function App({ page, ticket, state, error, theme, setTheme }: Pro
         {page === "dashboard" && <Dashboard version={v} />}
         {page === "scorers" && <Scorers version={v} go={go} />}
         {page === "benchmarks" && <Benchmarks version={v} />}
+        {page === "knowledge" && <Knowledge version={v} toast={setToast} />}
         {page === "definition" && <Definition />}
       </main>
       <StartDialog dialog={startRef} onStarted={(msg, key) => { setToast(msg); if (key) go("blueprint"); }} />

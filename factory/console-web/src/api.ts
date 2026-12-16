@@ -61,6 +61,8 @@ export const post = <T,>(path: string, body?: unknown) =>
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 
+export const del = <T,>(path: string) => request<T>(path, { method: "DELETE", headers: { "X-Factory": "1" } });
+
 /** Polls /api/state and returns it; `version` changes whenever anything happens on the line. */
 export function useLine(intervalMs = 1200) {
   const [state, setState] = useState<LineState | null>(null);

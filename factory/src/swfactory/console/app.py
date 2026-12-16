@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .. import bench, benchviz, db
+from .. import bench, benchviz, db, rag
 from .. import metrics as M
 from ..config import Factory, load_factory
 from ..hooks import runs as hook_runs
@@ -118,6 +118,16 @@ class CommentBody(BaseModel):
     line: int | None = None
     type: str = "change"
     body: str
+
+
+class UploadBody(BaseModel):
+    name: str
+    content_b64: str  # the file's bytes, base64: JSON keeps the write path the same as every other console action
+
+
+class QueryBody(BaseModel):
+    query: str = ""
+    text: str = ""
 
 
 class AnswerBody(BaseModel):
@@ -634,6 +644,45 @@ def create_app(root: str | Path = ".", port: int = 8787, public_url: str | None 
         if what not in ("pause", "resume"):
             raise HTTPException(404, "pause or resume")
         return ops.pause() if what == "pause" else ops.resume()
+
+    @app.get("/api/knowledge")
+    def knowledge():
+        return ops.kb_list()
+
+    @app.post("/api/knowledge")
+    def knowledge_add(body: UploadBody):
+        import base64
+        import binascii
+
+        if len(body.content_b64) > rag.MAX_BYTES * 4 // 3 + 16:
+            raise HTTPException(413, f"the limit is {rag.MAX_BYTES / 1e6:.0f} MB")
+        try:
+            data = base64.b64decode(body.content_b64, validate=True)
+        except (binascii.Error, ValueError) as e:
+            raise HTTPException(400, "content_b64 is not valid base64") from e
+        r = act(ops.kb_add, body.name, data, by="console")
+        if not r["ok"]:
+            raise HTTPException(400, r["error"])
+        return r
+
+    @app.delete("/api/knowledge/{doc}")
+    def knowledge_remove(doc: int):
+        r = act(ops.kb_remove, doc)
+        if not r["ok"]:
+            raise HTTPException(404, r["error"])
+        return r
+
+    @app.post("/api/knowledge/search")
+    def knowledge_search(body: QueryBody):
+        return act(ops.kb_search, body.query)
+
+    @app.post("/api/knowledge/reindex")
+    def knowledge_reindex():
+        return act(ops.kb_reindex)
+
+    @app.post("/api/guardrails/preview")
+    def guardrails_preview(body: QueryBody):
+        return act(ops.guard_preview, body.text)
 
     @app.get("/api/log")
     def log():
