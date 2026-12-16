@@ -4,6 +4,8 @@ import type { Theme } from '../theme'
 import ConsoleShot from './hero/ConsoleShot'
 import Clarify from './sections/Clarify'
 import Lifecycle from './sections/Lifecycle'
+import Features, { FEATURE_COUNT } from './sections/Features'
+import Guardrails from './sections/Guardrails'
 
 
 // The console is served by the same app, beside this page: one server, one port (`factory console --run`).
@@ -11,9 +13,11 @@ const CONSOLE_URL = '/console/'
 
 // The app's menu, as the console has it: this page is "Overview".
 const NAV = [
+  { href: '#features', label: 'Features' },
   { href: '#blueprint', label: 'The blueprint' },
   { href: '#team', label: 'The team' },
   { href: '#gates', label: 'Gates' },
+  { href: '#guardrails', label: 'Guardrails' },
   { href: '#learn', label: 'How it learns' },
   { href: '#faq', label: 'FAQ' },
 ]
@@ -287,6 +291,18 @@ export default function Overview({ waiting, theme, setTheme }: { waiting: number
           </div>
         </section>
 
+        {/* ---------- everything on the line ---------- */}
+        <section className="section" id="features" aria-labelledby="features-title">
+          <div className="wrap">
+            <div className="head reveal">
+              <Label>Everything on the line</Label>
+              <h2 id="features-title">{FEATURE_COUNT} capabilities, one&nbsp;blueprint.</h2>
+              <p className="sub">From the first question to the canary, each one is declared in the repository, recorded in the run store and visible in the console. Orange marks where a person decides.</p>
+            </div>
+            <Features />
+          </div>
+        </section>
+
         {/* ---------- the blueprint: scroll walks a ticket through the declared states ---------- */}
         <section className="bp-section" id="blueprint" aria-labelledby="bp-title" data-pinned={bpPinned || undefined}>
           <div className="bp-track" ref={bpTrackRef}>
@@ -432,6 +448,18 @@ export default function Overview({ waiting, theme, setTheme }: { waiting: number
             </ul>
             <p className="cl-rule-line reveal">Learned per person and repo. It always asks about sign-in, payments, data deletion and security, and one corrected assumption drops it a level. <code>/ask-me</code> and <code>/no-questions</code> override any ticket.</p>
             <p className="cl-foot reveal">An illustration of the mechanism on the pilot app, not measured results.</p>
+          </div>
+        </section>
+
+        {/* ---------- input guardrails and the knowledge base ---------- */}
+        <section className="section" id="guardrails" aria-labelledby="guardrails-title">
+          <div className="wrap">
+            <div className="head reveal">
+              <Label>Guardrails and knowledge</Label>
+              <h2 id="guardrails-title">Private by default. Informed by your&nbsp;docs.</h2>
+              <p className="sub">Personal data is masked before any text reaches a model, and the documents you upload are retrieved as background so the questions and the spec use your own terms.</p>
+            </div>
+            <div className="reveal"><Guardrails /></div>
           </div>
         </section>
 

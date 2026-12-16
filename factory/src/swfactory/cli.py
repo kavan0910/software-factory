@@ -538,6 +538,55 @@ def cmd_steer(args) -> int:
     return 0
 
 
+def cmd_kb(args) -> int:
+    ops = _ops(args)
+    if args.kcmd == "add":
+        rc = 0
+        for path in args.files:
+            p = Path(path)
+            if not p.is_file():
+                print(f"{path}: not a file")
+                rc = 1
+                continue
+            r = ops.kb_add(p.name, p.read_bytes(), by="cli")
+            if not r["ok"]:
+                print(f"{path}: {r['error']}")
+                rc = 1
+                continue
+            masked = ", ".join(f"{n} {k}" for k, n in r["masked"].items()) or "none"
+            note = "already in the knowledge base" if r["duplicate"] else f"{r['chunks']} chunks"
+            print(f"#{r['id']} {r['name']}: {note}; personal data masked: {masked}")
+        return rc
+    if args.kcmd == "list":
+        r = ops.kb_list()
+        print(
+            f"embedder {r['embedder']}, {len(r['docs'])} documents, {r['chunks']} chunks"
+            + ("  (STALE: run `factory kb reindex`)" if r["stale"] else "")
+        )
+        for d in r["docs"]:
+            print(f"  #{d['id']:<3} {d['name']:<40} {d['chunks']:>4} chunks  {d['chars']:>7} chars")
+        return 0
+    if args.kcmd == "search":
+        for h in ops.kb_search(args.query, args.k)["hits"]:
+            print(f"{h['score']:.3f}  {h['source']}" + (f" > {h['section']}" if h["section"] else ""))
+            print("   " + h["text"][:300].replace("\n", " "))
+        return 0
+    if args.kcmd == "rm":
+        r = ops.kb_remove(args.doc)
+        print(json.dumps(r))
+        return 0 if r["ok"] else 1
+    print(json.dumps(ops.kb_reindex()))
+    return 0
+
+
+def cmd_guard(args) -> int:
+    text = sys.stdin.read() if args.text == "-" else args.text
+    r = _ops(args).guard_preview(text)
+    print(r["masked"])
+    print(f"-- masked: {r['counts'] or 'nothing'}", file=sys.stderr)
+    return 0
+
+
 def cmd_hooks(args) -> int:
     ops = _ops(args)
     if args.hcmd == "retry":
@@ -924,6 +973,21 @@ def main(argv: list[str] | None = None) -> int:
     se.add_argument("note")
     se.add_argument("--by", default="operator")
     se.set_defaults(fn=cmd_steer)
+    kb = sub.add_parser("kb", help="the knowledge base: documents chunked, embedded and retrieved for the agents")
+    ksub = kb.add_subparsers(dest="kcmd", required=True)
+    ka = ksub.add_parser("add", help="upload documents (personal data is masked first)")
+    ka.add_argument("files", nargs="+")
+    ksub.add_parser("list")
+    ks = ksub.add_parser("search", help="what the agents would be given for this text")
+    ks.add_argument("query")
+    ks.add_argument("-k", type=int)
+    kr = ksub.add_parser("rm")
+    kr.add_argument("doc", type=int)
+    ksub.add_parser("reindex", help="re-embed everything (after changing rag.embedder or rag.dim)")
+    kb.set_defaults(fn=cmd_kb)
+    gd = sub.add_parser("guard", help="show what the input guardrail would send a model for this text ('-': stdin)")
+    gd.add_argument("text")
+    gd.set_defaults(fn=cmd_guard)
     rp = sub.add_parser("report")
     rp.add_argument("key")
     rp.set_defaults(fn=cmd_report)

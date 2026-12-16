@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 
 class FactoryConfigError(Exception):
@@ -303,6 +303,48 @@ class ClarificationSpec(Strict):
     promotion_confidence_z: float = Field(1.5, ge=0, le=3)
 
 
+class GuardrailSpec(Strict):
+    """Input guardrails (guardrails.py): personal data is masked before any text reaches a model."""
+
+    enabled: bool = True
+    kinds: list[str] = [
+        "email", "phone", "ssn", "credit_card", "iban", "ip", "dob", "url_credentials", "secret", "name", "address",
+    ]  # fmt: skip
+    allow: list[str] = []  # regexes (full match) that are never masked, e.g. 'noreply@example\.com'
+    skip_keys: list[str] = []  # agent input keys left unmasked, on top of the built-in code-carrying ones
+    mask_documents: bool = True  # also mask uploaded documents before they are chunked and stored
+
+    @field_validator("kinds")
+    @classmethod
+    def _known(cls, v: list[str]) -> list[str]:
+        from .guardrails import ALL_KINDS
+
+        bad = sorted(set(v) - set(ALL_KINDS))
+        if bad:
+            raise ValueError(f"unknown guardrail kinds {bad}; choose from {list(ALL_KINDS)}")
+        return v
+
+
+class RagSpec(Strict):
+    """Knowledge base (rag.py): uploaded documents retrieved as background for the agents that read requirements."""
+
+    enabled: bool = True
+    embedder: Literal["hash"] = "hash"
+    dim: int = Field(512, ge=64, le=4096)
+    chunk_chars: int = Field(1200, ge=200)
+    overlap_chars: int = Field(150, ge=0)
+    top_k: int = Field(4, ge=1, le=20)
+    min_score: float = Field(0.12, ge=0, le=1)
+    agents: list[str] = ["pm", "tpm", "lead"]  # who gets a `knowledge` input
+    max_chars: int = Field(6000, ge=500)  # a ceiling on what one call is given
+
+    @model_validator(mode="after")
+    def _overlap(self):
+        if self.overlap_chars >= self.chunk_chars // 2:
+            raise ValueError("rag.overlap_chars must be under half of rag.chunk_chars")
+        return self
+
+
 class ScorerSpec(Strict):
     """scorers/<name>.yaml: one online eval. `code` checks run in Python (no tokens); `llm` and `hybrid` add a judge
     (the `scorer` agent, Haiku) that reads the condensed run. A hybrid score is the lower of the two, so a judge can
@@ -409,6 +451,8 @@ class FactorySpec(Strict):
     identities: dict[str, str] = {}
     trust: TrustSpec = TrustSpec()
     clarification: ClarificationSpec = ClarificationSpec()
+    guardrails: GuardrailSpec = GuardrailSpec()
+    rag: RagSpec = RagSpec()
     lessons: LessonsSpec = LessonsSpec()
     self_improvement: SelfImprovementSpec = SelfImprovementSpec()
     monitor: MonitorSpec = MonitorSpec()

@@ -622,7 +622,7 @@ def test_ops1_run_records_are_redacted(make_line):
     line.tick()
     runs = line.f.path(line.f.spec.paths.runs) / key
     written = "".join(p.read_text() for p in runs.rglob("*") if p.is_file())
-    assert written and fake_key not in written and "[redacted]" in written
+    assert written and fake_key not in written and "[SECRET_1]" in written  # the input guardrail masks it first
 
 
 def test_ops1_prune_is_a_dry_run_unless_applied_and_keeps_benchmark_tickets(make_line):
