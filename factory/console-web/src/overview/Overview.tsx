@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { Mark } from '../header'
 import SiteHeader from './SiteHeader'
 import type { Theme } from '../theme'
-import ConsoleShot from './hero/ConsoleShot'
 import Clarify from './sections/Clarify'
 import Lifecycle from './sections/Lifecycle'
 import Features, { FEATURE_COUNT } from './sections/Features'
@@ -241,9 +240,6 @@ export default function Overview({ waiting, theme, setTheme }: { waiting: number
                 <a className="btn btn-primary" href={CONSOLE_URL}>Open the console<Arrow /></a>
                 <a className="btn btn-ghost" href="#blueprint">Follow a ticket</a>
               </div>
-            </div>
-            <div className="hero-live">
-              <ConsoleShot />
             </div>
           </div>
         </section>

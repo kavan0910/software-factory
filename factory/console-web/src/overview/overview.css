@@ -183,11 +183,9 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; letter-spacing: -0.01e
 .hero-copy > .lede { transition-delay: 0.45s; } .hero-copy > .actions { transition-delay: 0.55s; }
 .intro .hero-copy > .lede, .intro .hero-copy > .actions { opacity: 0; transform: translateY(12px); }
 
-.hero-split { grid-template-columns: minmax(0, 1fr); gap: clamp(40px, 5vw, 72px); padding: clamp(32px, 6vh, 96px) 0 clamp(16px, 3vh, 40px); }
+.hero-split { grid-template-columns: minmax(0, 1fr); gap: clamp(40px, 5vw, 72px); padding: clamp(48px, 9vh, 128px) 0 clamp(24px, 4vh, 56px); }
 .hero-split .hero-copy { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr); column-gap: clamp(40px, 6vw, 120px); align-items: end; }
 .hero-split .hero-copy h1 { grid-row: 1 / span 2; }
-.hero-live { min-width: 0; padding-top: clamp(8px, 1vw, 16px); transition: opacity 0.9s ease 0.5s, transform 1s var(--expo) 0.5s; }
-.intro .hero-live { opacity: 0; transform: translateY(24px); }
 @media (max-width: 1099px) {
   .hero-split { padding-top: 32px; }
   .hero-split .hero-copy { grid-template-columns: minmax(0, 1fr); row-gap: 24px; }
@@ -527,14 +525,12 @@ h3 { font-size: clamp(18px, 1.3vw, 22px); line-height: 1.25; letter-spacing: -0.
 .cl-foot { font-size: 12.5px; }
 
 /* the hero board's SVG cards take the 4px system (person tiles stay round) */
-.hero-live rect[rx='8'], .hero-live rect[rx='9'], .hero-live rect[rx='10'], .hero-live rect[rx='12'] { rx: 3px; }
 :root[data-theme='dark'] .final-card { box-shadow: inset 0 0 0 1px var(--line-faint); }
 /* clarify bands: ink tints, kept light so the small numbers on them stay ≥ 4.5:1 */
 .cl-bands span[data-lvl='1'] { background: color-mix(in srgb, var(--plan) 3%, transparent); }
 .cl-bands span[data-lvl='2'] { background: color-mix(in srgb, var(--plan) 6%, transparent); }
 .cl-n, .cl-band-c { color: var(--text-2); }
 /* the board keeps a readable scale on very wide screens */
-.hero-live > * { max-width: 1480px; margin-inline: auto; }
 /* the closing block is the dark stage: the mark takes the light tile there */
 .final-card .wordmark .mark { background: #f2f1ef; color: #0b0b0a; }
 
