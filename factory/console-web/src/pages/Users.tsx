@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ago, del, patch, post, useLive } from "../api";
-import { generatePassword, useAuth, type Role } from "../auth";
+import { Avatar, ROLES, aRole, generatePassword, roleHelp, roleName, useAuth, type Role } from "../auth";
 import { Icon, Skeleton } from "../ui";
 
 type Account = { id: string; email: string; name: string; role: Role; disabled: boolean; created_at: number; last_login: number | null };
@@ -9,12 +9,6 @@ type Data = { users: Account[]; invites: Invite[] };
 type Fresh = { id: string; code: string; expires_at: number; role: Role };
 
 const say = (e: unknown) => String(e).replace(/^Error: /, "");
-const ROLES: { id: Role; name: string; help: string }[] = [
-  { id: "admin", name: "Admin", help: "Everything, including accounts and invite codes" },
-  { id: "manager", name: "Manager", help: "Runs the factory and owns Settings (API keys, integrations), but not people" },
-  { id: "operator", name: "Operator", help: "Can start, steer and approve work" },
-  { id: "viewer", name: "Viewer", help: "Can look, not change" },
-];
 const LIFETIMES: [number, string][] = [[5, "5 minutes"], [10, "10 minutes"], [15, "15 minutes"], [30, "30 minutes"], [60, "1 hour"], [1440, "1 day"]];
 const STATUS_CHIP: Record<string, string> = { active: "line", used: "pass", expired: "quiet", revoked: "quiet" };
 
@@ -34,9 +28,6 @@ function RoleSelect({ id, value, onChange, disabled, label }: { id?: string; val
     </select>
   );
 }
-
-const roleName = (r: Role) => ROLES.find((x) => x.id === r)?.name ?? r;
-const aRole = (r: Role) => `${r === "admin" || r === "operator" ? "an" : "a"} ${roleName(r)}`;
 
 type Ask = { title: string; body: React.ReactNode; confirm: string; danger?: boolean; run: () => Promise<unknown> };
 
@@ -119,111 +110,114 @@ export function Users({ toast }: { toast: (m: string) => void }) {
         <div>
           <p className="page">Users</p>
           <h1>{data.users.length} {data.users.length === 1 ? "account" : "accounts"}</h1>
-          <p className="lede">Admins can do everything. Managers run the factory and Settings but not people. Operators start and steer work. Viewers can only look.</p>
+          <p className="lede">Who can sign in to this console, and what each role is allowed to do.</p>
+        </div>
+        <div className="right">
+          <button className="btn primary" onClick={() => createRef.current?.showModal()}>
+            <Icon name="plus" size={16} />Create account
+          </button>
         </div>
       </section>
-      {problem && <p role="alert" className="error">{problem}</p>}
 
-      <section className="card" aria-labelledby="accounts-h">
-        <h2 id="accounts-h">Accounts
-          <button className="btn small primary" style={{ marginLeft: "auto" }} onClick={() => createRef.current?.showModal()}>
-            <Icon name="plus" size={15} />Create account
-          </button>
-        </h2>
-        <div className="table-wrap">
-          <table>
-            <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Last sign-in</th><th><span className="sr">Actions</span></th></tr></thead>
-            <tbody>
-              {data.users.map((u) => {
-                const self = u.id === me?.id;
-                const open = panel?.id === u.id;
-                const lastAdmin = u.role === "admin" && !u.disabled && admins <= 1;
-                return [
-                  <tr key={u.id}>
-                    <td>{u.name}{self && <span className="chip quiet" style={{ marginLeft: 8 }}>you</span>}</td>
-                    <td className="wrap-any">{u.email}</td>
-                    <td>
-                      <RoleSelect label={`Role for ${u.name}`} value={u.role} disabled={self || busy === u.id || lastAdmin}
-                        onChange={(r) => setAsk({
-                          title: "Change this role?",
-                          body: <><b>{u.name}</b> goes from {roleName(u.role)} to {roleName(r)}. {ROLES.find((x) => x.id === r)?.help}.</>,
-                          confirm: `Make ${u.name.split(" ")[0]} ${aRole(r)}`,
-                          run: () => change(u, { role: r }, `${u.name} is now ${aRole(r)}`),
-                        })} />
-                    </td>
-                    <td>{u.disabled ? <span className="chip fail">Disabled</span> : <span className="chip pass">Active</span>}</td>
-                    <td>{u.last_login ? ago(u.last_login) : <span className="faint">never</span>}</td>
-                    <td>
-                      <div className="row" style={{ flexWrap: "nowrap" }}>
-                        <button className="btn small" disabled={self || busy === u.id || lastAdmin}
-                          aria-label={`${u.disabled ? "Enable" : "Disable"} ${u.name}`}
-                          title={self ? "You cannot disable yourself" : undefined}
-                          onClick={() => setAsk(u.disabled ? {
-                            title: "Let them sign in again?",
-                            body: <><b>{u.name}</b> will be able to sign in with their password again.</>,
-                            confirm: "Enable",
-                            run: () => change(u, { disabled: false }, `${u.name} can sign in again`),
-                          } : {
-                            title: "Disable this account?",
-                            body: <><b>{u.name}</b> is signed out at once and cannot sign in until you enable them again.</>,
-                            confirm: "Disable",
-                            danger: true,
-                            run: () => change(u, { disabled: true }, `${u.name} is signed out and blocked`),
-                          })}>
-                          {u.disabled ? "Enable" : "Disable"}
-                        </button>
-                        <button className="btn small" aria-expanded={open} aria-label={`Reset password for ${u.name}`}
-                          onClick={() => { setNewPw(generatePassword()); setPanel(open ? null : { id: u.id }); }}>Reset password</button>
-                        <button className="btn small" disabled={self || lastAdmin} aria-label={`Remove ${u.name}`}
-                          title={self ? "You cannot remove yourself" : undefined}
-                          onClick={() => setAsk({
-                            title: "Remove this account?",
-                            body: <><b>{u.name}</b> ({u.email}) loses access at once. This cannot be undone.</>,
-                            confirm: "Remove account",
-                            danger: true,
-                            run: () => run(u.id, () => del(`/api/users/${u.id}`), `${u.name} was removed`),
-                          })}>Remove</button>
-                      </div>
-                    </td>
-                  </tr>,
-                  open && (
-                    <tr key={`${u.id}-panel`} className="user-panel">
-                      <td colSpan={6}>
-                        {(
-                          <form className="row" onSubmit={(e) => {
-                            e.preventDefault();
-                            const pw = newPw;
-                            setAsk({
-                              title: "Set a new password?",
-                              body: <><b>{u.name}</b>'s current password stops working and they are signed out everywhere. The new one is copied for you to pass on.</>,
-                              confirm: "Set new password",
-                              danger: true,
-                              run: async () => {
-                                if (await run(u.id, () => patch(`/api/users/${u.id}`, { password: pw }), `New password set for ${u.name}`)) {
-                                  await copy(pw);
-                                  setPanel(null);
-                                }
-                              },
-                            });
-                          }}>
-                            <label htmlFor={`pw-${u.id}`}>New password for {u.name}</label>
-                            <input id={`pw-${u.id}`} type="text" value={newPw} onChange={(e) => setNewPw(e.target.value)} minLength={10} required
-                              autoComplete="off" spellCheck={false} autoFocus style={{ flex: "1 1 220px", fontFamily: "var(--mono)" }} />
-                            <button type="button" className="btn small" onClick={() => setNewPw(generatePassword())}>Generate</button>
-                            <button className="btn small primary" disabled={busy === u.id || newPw.length < 10}>Set password</button>
-                            <button type="button" className="btn small ghost" onClick={() => setPanel(null)}>Cancel</button>
-                            <small className="faint" style={{ flexBasis: "100%" }}>At least 10 characters. It is copied when you save; pass it on in person, not in a ticket.</small>
-                          </form>
-                        )}
-                      </td>
-                    </tr>
-                  ),
-                ];
-              })}
-            </tbody>
-          </table>
-        </div>
-        <p className="note">You cannot remove or demote yourself, and the last admin stays an admin.</p>
+      <ul className="roles" aria-label="Roles and how many people hold each">
+        {ROLES.map((r) => (
+          <li key={r.id}>
+            <span className="rtop"><span className="chip role" data-role={r.id}>{r.name}</span><b className="n">{data.users.filter((u) => u.role === r.id && !u.disabled).length}</b></span>
+            <p>{r.help}.</p>
+          </li>
+        ))}
+      </ul>
+      {problem && <p role="alert" className="error" style={{ margin: 0 }}>{problem}</p>}
+
+      <section className="card flush" aria-labelledby="accounts-h">
+        <h2 id="accounts-h" className="ph">Accounts<small>You cannot remove or demote yourself, and the last admin stays an admin.</small></h2>
+        <ul className="people">
+          {data.users.map((u) => {
+            const self = u.id === me?.id;
+            const open = panel?.id === u.id;
+            const lastAdmin = u.role === "admin" && !u.disabled && admins <= 1;
+            return (
+              <li key={u.id} className={u.disabled ? "off" : undefined}>
+                <div className="who">
+                  <Avatar name={u.name} email={u.email} size={40} you={self} />
+                  <div>
+                    <b>{u.name}{self && <span className="chip quiet">you</span>}</b>
+                    <span className="wrap-any">{u.email}</span>
+                  </div>
+                </div>
+                <div className="prole">
+                  <RoleSelect label={`Role for ${u.name}`} value={u.role} disabled={self || busy === u.id || lastAdmin}
+                    onChange={(r) => setAsk({
+                      title: "Change this role?",
+                      body: <><b>{u.name}</b> goes from {roleName(u.role)} to {roleName(r)}. {roleHelp(r)}.</>,
+                      confirm: `Make ${u.name.split(" ")[0]} ${aRole(r)}`,
+                      run: () => change(u, { role: r }, `${u.name} is now ${aRole(r)}`),
+                    })} />
+                </div>
+                <div className="pstate">
+                  {u.disabled ? <span className="chip fail">Disabled</span> : <span className="chip pass">Active</span>}
+                  <span className="faint">{u.last_login ? `Signed in ${ago(u.last_login)}` : "Never signed in"}</span>
+                </div>
+                <div className="pacts">
+                  <button className="btn small" disabled={self || busy === u.id || lastAdmin}
+                    aria-label={`${u.disabled ? "Enable" : "Disable"} ${u.name}`}
+                    title={self ? "You cannot disable yourself" : undefined}
+                    onClick={() => setAsk(u.disabled ? {
+                      title: "Let them sign in again?",
+                      body: <><b>{u.name}</b> will be able to sign in with their password again.</>,
+                      confirm: "Enable",
+                      run: () => change(u, { disabled: false }, `${u.name} can sign in again`),
+                    } : {
+                      title: "Disable this account?",
+                      body: <><b>{u.name}</b> is signed out at once and cannot sign in until you enable them again.</>,
+                      confirm: "Disable",
+                      danger: true,
+                      run: () => change(u, { disabled: true }, `${u.name} is signed out and blocked`),
+                    })}>
+                    {u.disabled ? "Enable" : "Disable"}
+                  </button>
+                  <button className="btn small" aria-expanded={open} aria-label={`Reset password for ${u.name}`}
+                    onClick={() => { setNewPw(generatePassword()); setPanel(open ? null : { id: u.id }); }}>Reset password</button>
+                  <button className="btn small quiet-danger" disabled={self || lastAdmin} aria-label={`Remove ${u.name}`}
+                    title={self ? "You cannot remove yourself" : undefined}
+                    onClick={() => setAsk({
+                      title: "Remove this account?",
+                      body: <><b>{u.name}</b> ({u.email}) loses access at once. This cannot be undone.</>,
+                      confirm: "Remove account",
+                      danger: true,
+                      run: () => run(u.id, () => del(`/api/users/${u.id}`), `${u.name} was removed`),
+                    })}>Remove</button>
+                </div>
+                {open && (
+                  <form className="user-panel row" onSubmit={(e) => {
+                    e.preventDefault();
+                    const pw = newPw;
+                    setAsk({
+                      title: "Set a new password?",
+                      body: <><b>{u.name}</b>'s current password stops working and they are signed out everywhere. The new one is copied for you to pass on.</>,
+                      confirm: "Set new password",
+                      danger: true,
+                      run: async () => {
+                        if (await run(u.id, () => patch(`/api/users/${u.id}`, { password: pw }), `New password set for ${u.name}`)) {
+                          await copy(pw);
+                          setPanel(null);
+                        }
+                      },
+                    });
+                  }}>
+                    <label htmlFor={`pw-${u.id}`}>New password for {u.name}</label>
+                    <input id={`pw-${u.id}`} type="text" value={newPw} onChange={(e) => setNewPw(e.target.value)} minLength={10} required
+                      autoComplete="off" spellCheck={false} autoFocus style={{ flex: "1 1 220px", fontFamily: "var(--mono)" }} />
+                    <button type="button" className="btn small" onClick={() => setNewPw(generatePassword())}>Generate</button>
+                    <button className="btn small primary" disabled={busy === u.id || newPw.length < 10}>Set password</button>
+                    <button type="button" className="btn small ghost" onClick={() => setPanel(null)}>Cancel</button>
+                    <small className="faint" style={{ flexBasis: "100%" }}>At least 10 characters. It is copied when you save; pass it on in person, not in a ticket.</small>
+                  </form>
+                )}
+              </li>
+            );
+          })}
+        </ul>
       </section>
 
       <section className="card" aria-labelledby="invite-h">
@@ -279,32 +273,26 @@ export function Users({ toast }: { toast: (m: string) => void }) {
 
         <h3 style={{ margin: "22px 0 8px", fontSize: 14, fontWeight: 600 }}>Invites</h3>
         {data.invites.length === 0 ? <p className="faint" style={{ margin: 0 }}>No invites yet.</p> : (
-          <div className="table-wrap">
-            <table>
-              <thead><tr><th>Code</th><th>Role</th><th>Status</th><th>Expires</th><th>Used by</th><th><span className="sr">Actions</span></th></tr></thead>
-              <tbody>
-                {data.invites.map((i) => (
-                  <tr key={i.id}>
-                    <td className="mono">…{i.hint}</td>
-                    <td>{i.role}</td>
-                    <td><span className={`chip ${STATUS_CHIP[i.status]}`}>{i.status}</span></td>
-                    <td>{new Date(i.expires_at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</td>
-                    <td>{i.used_by ?? <span className="faint">–</span>}</td>
-                    <td>{i.status === "active" && (
-                      <button className="btn small" disabled={busy === i.id} aria-label={`Revoke invite ending ${i.hint}`}
-                        onClick={() => setAsk({
-                          title: "Revoke this invite?",
-                          body: <>The code ending <b>{i.hint}</b> stops working at once.</>,
-                          confirm: "Revoke invite",
-                          danger: true,
-                          run: () => run(i.id, () => del(`/api/invites/${i.id}`), "Invite revoked"),
-                        })}>Revoke</button>
-                    )}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <ul className="invlist">
+            {data.invites.map((i) => (
+              <li key={i.id}>
+                <code className="icode">…{i.hint}</code>
+                <span className="chip role" data-role={i.role}>{roleName(i.role)}</span>
+                <span className={`chip ${STATUS_CHIP[i.status]}`}>{i.status}</span>
+                <span className="faint iwhen">{i.status === "used" ? `Used by ${i.used_by ?? "someone"}` : `Expires ${new Date(i.expires_at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`}</span>
+                {i.status === "active" && (
+                  <button className="btn small quiet-danger" disabled={busy === i.id} aria-label={`Revoke invite ending ${i.hint}`}
+                    onClick={() => setAsk({
+                      title: "Revoke this invite?",
+                      body: <>The code ending <b>{i.hint}</b> stops working at once.</>,
+                      confirm: "Revoke invite",
+                      danger: true,
+                      run: () => run(i.id, () => del(`/api/invites/${i.id}`), "Invite revoked"),
+                    })}>Revoke</button>
+                )}
+              </li>
+            ))}
+          </ul>
         )}
       </section>
 

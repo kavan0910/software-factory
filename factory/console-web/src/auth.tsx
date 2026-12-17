@@ -60,6 +60,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
+/** The four roles, in the words people see. One place, so the menu, the Users page and the invites say the same thing. */
+export const ROLES: { id: Role; name: string; help: string; can: string }[] = [
+  { id: "admin", name: "Admin", can: "Everything", help: "Everything, including accounts and invite codes" },
+  { id: "manager", name: "Manager", can: "Factory and Settings", help: "Runs the factory and owns Settings (API keys, integrations), but not people" },
+  { id: "operator", name: "Operator", can: "Starts and steers work", help: "Can start, steer and approve work" },
+  { id: "viewer", name: "Viewer", can: "Looks, never changes", help: "Can look, not change" },
+];
+export const roleName = (r: string) => ROLES.find((x) => x.id === r)?.name ?? r;
+export const roleHelp = (r: string) => ROLES.find((x) => x.id === r)?.help ?? "";
+export const aRole = (r: Role) => `${r === "admin" || r === "operator" ? "an" : "a"} ${roleName(r)}`;
+
+/** Two letters from a name (or the start of an email), for the avatar. */
+export const initials = (name: string, email = "") => {
+  const words = (name || email.split("@")[0] || "?").split(/[\s._-]+/).filter(Boolean);
+  return ((words[0]?.[0] ?? "?") + (words.length > 1 ? words[words.length - 1][0] : "")).toUpperCase();
+};
+
+export function Avatar({ name, email, size = 36, you = false }: { name: string; email?: string; size?: number; you?: boolean }) {
+  return (
+    <span className={`avatar${you ? " you" : ""}`} style={{ width: size, height: size, fontSize: Math.round(size * 0.38) }} aria-hidden="true">
+      {initials(name, email)}
+    </span>
+  );
+}
+
 /** What the console shows to someone who may not see a page. */
 export function AdminsOnly({ settings = false }: { settings?: boolean }) {
   return (

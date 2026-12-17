@@ -30,7 +30,9 @@ const ICONS = {
   arrow: "M5 12h14M13 6l6 6-6 6",
   menu: "M4 6h16M4 12h16M4 18h16",
   users: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2.5 20.5C3.1 17.1 5.7 15 9 15s5.9 2.1 6.5 5.5M16 3.4a4 4 0 0 1 0 7.2M18.5 15.2c1.8.8 2.8 2.5 3 5.3",
-  key: "M7.5 14a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM10.3 16.7 20 7M17 10l2.5 2.5M14.5 12.5l2 2",
+  key: "M21 2l-2 2M11.4 11.6a5.5 5.5 0 1 1-7.8 7.8 5.5 5.5 0 0 1 7.8-7.8zM11.4 11.6 15.5 7.5M15.5 7.5l3 3L22 7l-3-3M15.5 7.5 19 4",
+  chevron: "M6 9l6 6 6-6",
+  logout: "M10 4H5.5A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20H10M15 8l4 4-4 4M19 12H9",
   settings: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z",
   book: "M12 6.5C10.5 5 8 4.5 3 4.5v13c5 0 7.5.5 9 2 1.5-1.5 4-2 9-2v-13c-5 0-7.5.5-9 2zM12 6.5v13",
 } as const;
@@ -309,4 +311,14 @@ export function Markdown({ text }: { text: string }) {
     }
   }
   return <div className="md">{out}</div>;
+}
+
+/** An on/off switch. A button with role=switch, so it works with the keyboard and reads right to a screen reader. */
+export function Switch({ checked, onChange, disabled, label, describedBy }: { checked: boolean; onChange: (on: boolean) => void; disabled?: boolean; label: string; describedBy?: string }) {
+  return (
+    <button type="button" role="switch" aria-checked={checked} aria-label={label} aria-describedby={describedBy} disabled={disabled}
+      className="switch" onClick={() => onChange(!checked)}>
+      <span className="knob" />
+    </button>
+  );
 }

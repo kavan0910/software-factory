@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useAuth } from "./auth";
+import { Avatar, roleHelp, roleName, useAuth } from "./auth";
 import { PAGES, type Page } from "./routes";
 import type { Theme } from "./theme";
 import { Icon } from "./ui";
@@ -137,16 +137,27 @@ function UserMenu() {
   if (!user) return null;
   return (
     <div className="usermenu" ref={box}>
-      <button type="button" className="btn small" aria-expanded={open} aria-controls="user-pop" onClick={() => setOpen(!open)}>
-        <Icon name="person" size={15} />
+      <button type="button" className="btn small usertrigger" aria-expanded={open} aria-controls="user-pop" aria-haspopup="true" onClick={() => setOpen(!open)}>
+        <Avatar name={user.name} email={user.email} size={22} />
         <span className="un">{user.name || user.email}</span>
+        <Icon name="chevron" size={14} />
       </button>
       {open && (
-        <div className="user-pop card" id="user-pop" role="group" aria-label="Account">
-          <b>{user.name}</b>
-          <span className="faint">{user.email}</span>
-          <span className="chip quiet">{user.role}</span>
-          <button type="button" className="btn small" autoFocus onClick={signOut}>Sign out</button>
+        <div className="user-pop" id="user-pop" role="group" aria-label="Account">
+          <div className="up-who">
+            <Avatar name={user.name} email={user.email} size={44} you />
+            <div>
+              <b>{user.name || user.email}</b>
+              <span title={user.email}>{user.email}</span>
+            </div>
+          </div>
+          <div className="up-role">
+            <span className="chip role" data-role={user.role}>{roleName(user.role)}</span>
+            <p>{roleHelp(user.role)}.</p>
+          </div>
+          <button type="button" className="up-out" autoFocus onClick={signOut}>
+            <Icon name="logout" size={16} />Sign out
+          </button>
         </div>
       )}
     </div>
