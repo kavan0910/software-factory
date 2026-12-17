@@ -11,7 +11,7 @@
   --expo: cubic-bezier(0.19, 1, 0.22, 1);
   --wrap: calc(1560px - 2 * var(--gutter)); /* the console's widths, so the two headers line up */
   --gutter: clamp(16px, 2.6vw, 56px); /* the console's --page */
-  --section: clamp(96px, 9vw, 160px);
+  --section: clamp(64px, 6vw, 112px);
   --r: 12px; --r-s: 8px; --r-xs: 6px;
   --radius: var(--r-s);
   --radius-sm: var(--r-xs);
@@ -106,7 +106,7 @@
 @media (min-width: 2200px) { :root { --wrap: calc(2240px - 2 * var(--gutter)); } }
 
 *, *::before, *::after { box-sizing: border-box; }
-html { overflow-x: clip; -webkit-text-size-adjust: 100%; scroll-padding-top: 113px; }
+html { overflow-x: clip; -webkit-text-size-adjust: 100%; scroll-padding-top: 76px; }
 @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
 body {
   margin: 0; overflow-x: clip;
@@ -145,17 +145,14 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; letter-spacing: -0.01e
 
 /* ---------- the header is the console's (console-web/src/shell.css); only this page's own row is styled here ---------- */
 .intro .top { opacity: 0; translate: 0 -8px; }
+.top[data-shell] .nav a[aria-current='location'] { background: var(--surface); color: var(--ink); box-shadow: inset 0 0 0 1px var(--hair-2); }
+.top-who { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 12.5px var(--mono); color: var(--ink-2); }
+@media (max-width: 760px) { .top-who { display: none; } }
 .top { transition: opacity 0.5s ease 0.1s, translate 0.6s var(--expo) 0.1s; }
 .wordmark { display: inline-flex; align-items: center; gap: 10px; font: 500 15px/1 var(--sans); letter-spacing: -0.02em; color: var(--ink); text-decoration: none; white-space: nowrap; }
 .wordmark .mark { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px; background: var(--ink); color: var(--on-ink); flex: none; }
 .icon-btn { display: inline-grid; place-items: center; width: 40px; height: 40px; border: 1px solid transparent; border-radius: var(--r-s); background: transparent; color: var(--ink-2); cursor: pointer; transition: background-color 160ms var(--ease), color 160ms var(--ease); }
 .icon-btn:hover { background: var(--surface-2); color: var(--ink); }
-.status-strip.section-strip[data-shell] { gap: 2px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; background: color-mix(in srgb, var(--bg) 92%, transparent); }
-.section-strip a { display: inline-flex; align-items: center; flex: none; min-height: 36px; padding: 0 12px; border-radius: var(--r-s); color: var(--ink-2); font: 400 12.5px var(--mono); letter-spacing: -0.01em; text-decoration: none; white-space: nowrap; }
-.section-strip a:hover { background: var(--surface-2); color: var(--ink); }
-.section-strip a[aria-current='true'] { color: var(--ink); box-shadow: inset 0 -2px 0 var(--ink); border-radius: 0; }
-@media (min-width: 1181px) { .section-strip { position: sticky; top: 60px; z-index: 39; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); } }
-@media (pointer: coarse) { .section-strip a { min-height: 44px; } }
 
 /* ---------- buttons: the console's, sentence case on a soft corner ---------- */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 18px; border: 1px solid var(--hair-2); border-radius: var(--r-s); background: var(--surface); color: var(--ink); font: 500 14px/1 var(--sans); letter-spacing: -0.01em; text-decoration: none; white-space: nowrap; cursor: pointer; box-shadow: var(--shadow); transition: background-color 160ms var(--ease), border-color 160ms var(--ease), color 160ms var(--ease); }
@@ -186,7 +183,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; letter-spacing: -0.01e
 .hero-copy > .lede { transition-delay: 0.45s; } .hero-copy > .actions { transition-delay: 0.55s; }
 .intro .hero-copy > .lede, .intro .hero-copy > .actions { opacity: 0; transform: translateY(12px); }
 
-.hero-split { grid-template-columns: minmax(0, 1fr); gap: clamp(40px, 5vw, 72px); padding: clamp(32px, 6vh, 96px) 0 clamp(48px, 7vh, 96px); }
+.hero-split { grid-template-columns: minmax(0, 1fr); gap: clamp(40px, 5vw, 72px); padding: clamp(32px, 6vh, 96px) 0 clamp(16px, 3vh, 40px); }
 .hero-split .hero-copy { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr); column-gap: clamp(40px, 6vw, 120px); align-items: end; }
 .hero-split .hero-copy h1 { grid-row: 1 / span 2; }
 .hero-live { min-width: 0; padding-top: clamp(8px, 1vw, 16px); transition: opacity 0.9s ease 0.5s, transform 1s var(--expo) 0.5s; }
@@ -206,7 +203,10 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; letter-spacing: -0.01e
    Sections
    ========================================================= */
 .section { padding: var(--section) 0 0; scroll-margin-top: 0; }
-.head { margin-bottom: clamp(40px, 4.5vw, 72px); }
+/* each chapter opens with a hairline, so the page reads as a sequence of parts instead of floating blocks, and the
+   gap between two parts is one measured step: space, line, space */
+.section[id]:not(.bp-section) { margin-top: clamp(24px, 2.6vw, 48px); padding-top: clamp(36px, 3.6vw, 64px); border-top: 1px solid var(--hair); }
+.head { margin-bottom: clamp(28px, 3vw, 48px); }
 h2 { max-width: 20em; font-size: clamp(30px, 2.9vw, 52px); line-height: 1.08; letter-spacing: -0.04em; }
 h3 { font-size: clamp(18px, 1.3vw, 22px); line-height: 1.25; letter-spacing: -0.02em; }
 .sub { max-width: 60ch; margin-top: 20px; font: 400 clamp(16px, 1.05vw, 18px)/1.55 var(--sans); letter-spacing: -0.01em; color: var(--text-2); text-wrap: pretty; }
@@ -222,8 +222,9 @@ h3 { font-size: clamp(18px, 1.3vw, 22px); line-height: 1.25; letter-spacing: -0.
 .panel { padding: clamp(40px, 4vw, 64px) 0 0; border-top: 1px solid var(--hair); }
 
 /* ---------- statement: one centred thought ---------- */
-.statement { padding: clamp(112px, 12vw, 200px) 0 0; text-align: center; }
+.statement { padding: clamp(56px, 6vw, 104px) 0 0; text-align: center; }
 .statement .label { justify-content: center; }
+.statement + .section { padding-top: clamp(32px, 3.4vw, 60px); } /* the claim and the problem under it are one argument */
 .statement p:not(.label) { max-width: 24em; margin-inline: auto; font-size: clamp(28px, 3vw, 54px); line-height: 1.12; letter-spacing: -0.04em; text-wrap: balance; }
 .statement .sentence { display: inline; }
 .statement .w { color: var(--text-1); transition: color 0.4s var(--ease); }
@@ -246,8 +247,8 @@ h3 { font-size: clamp(18px, 1.3vw, 22px); line-height: 1.25; letter-spacing: -0.
 /* ---------- the blueprint: a ticket rides the declared route; one state at a time ---------- */
 .bp-section { padding-top: var(--section); }
 .bp-section[data-pinned] .bp-track { height: calc(100vh + 15 * 14vh); }
-.bp-section[data-pinned] { padding-top: max(16px, calc(var(--section) - 132px)); } /* the sticky box adds the header's 80px back */
-.bp-section[data-pinned] .bp-sticky { position: sticky; top: 0; min-height: 100vh; display: flex; align-items: flex-start; padding: 132px 0 24px; } /* top-aligned: centred content left a gap that grew with the screen's height */
+.bp-section[data-pinned] { padding-top: max(16px, calc(var(--section) - 96px)); } /* the sticky box adds the header's height back */
+.bp-section[data-pinned] .bp-sticky { position: sticky; top: 0; min-height: 100vh; display: flex; align-items: flex-start; padding: 96px 0 24px; } /* top-aligned: centred content left a gap that grew with the screen's height */
 .bp-top { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); gap: 16px clamp(32px, 5vw, 88px); align-items: end; }
 .bp-top .sub { margin: 0; max-width: 34em; }
 
@@ -446,7 +447,7 @@ h3 { font-size: clamp(18px, 1.3vw, 22px); line-height: 1.25; letter-spacing: -0.
 
 /* ---------- faq ---------- */
 .faq { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); gap: clamp(32px, 5vw, 96px); align-items: start; }
-.faq-head { position: sticky; top: 132px; }
+.faq-head { position: sticky; top: 96px; }
 .faq-head .btn { margin-top: 28px; }
 .faq-list { border-top: 1px solid var(--line); }
 .faq details { border-bottom: 1px solid var(--line); }
@@ -491,10 +492,8 @@ h3 { font-size: clamp(18px, 1.3vw, 22px); line-height: 1.25; letter-spacing: -0.
   .gate .lamp { background: var(--gate); }
   *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
 }
-@media (prefers-reduced-transparency: reduce) { .section-strip { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--bg); } }
 
 /* ---------- film mode (product video recorder only, ?film=…) ---------- */
-.film .top, .film .section-strip, .film .skip { display: none; }
 
 /* =========================================================
    Component overrides: the hero board, the console and the clarify chart

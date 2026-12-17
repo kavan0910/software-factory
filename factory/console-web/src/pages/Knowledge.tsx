@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { ago, del, post, useLive } from "../api";
+import { useAuth } from "../auth";
 import { Icon, Skeleton } from "../ui";
 
 type Doc = { id: number; name: string; chars: number; chunks: number; embedder: string; masked: Record<string, number>; created_at: number; uploaded_by: string };
@@ -18,6 +19,7 @@ async function b64(file: File): Promise<string> {
 
 export function Knowledge({ version, toast }: { version?: string; toast: (m: string) => void }) {
   const { data, error, reload } = useLive<Data>("/api/knowledge", version);
+  const { can } = useAuth();
   const pick = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
@@ -72,11 +74,11 @@ export function Knowledge({ version, toast }: { version?: string; toast: (m: str
       {data.stale && (
         <p className="note" role="alert">
           Some passages were embedded with another embedder than <code>{data.embedder}</code>, so search skips them.{" "}
-          <button className="btn small" onClick={() => run(() => post("/api/knowledge/reindex"), () => { toast("Re-embedded every passage"); reload(); })}>Re-embed all</button>
+          {can.write && <button className="btn small" onClick={() => run(() => post("/api/knowledge/reindex"), () => { toast("Re-embedded every passage"); reload(); })}>Re-embed all</button>}
         </p>
       )}
       <div className="grid">
-        <section className="card span-12">
+        {can.write && <section className="card span-12">
           <h2>Upload<small>{data.supported.join(" ")}; up to {data.max_mb} MB each</small></h2>
           <div
             className={`dropzone${over ? " over" : ""}`}
@@ -92,14 +94,14 @@ export function Knowledge({ version, toast }: { version?: string; toast: (m: str
           </div>
           {problems.length > 0 && <ul className="feed wide" role="alert">{problems.map((p) => <li key={p}><span>{p}</span></li>)}</ul>}
           <p className="note">Names, emails, phone numbers, card numbers and the like are replaced with placeholders before the text is stored, so retrieval never returns them.</p>
-        </section>
+        </section>}
 
         <section className="card span-12">
           <h2>Documents<small>{data.embedder}</small></h2>
           {data.docs.length === 0 ? <p className="muted" style={{ margin: 0 }}>Nothing uploaded. Without documents, agents get only the ticket.</p> : (
             <div className="table-wrap">
               <table>
-                <thead><tr><th>Document</th><th className="num">Passages</th><th className="num">Characters</th><th>Masked</th><th>Added</th><th /></tr></thead>
+                <thead><tr><th>Document</th><th className="num">Passages</th><th className="num">Characters</th><th>Masked</th><th>Added</th>{can.write && <th />}</tr></thead>
                 <tbody>
                   {data.docs.map((d) => (
                     <tr key={d.id}>
@@ -108,8 +110,8 @@ export function Knowledge({ version, toast }: { version?: string; toast: (m: str
                       <td className="num">{d.chars.toLocaleString()}</td>
                       <td>{Object.keys(d.masked).length ? <span className="chip quiet">{maskedText(d.masked)}</span> : <span className="faint">none found</span>}</td>
                       <td>{ago(d.created_at)}</td>
-                      <td><button className="btn small" aria-label={`Remove ${d.name}`}
-                        onClick={() => run(() => del(`/api/knowledge/${d.id}`), () => { toast(`Removed ${d.name}`); reload(); })}>Remove</button></td>
+                      {can.write && <td><button className="btn small" aria-label={`Remove ${d.name}`}
+                        onClick={() => run(() => del(`/api/knowledge/${d.id}`), () => { toast(`Removed ${d.name}`); reload(); })}>Remove</button></td>}
                     </tr>
                   ))}
                 </tbody>

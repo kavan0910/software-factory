@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useAuth } from "./auth";
 import { PAGES, type Page } from "./routes";
 import type { Theme } from "./theme";
 import { Icon } from "./ui";
@@ -17,31 +18,98 @@ export function Mark({ size = 18 }: { size?: number }) {
 
 type Props = { current: Page | "overview"; waiting: number; theme: Theme; setTheme: (t: Theme) => void };
 
-/** The app's one header: brand, menu and theme, the same on every page. */
-export function Header({ current, waiting, theme, setTheme }: Props) {
-  const navRef = useRef<HTMLElement>(null);
+const WIDE = "(min-width: 900px)";
+const RAIL_KEY = "factory.side";
+
+/** True while the viewport matches `query`; the sidebar is a rail or a drawer depending on it. */
+function useMedia(query: string) {
+  const [on, setOn] = useState(() => window.matchMedia(query).matches);
   useEffect(() => {
-    // On a phone the nav scrolls sideways: keep the current page in view.
-    const nav = navRef.current;
-    const cur = nav?.querySelector<HTMLElement>('[aria-current="page"]');
-    if (cur && nav && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = cur.offsetLeft - (nav.clientWidth - cur.offsetWidth) / 2;
-  }, [current]);
+    const m = window.matchMedia(query);
+    const f = () => setOn(m.matches);
+    m.addEventListener("change", f);
+    return () => m.removeEventListener("change", f);
+  }, [query]);
+  return on;
+}
+
+/** The console's chrome: a slim top bar (menu button, brand, theme, account) and the page menu down the left side.
+    On a wide screen the menu is open or folded to an icon rail (remembered); on a phone it is a drawer that slides in
+    over the page, closes when you pick a page, press Escape or tap outside, and holds the page still while it is open. */
+export function Header({ current, waiting, theme, setTheme }: Props) {
+  const wide = useMedia(WIDE);
+  const [rail, setRail] = useState(() => localStorage.getItem(RAIL_KEY) === "rail");
+  const [open, setOpen] = useState(false);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const { me, user, can } = useAuth();
+  const pages = PAGES.filter((p) => (p.id === "users" ? !!user && can.admin : p.id === "settings" ? can.admin : true));
+
+  // the layout reads the width of the menu from the document
+  useEffect(() => {
+    document.documentElement.dataset.side = wide && rail ? "rail" : "full";
+    return () => { delete document.documentElement.dataset.side; };
+  }, [wide, rail]);
+  useEffect(() => setOpen(false), [current, wide]); // picking a page, or growing past the breakpoint, closes the drawer
+  useEffect(() => {
+    if (!open) return;
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); toggleRef.current?.focus(); } };
+    document.addEventListener("keydown", esc);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.removeEventListener("keydown", esc); document.body.style.overflow = prev; };
+  }, [open]);
+
+  const toggle = () => {
+    if (wide) {
+      const next = !rail;
+      setRail(next);
+      localStorage.setItem(RAIL_KEY, next ? "rail" : "full");
+    } else setOpen((o) => !o);
+  };
+  const expanded = wide ? !rail : open;
+
   return (
-    <header className="top" data-shell>
-      <div className="top-in">
-        <a className="brand" href="/" aria-label="Software Factory, overview">
-          <Mark />
-          <span className="word">Software Factory</span>
-        </a>
-        <nav className="nav" ref={navRef} aria-label="Pages">
-          <a href="/" aria-current={current === "overview" ? "page" : undefined}>
-            <Icon name="home" size={16} />
-            Overview
+    <>
+      <header className="top app-top" data-shell>
+        <div className="top-in">
+          <button ref={toggleRef} type="button" className="side-toggle" onClick={toggle} aria-expanded={expanded} aria-controls="side"
+            aria-label={wide ? (rail ? "Expand the menu" : "Collapse the menu") : open ? "Close the menu" : "Open the menu"}>
+            <Icon name="menu" size={18} />
+          </button>
+          <a className="brand" href="/" aria-label="Software Factory, overview">
+            <Mark />
+            <span className="word">Software Factory</span>
           </a>
-          {PAGES.map((p) => (
-            <a key={p.id} href={`/console/#/${p.id}`} aria-current={p.id === current ? "page" : undefined}>
-              <Icon name={p.icon} size={16} />
-              {p.name}
+          <div className="top-right">
+            {user ? <UserMenu /> : me && !me.auth_required && can.admin && (
+              <a className="setup-link" href="/console/#/settings" title="Add sign-in accounts for your team">Set up accounts</a>
+            )}
+            <div className="seg" role="group" aria-label="Theme">
+              {([["light", "sun", "Day"], ["dark", "moon", "Night"], ["auto", "auto", "System"]] as const).map(([t, icon, name]) => (
+                <button key={t} type="button" aria-pressed={theme === t} onClick={() => setTheme(t)} aria-label={`${name} theme`} title={`${name} theme`}>
+                  <Icon name={icon} size={14} />
+                  <span>{name}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </header>
+      <div className="side-scrim" data-open={open} onClick={() => setOpen(false)} aria-hidden="true" />
+      <aside id="side" className="side" data-shell data-open={open} aria-label="Menu">
+        <div className="side-head">
+          <a className="brand" href="/" aria-label="Software Factory, overview"><Mark /><span className="word">Software Factory</span></a>
+          <button type="button" className="side-close" onClick={() => setOpen(false)} aria-label="Close the menu"><Icon name="x" size={18} /></button>
+        </div>
+        <nav className="side-nav" aria-label="Pages">
+          <a href="/" title="Overview">
+            <Icon name="home" size={18} />
+            <span className="side-label">Overview</span>
+          </a>
+          {pages.map((p) => (
+            <a key={p.id} href={`/console/#/${p.id}`} aria-current={p.id === current ? "page" : undefined} title={p.name}>
+              <Icon name={p.icon} size={18} />
+              <span className="side-label">{p.name}</span>
               {p.id === "runs" && waiting > 0 && (
                 <span className="count" title={`${waiting} ${waiting === 1 ? "ticket waits" : "tickets wait"} on a person`}>
                   <Icon name="person" size={11} />
@@ -52,17 +120,39 @@ export function Header({ current, waiting, theme, setTheme }: Props) {
             </a>
           ))}
         </nav>
-        <div className="top-right">
-          <div className="seg" role="group" aria-label="Theme">
-            {([["light", "sun", "Day"], ["dark", "moon", "Night"], ["auto", "auto", "System"]] as const).map(([t, icon, name]) => (
-              <button key={t} type="button" aria-pressed={theme === t} onClick={() => setTheme(t)} aria-label={`${name} theme`} title={`${name} theme`}>
-                <Icon name={icon} size={14} />
-                <span>{name}</span>
-              </button>
-            ))}
-          </div>
+      </aside>
+    </>
+  );
+}
+
+/** Who is signed in, and the way out. */
+function UserMenu() {
+  const { user, signOut } = useAuth();
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: Event) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); box.current?.querySelector<HTMLElement>("button")?.focus(); } };
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  if (!user) return null;
+  return (
+    <div className="usermenu" ref={box}>
+      <button type="button" className="btn small" aria-expanded={open} aria-controls="user-pop" onClick={() => setOpen(!open)}>
+        <Icon name="person" size={15} />
+        <span className="un">{user.name || user.email}</span>
+      </button>
+      {open && (
+        <div className="user-pop card" id="user-pop" role="group" aria-label="Account">
+          <b>{user.name}</b>
+          <span className="faint">{user.email}</span>
+          <span className="chip quiet">{user.role}</span>
+          <button type="button" className="btn small" autoFocus onClick={signOut}>Sign out</button>
         </div>
-      </div>
-    </header>
+      )}
+    </div>
   );
 }

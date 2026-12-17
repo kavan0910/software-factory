@@ -14,6 +14,7 @@ export type LineState = {
   line: "running" | "paused";
   held: string[];
   harness: string;
+  byo?: string | null;
   waiting: string[];
   now: number;
 };
@@ -37,8 +38,10 @@ export type TicketRow = {
 };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, init);
+  const res = await fetch(path, { credentials: "same-origin", ...init });
   const body = await res.json().catch(() => ({}));
+  // Signed out (session ended, or never began): tell the auth gate, which drops to the sign-in screen.
+  if (res.status === 401 && !path.startsWith("/api/auth/")) window.dispatchEvent(new Event("factory:unauth"));
   if (!res.ok) throw new Error(message(body) || `${res.status} ${res.statusText}`);
   return body as T;
 }
@@ -61,13 +64,28 @@ export const post = <T,>(path: string, body?: unknown) =>
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 
+const write = (method: string) => <T,>(path: string, body?: unknown) =>
+  request<T>(path, {
+    method,
+    headers: { "Content-Type": "application/json", "X-Factory": "1" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+export const put = write("PUT");
+export const patch = write("PATCH");
+
 export const del = <T,>(path: string) => request<T>(path, { method: "DELETE", headers: { "X-Factory": "1" } });
 
 /** Polls /api/state and returns it; `version` changes whenever anything happens on the line. */
-export function useLine(intervalMs = 1200) {
+export function useLine(intervalMs = 1200, enabled = true) {
   const [state, setState] = useState<LineState | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
+    if (!enabled) {
+      // signed out, or on the public landing page: ask for nothing and keep nothing from the app in memory
+      setState(null);
+      setError(null);
+      return;
+    }
     let alive = true;
     const tick = async () => {
       try {
@@ -86,7 +104,7 @@ export function useLine(intervalMs = 1200) {
       alive = false;
       window.clearInterval(id);
     };
-  }, [intervalMs]);
+  }, [intervalMs, enabled]);
   return { state, error };
 }
 
