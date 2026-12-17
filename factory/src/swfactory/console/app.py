@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .. import bench, benchviz, db, rag
+from .. import bench, benchviz, credentials, db, rag
 from .. import metrics as M
 from ..config import Factory, load_factory
 from ..hooks import runs as hook_runs
@@ -130,6 +130,12 @@ class QueryBody(BaseModel):
     text: str = ""
 
 
+class ByoBody(BaseModel):
+    enabled: bool
+    provider: str | None = None
+    key: str | None = None  # only ever received: no endpoint returns it, and nothing logs a request body
+
+
 class AnswerBody(BaseModel):
     text: str
 
@@ -142,7 +148,13 @@ def _public(url: str) -> tuple[str, str]:
     return f"https://{u.netloc.lower().removesuffix(':443')}", u.hostname
 
 
-def create_app(root: str | Path = ".", port: int = 8787, public_url: str | None = None) -> FastAPI:
+def create_app(
+    root: str | Path = ".", port: int = 8787, public_url: str | list[str] | tuple[str, ...] | None = None
+) -> FastAPI:
+    """`public_url`: one outside address, or several (a tailnet-only one and a public Funnel one, say): each is an
+    allowed Host and an allowed Origin for writes. Any of them makes the console require sign-in."""
+    public_urls = [public_url] if isinstance(public_url, str) else list(public_url or [])
+    public_url = public_urls[0] if public_urls else None  # sign-in and the setup token key off "served publicly"
     f = load_factory(root)
     con = db.connect(f.path(f.spec.paths.state_db))
     ops = Operator(f, con=con)
@@ -161,16 +173,25 @@ def create_app(root: str | Path = ".", port: int = 8787, public_url: str | None 
     from starlette.middleware.trustedhost import TrustedHostMiddleware
 
     hosts = ["127.0.0.1", "localhost", "testserver"]
-    if public_url:
-        origin, host = _public(public_url)
+    for url in public_urls:
+        origin, host = _public(url)
         allowed_origins.add(origin)
-        hosts.append(host)
+        if host not in hosts:
+            hosts.append(host)
 
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
 
     import secrets
 
     token = secrets.token_urlsafe(24)  # new on every start; the page receives it as a SameSite=Strict cookie (SEC-5)
+
+    from . import auth_routes
+    from .integrations_routes import register as register_integrations
+
+    # Added before guard_writes, so that one is outermost: a cross-origin or token-less write is refused (403) before
+    # anyone is asked to sign in.
+    auth_routes.install(app, con, public_url=public_url)  # accounts, roles and the gate every /api call passes
+    register_integrations(app, con=con, f=f, wake=ops.wake)  # Jira, Sentry, git host: admin-only (see auth.py)
 
     @app.middleware("http")
     async def guard_writes(request: Request, call_next):
@@ -200,7 +221,10 @@ def create_app(root: str | Path = ".", port: int = 8787, public_url: str | None 
             "runner": ops.runner_status(),
             "line": "paused" if db.get_control(con, "paused") == "1" else "running",
             "held": [x for x in db.get_control(con, "hold").split(",") if x],
-            "harness": f.spec.harness.default,
+            "harness": (
+                credentials.PROVIDERS[p].harness if (p := credentials.provider_enabled(con)) else f.spec.harness.default
+            ),
+            "byo": credentials.provider_enabled(con),
             "waiting": [
                 r["key"]
                 for r in con.execute("SELECT key, state FROM tickets ORDER BY updated_at DESC")
@@ -645,6 +669,41 @@ def create_app(root: str | Path = ".", port: int = 8787, public_url: str | None 
             raise HTTPException(404, "pause or resume")
         return ops.pause() if what == "pause" else ops.resume()
 
+    # ------------------------------------------------------------------ bring your own API key
+
+    def byo_view() -> dict:
+        b = f.spec.budget_usd
+        return {**credentials.status(con), "budget": {"ticket": b["hard"], "daily": b.get("daily")}}
+
+    @app.get("/api/byo")
+    def byo():
+        return byo_view()
+
+    @app.post("/api/byo")
+    def byo_set(body: ByoBody):
+        """Store a key (if one is sent) in this computer's keychain and switch "use my own key" on or off. The reply is
+        the same status the GET gives: it carries the last four characters of a key, never the key."""
+        try:
+            if body.key:
+                if not body.provider:
+                    raise credentials.KeyProblem("say which provider the key is for")
+                credentials.save(con, body.provider, body.key)
+            credentials.set_enabled(con, body.enabled, body.provider)
+        except credentials.KeyProblem as e:
+            raise HTTPException(400, str(e)) from None
+        db.event(con, None, "byo_key", time.time(), enabled=body.enabled, provider=body.provider or "")
+        ops.wake()
+        return byo_view()
+
+    @app.delete("/api/byo/{provider}")
+    def byo_forget(provider: str):
+        try:
+            credentials.forget(con, provider)
+        except credentials.KeyProblem as e:
+            raise HTTPException(404, str(e)) from None
+        db.event(con, None, "byo_key_removed", time.time(), provider=provider)
+        return byo_view()
+
     @app.get("/api/knowledge")
     def knowledge():
         return ops.kb_list()
@@ -723,8 +782,11 @@ def create_app(root: str | Path = ".", port: int = 8787, public_url: str | None 
 
 
 def serve(
-    root: str | Path = ".", port: int = 8787, run: bool = False, step_delay: float | None = None,
-    public_url: str | None = None,
+    root: str | Path = ".",
+    port: int = 8787,
+    run: bool = False,
+    step_delay: float | None = None,
+    public_url: str | list[str] | None = None,
 ) -> None:
     import uvicorn
 

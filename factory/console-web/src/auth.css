@@ -1,0 +1,51 @@
+/* Sign-in screens, accounts and integrations. Tokens come from styles.css, so Day and Night both work. */
+.auth { min-height: 100dvh; display: grid; align-content: center; justify-items: center; gap: 18px; padding: 32px 16px; }
+.auth-brand { display: inline-flex; align-items: center; gap: 10px; font: 500 15px/1 var(--sans); letter-spacing: -0.02em; text-decoration: none; }
+.auth-brand .mark { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; background: var(--ink); color: var(--on-ink); }
+.auth-card { width: min(440px, 100%); display: grid; gap: 14px; }
+.auth-card h1 { margin: 0; font: 400 26px/1.15 var(--sans); letter-spacing: -0.035em; }
+.auth-card h1:focus { outline: none; }
+.auth-lede { margin: 0; }
+.auth-foot { margin: 0; font-size: 13px; color: var(--ink-2); }
+.linklike { all: unset; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--hair-2); }
+.linklike:hover { text-decoration-color: currentColor; }
+.linklike:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.af-form { display: grid; gap: 14px; }
+.af-form .btn { justify-self: start; min-height: 40px; }
+.af-error { margin: 0; }
+.af-error:focus { outline: none; }
+
+.af { display: grid; gap: 6px; min-width: 0; font: 400 12px var(--mono); color: var(--muted); }
+.af > label, .af > label > span, label.af > span { color: var(--ink-2); }
+.af small { color: var(--muted); font: 400 12px/1.5 var(--mono); }
+.af.inline { display: inline-grid; }
+.af input:not([type="checkbox"]):not([type="radio"]) {
+  width: 100%; min-height: 40px; background: var(--surface); border: 1px solid var(--control); border-radius: var(--r-s); padding: 8px 12px;
+  font: 400 16px var(--sans); transition: border-color 160ms var(--ease), box-shadow 160ms var(--ease);
+}
+@media (min-width: 900px) { .af input:not([type="checkbox"]):not([type="radio"]) { font-size: 14px; } }
+.af input:focus, dialog input[type="email"]:focus { outline: none; border-color: var(--ink); box-shadow: 0 0 0 3px var(--work-soft); }
+dialog input[type="email"] { width: 100%; background: var(--surface); border: 1px solid var(--control); border-radius: var(--r-s); padding: 10px 12px; font-size: 16px; }
+@media (min-width: 900px) { dialog input[type="email"] { font-size: 14px; } }
+.af input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--ink); }
+
+.setup-link { font: 400 12.5px var(--mono); color: var(--muted); white-space: nowrap; }
+.setup-link:hover { color: var(--ink); }
+.usermenu { position: relative; }
+.usermenu .un { max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-pop { position: absolute; right: 0; top: calc(100% + 8px); z-index: 45; display: grid; gap: 6px; justify-items: start; min-width: 220px; padding: 14px; box-shadow: var(--shadow-float); }
+.user-pop .btn { margin-top: 6px; }
+@media (max-width: 640px) { .usermenu .un { display: none; } }
+
+.wrap-any { overflow-wrap: anywhere; }
+.user-panel td { background: var(--surface-2); }
+.users select { min-width: 110px; }
+.invite-form { align-items: flex-end; gap: 12px; }
+.invite-form .btn { min-height: 40px; }
+.fresh { display: grid; gap: 10px; margin-top: 16px; padding: 14px 16px; border: 1px solid var(--person-edge); border-radius: var(--r); background: var(--person-soft); }
+.code-big { font: 500 22px/1 var(--mono); letter-spacing: 0.08em; padding: 10px 14px; border-radius: var(--r-s); background: var(--surface); border: 1px solid var(--hair-2); user-select: all; }
+
+.integ-form { display: grid; gap: 16px; }
+.test-result { display: inline-flex; align-items: center; gap: 6px; font: 400 12.5px var(--mono); }
+.test-result.ok { color: var(--pass); }
+.test-result.bad { color: var(--fail); }

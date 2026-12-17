@@ -239,8 +239,11 @@ def test_the_console_posts_a_line_comment_on_an_artifact(make_line):
     line.con.execute(f"VACUUM INTO '{path}'")
     api = TestClient(create_app(line.f.root))
     api.get("/api/state")  # the page load that hands the console its session cookie
-    r = api.post(f"/api/tickets/{key}/artifacts/plan/1/comments", headers={"X-Factory": "1"},
-                 json={"line": 1, "type": "question", "body": "Which file holds the CSV helper?"})
+    r = api.post(
+        f"/api/tickets/{key}/artifacts/plan/1/comments",
+        headers={"X-Factory": "1"},
+        json={"line": 1, "type": "question", "body": "Which file holds the CSV helper?"},
+    )
     assert r.status_code == 200, r.text
     [plan] = [v for v in api.get(f"/api/tickets/{key}/versions").json() if v["kind"] == "plan"]
     assert plan["comments"][0]["body"] == "Which file holds the CSV helper?" and plan["comments"][0]["line"] == 1

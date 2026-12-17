@@ -114,7 +114,7 @@ function useWidth() {
 
 const since = (ts: number, now?: number) => ago(ts, now).replace(/ ago$/, "");
 
-export function Blueprint({ version, go, now, live, paused, start }: { version?: string; go: Go; now?: number; live: boolean; paused?: boolean; start: () => void }) {
+export function Blueprint({ version, go, now, live, paused, start }: { version?: string; go: Go; now?: number; live: boolean; paused?: boolean; start?: () => void }) {
   const { data: bp, error, reload } = useLive<BP>("/api/blueprint", version);
   const { data: tickets } = useLive<TicketRow[]>("/api/tickets", version);
   // Metrics only after the blueprint has landed: one request at a time is gentler on the console's one DB connection.
@@ -239,7 +239,7 @@ export function Blueprint({ version, go, now, live, paused, start }: { version?:
             <div className="queue-empty">
               <b>Nobody is waiting.</b>
               <span className="muted">The factory has every answer and approval it needs.{active.length === 0 ? "" : " It asks in the ticket thread when that changes."}</span>
-              {active.length === 0 && <button className="btn small" style={{ justifySelf: "start", marginTop: 6 }} onClick={start}><Icon name="plus" size={16} />Start a ticket</button>}
+              {active.length === 0 && start && <button className="btn small" style={{ justifySelf: "start", marginTop: 6 }} onClick={start}><Icon name="plus" size={16} />Start a ticket</button>}
             </div>
           ) : (
             <ol className="queue">

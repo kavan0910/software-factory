@@ -33,6 +33,23 @@ uv run factory console --run  # http://127.0.0.1:8787
 
 Requirements: macOS 14+ or Linux, 16 GB RAM, Docker, `uv`, `git` and `gh`. The full walkthrough (sandbox build, credentials, optional lanes, moving between machines) is in [`docs/SETUP.md`](docs/SETUP.md).
 
+## Use your own API key, accounts and integrations
+
+The repo ships with **no API key**. Out of the box the factory runs on a scripted model, so you can see the whole line work for free. To run real agents on your own account:
+
+1. Open the console, then **Settings → Use my own API key**.
+2. Pick Claude or Gemini, paste your key and switch it on. The key goes into your computer's keychain (never the repo, the database, the run records or the logs), and calls go from your machine straight to the provider. The per-ticket and daily budget caps in `factory.yaml` still apply.
+
+The first time you open the console you are asked to **create the admin account**. After that everything needs a sign-in:
+
+| Role | Can |
+|---|---|
+| `admin` | everything, plus accounts, invite codes, API keys and integrations |
+| `operator` | start and steer tickets, approve, upload to the knowledge base, pause the line |
+| `viewer` | read everything, change nothing |
+
+Admins create accounts directly or hand out one-time **invite codes** (5 minutes to a day). **Settings → Integrations** connects Jira, Sentry and the git host from the console, with tokens kept in the keychain. If you serve the console on a public URL (`factory console --public-url https://…`), it is never open: the first admin needs a setup token printed in the server's terminal.
+
 ## What is here
 
 | Path | What it is |

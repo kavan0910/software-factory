@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ago, clock, get, label, post, tidy, useLive, usd, type TicketRow } from "../api";
 import type { Go } from "../App";
+import { useAuth } from "../auth";
 import { useRef } from "react";
 import { Icon, Markdown, MiniLine, Plate, Skeleton, Waits, type LineShape } from "../ui";
 
@@ -43,7 +44,7 @@ const YOUR_MOVE: Record<string, { title: string; how: string; command?: string }
 
 type Filter = "all" | "waiting" | "moving" | "finished";
 
-export function Runs({ version, go, selected, toast, now, start }: { version?: string; go: Go; selected?: string; toast: (m: string) => void; now?: number; start: () => void }) {
+export function Runs({ version, go, selected, toast, now, start }: { version?: string; go: Go; selected?: string; toast: (m: string) => void; now?: number; start?: () => void }) {
   const { data: rows, error } = useLive<TicketRow[]>("/api/tickets", version);
   const { data: shape } = useLive<LineShape>(rows ? "/api/blueprint" : null, "static");
   const [filter, setFilter] = useState<Filter>("all");
@@ -78,7 +79,7 @@ export function Runs({ version, go, selected, toast, now, start }: { version?: s
         <div className="empty">
           <h2>No ticket has reached the factory yet</h2>
           <p>Start one here, or assign a ticket to the Factory Bot in the tracker. It shows up at intake within seconds.</p>
-          <button className="btn" onClick={start}><Icon name="plus" size={16} />Start a ticket</button>
+          {start && <button className="btn" onClick={start}><Icon name="plus" size={16} />Start a ticket</button>}
         </div>
       )}
       {rows && rows.length > 0 && (
@@ -150,6 +151,7 @@ export function StateChip({ state, human, terminal, paused }: { state: string; h
 const TABS = ["Timeline", "Thread", "Agents", "Artifacts", "Scores", "Predictions"] as const;
 
 function TicketDetail({ ticketKey, version, toast, now }: { ticketKey: string; version?: string; toast: (m: string) => void; now?: number }) {
+  const { can } = useAuth();
   const { data: d, error, reload } = useLive<Detail>(`/api/tickets/${encodeURIComponent(ticketKey)}`, version);
   const [tab, setTab] = useState<(typeof TABS)[number]>("Timeline");
   if (error)
@@ -201,8 +203,8 @@ function TicketDetail({ ticketKey, version, toast, now }: { ticketKey: string; v
         </dl>
       )}
 
-      {d.flags.hook_block && d.flags.hook_block.from === d.state && <HookHold d={d} block={d.flags.hook_block} toast={toast} reload={reload} />}
-      <Actions d={d} waits={waits} toast={toast} reload={reload} />
+      {can.write && d.flags.hook_block && d.flags.hook_block.from === d.state && <HookHold d={d} block={d.flags.hook_block} toast={toast} reload={reload} />}
+      {can.write && <Actions d={d} waits={waits} toast={toast} reload={reload} />}
       {d.mission ? <MissionPanel m={d.mission} /> : d.flags.mission_plan?.milestones ? <MissionPanel m={planned(d.flags.mission_plan)} /> : null}
 
       <div className="tabs" role="tablist" aria-label={`${d.key} records`}>
@@ -550,6 +552,7 @@ function Versioned({ d }: { d: Detail }) {
   const [type, setType] = useState("change");
   const [text, setText] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
+  const { can } = useAuth();
   const load = () => get<Version[]>(`/api/tickets/${d.key}/versions`).then(setVs, () => setVs([]));
   useEffect(() => { load(); }, [d.key, d.state]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!vs || !vs.length) return null;
@@ -571,7 +574,7 @@ function Versioned({ d }: { d: Detail }) {
           </li>
         ))}
       </ol>
-      <form className="row" onSubmit={async (e) => {
+      {can.write && <form className="row" onSubmit={async (e) => {
         e.preventDefault();
         try {
           await post(`/api/tickets/${d.key}/artifacts/${cur.kind}/${cur.version}/comments`, { line, type, body: text });
@@ -585,7 +588,7 @@ function Versioned({ d }: { d: Detail }) {
           placeholder={line ? `On line ${line}` : "On the whole artifact, or pick a line"} />
         <button className="btn small" disabled={!text.trim()}>Comment</button>
         {msg && <span className="muted" role="status">{msg}</span>}
-      </form>
+      </form>}
     </section>
   );
 }

@@ -28,6 +28,9 @@ const ICONS = {
   steer: "M4 18c4-1 6-4 8-8s4-6 8-6M16 4h4v4",
   doc: "M7 3h7l5 5v13H7zM14 3v5h5",
   arrow: "M5 12h14M13 6l6 6-6 6",
+  menu: "M4 6h16M4 12h16M4 18h16",
+  users: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c1-3.6 3.6-5.5 6.5-5.5s5.5 1.9 6.5 5.5M16 4.3a3.5 3.5 0 0 1 0 6.4M18 14.8c1.8.7 3.1 2.4 3.5 5.2",
+  key: "M14 10a4 4 0 1 1-3.5 2.1L4 18.5V21h2.5v-2H9v-2h2l1.9-1.9M15.5 8.5h.01",
 } as const;
 export type IconName = keyof typeof ICONS;
 

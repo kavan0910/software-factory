@@ -112,6 +112,9 @@ class SentryApi:
 
 
 def make_sentry(f: Factory, con, clock):
+    from .integrations import apply_overrides
+
+    apply_overrides(f)  # settings an admin saved in the console win over factory.yaml
     s = f.spec.sentry
     if s.kind == "api":
         return SentryApi.from_keychain(s.url, s.org, s.project, s.token_keychain)

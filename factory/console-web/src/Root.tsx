@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLine } from "./api";
 import App from "./App";
+import { AuthGate, AuthProvider, useAuth } from "./auth";
 import Overview from "./overview/Overview";
 import { parseRoute, type Route } from "./routes";
 import { useTheme, type Theme } from "./theme";
@@ -8,6 +9,8 @@ import { transition } from "./transition";
 // The two looks use the same class and token names, so only the sheet of the view on screen is in the document.
 import shell from "./shell.css?inline";
 import consoleCss from "./styles.css?inline";
+import authCss from "./auth.css?inline";
+import sideCss from "./sidebar.css?inline";
 import overviewCss from "./overview/overview.css?inline";
 import shotCss from "./overview/hero/console-shot.css?inline";
 import clarifyCss from "./overview/sections/clarify.css?inline";
@@ -16,19 +19,31 @@ import featuresCss from "./overview/sections/features.css?inline";
 
 const SHEETS = {
   overview: [shotCss, clarifyCss, lifecycleCss, featuresCss, overviewCss, shell].join("\n"),
-  console: [shell, consoleCss].join("\n"),
+  console: [shell, consoleCss, authCss, sideCss].join("\n"),
 };
 const TITLES = { overview: "Software Factory — tickets in, reviewed pull requests out", console: "Software Factory console" };
 
 const sheet = document.head.appendChild(document.createElement("style"));
 sheet.id = "view-sheet";
 
-const keyOf = (r: Route) => (r.view === "overview" ? "overview" : `console/${r.page}/${r.ticket ?? ""}`);
+const keyOf = (r: Route) => (r.view === "overview" ? "overview" : `console/${r.page}/${r.ticket ?? ""}${r.join ? "/join" : ""}${r.setup ? "/setup" : ""}`);
 
 export default function Root() {
+  return (
+    <AuthProvider>
+      <Views />
+    </AuthProvider>
+  );
+}
+
+function Views() {
   const [route, setRoute] = useState(parseRoute);
   const shown = useRef(route);
-  const { state, error } = useLine();
+  const { me, user } = useAuth();
+  // The landing page is public and shows nothing from the app: the factory is only asked about once the console is
+  // open and the server has accepted whoever is looking (or no accounts exist yet, the open local mode).
+  const appOpen = route.view === "console" && !!me && (!!user || !me.auth_required);
+  const { state, error } = useLine(1200, appOpen);
   const [theme, choose] = useTheme();
 
   useLayoutEffect(() => {
@@ -98,9 +113,12 @@ export default function Root() {
     };
   }, []);
 
-  const waiting = state?.waiting.length ?? 0;
   if (route.view === "console")
-    return <App page={route.page} ticket={route.ticket} state={state} error={error} theme={theme} setTheme={choose} />;
+    return (
+      <AuthGate join={route.join} setup={route.setup}>
+        <App page={route.page} ticket={route.ticket} state={state} error={error} theme={theme} setTheme={choose} />
+      </AuthGate>
+    );
   // on the overview a theme change cross-fades, like a light switch
-  return <Overview waiting={waiting} theme={theme} setTheme={(t: Theme) => transition(() => choose(t))} />;
+  return <Overview waiting={0} theme={theme} setTheme={(t: Theme) => transition(() => choose(t))} />;
 }

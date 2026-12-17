@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { Header, Mark } from '../header'
+import { Mark } from '../header'
+import SiteHeader from './SiteHeader'
 import type { Theme } from '../theme'
 import ConsoleShot from './hero/ConsoleShot'
 import Clarify from './sections/Clarify'
@@ -11,7 +12,7 @@ import Guardrails from './sections/Guardrails'
 // The console is served by the same app, beside this page: one server, one port (`factory console --run`).
 const CONSOLE_URL = '/console/'
 
-// The app's menu, as the console has it: this page is "Overview".
+// This page's own menu: its sections. The app's pages are behind sign-in.
 const NAV = [
   { href: '#features', label: 'Features' },
   { href: '#blueprint', label: 'The blueprint' },
@@ -224,13 +225,7 @@ export default function Overview({ waiting, theme, setTheme }: { waiting: number
   return (
     <>
       <a className="skip" href="#main">Skip to content</a>
-      <Header current="overview" waiting={waiting} theme={theme} setTheme={setTheme} />
-      {/* this page's own row, where the console shows its runner status */}
-      <nav className="status-strip section-strip" data-shell aria-label="On this page">
-        {NAV.map((n) => (
-          <a key={n.href} href={n.href} aria-current={current === n.href.slice(1) ? 'true' : undefined}>{n.label}</a>
-        ))}
-      </nav>
+      <SiteHeader nav={NAV} current={current} theme={theme} setTheme={setTheme} />
 
       <main id="main">
         {/* ---------- hero: one ticket becoming a reviewed PR, worked by the agents ---------- */}

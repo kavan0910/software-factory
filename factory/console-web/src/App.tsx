@@ -7,6 +7,9 @@ import { Knowledge } from "./pages/Knowledge";
 import { Scorers } from "./pages/Scorers";
 import { Benchmarks } from "./pages/Benchmarks";
 import { Definition } from "./pages/Definition";
+import { Settings } from "./pages/Settings";
+import { Users } from "./pages/Users";
+import { AdminsOnly, useAuth } from "./auth";
 import { ENTERING, Icon } from "./ui";
 import { Header } from "./header";
 import { PAGES, type Page } from "./routes";
@@ -30,6 +33,7 @@ export default function App({ page, ticket, state, error, theme, setTheme }: Pro
   const [toast, setToast] = useState<string | null>(null);
   const [entering, setEntering] = useState(() => ENTERING && !entered);
   const startRef = useRef<HTMLDialogElement>(null);
+  const { can, user } = useAuth();
 
   useEffect(() => () => { entered = true; }, []);
   useEffect(() => {
@@ -63,33 +67,38 @@ export default function App({ page, ticket, state, error, theme, setTheme }: Pro
         <div className="row status-row" role="status" aria-live="polite">
           <Runner state={state} error={error} />
           {state && <LineChip state={state} />}
-          {state?.held.length ? <HoldChip held={state.held} onDone={setToast} /> : null}
+          {state?.held.length ? <HoldChip held={state.held} onDone={setToast} canWrite={can.write} /> : null}
           {state && !state.runner.alive && (
             <span className="stopped">
               <Icon name="terminal" size={14} />Nothing moves until the runner starts: <code>factory run</code> or <code>factory console --run</code>
             </span>
+          )}
+          {state?.byo && (
+            <span className="chip line" title="Agent calls run on the API key you added in Settings">Your own API key</span>
           )}
           {state && state.harness === "fake" && (
             <span className="chip quiet" title="Real model calls are off; outputs are scripted and priced at real rates">Scripted model</span>
           )}
         </div>
         <div className="actions">
-          <LineToggle state={state} onDone={setToast} />
-          <button className={`btn small${waiting || error ? "" : " primary"}`} onClick={start} disabled={!!error}
+          {can.write && <LineToggle state={state} onDone={setToast} />}
+          {can.write ? <button className={`btn small${waiting || error ? "" : " primary"}`} onClick={start} disabled={!!error}
             title={error ? "The console can't reach the factory" : waiting ? `${waiting} tickets wait on a person first` : undefined}>
             <Icon name="plus" size={16} />
             Start a ticket
-          </button>
+          </button> : <span className="chip quiet" title="Your role can look but not change anything">Read-only</span>}
         </div>
       </div>
       <main className="content" id="main" tabIndex={-1} aria-label={current.name}>
-        {page === "blueprint" && <Blueprint version={v} go={go} now={state?.now} live={live} paused={state?.line === "paused"} start={start} />}
-        {page === "runs" && <Runs version={v} go={go} selected={ticket} toast={setToast} now={state?.now} start={start} />}
+        {page === "blueprint" && <Blueprint version={v} go={go} now={state?.now} live={live} paused={state?.line === "paused"} start={can.write ? start : undefined} />}
+        {page === "runs" && <Runs version={v} go={go} selected={ticket} toast={setToast} now={state?.now} start={can.write ? start : undefined} />}
         {page === "dashboard" && <Dashboard version={v} />}
         {page === "scorers" && <Scorers version={v} go={go} />}
         {page === "benchmarks" && <Benchmarks version={v} />}
         {page === "knowledge" && <Knowledge version={v} toast={setToast} />}
         {page === "definition" && <Definition />}
+        {page === "users" && (user && can.admin ? <Users toast={setToast} /> : <AdminsOnly />)}
+        {page === "settings" && (can.admin ? <Settings version={v} toast={setToast} /> : <AdminsOnly />)}
       </main>
       <StartDialog dialog={startRef} onStarted={(msg, key) => { setToast(msg); if (key) go("blueprint"); }} />
       {toast && (
@@ -122,11 +131,11 @@ function LineChip({ state }: { state: LineState }) {
   return <span className="chip line">Line running</span>;
 }
 
-function HoldChip({ held, onDone }: { held: string[]; onDone: (m: string) => void }) {
+function HoldChip({ held, onDone, canWrite }: { held: string[]; onDone: (m: string) => void; canWrite: boolean }) {
   return (
     <span className="row" style={{ gap: 6, flexWrap: "nowrap" }}>
       <span className="chip person"><Icon name="hold" size={13} />Held at {held.join(", ")}</span>
-      <button className="btn small release"
+      {canWrite && <button className="btn small release"
         onClick={async () => {
           try {
             await post("/api/hold/release");
@@ -134,7 +143,7 @@ function HoldChip({ held, onDone }: { held: string[]; onDone: (m: string) => voi
           } catch (e) {
             onDone(String(e).replace(/^Error: /, ""));
           }
-        }}>Release</button>
+        }}>Release</button>}
     </span>
   );
 }
