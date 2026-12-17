@@ -44,11 +44,12 @@ The first time you open the console you are asked to **create the admin account*
 
 | Role | Can |
 |---|---|
-| `admin` | everything, plus accounts, invite codes, API keys and integrations |
+| `admin` | everything, plus accounts and invite codes |
+| `manager` | runs the factory and owns **Settings** (API keys, integrations), but cannot touch accounts or invite codes |
 | `operator` | start and steer tickets, approve, upload to the knowledge base, pause the line |
 | `viewer` | read everything, change nothing |
 
-Admins create accounts directly or hand out one-time **invite codes** (5 minutes to a day). **Settings → Integrations** connects Jira, Sentry and the git host from the console, with tokens kept in the keychain. If you serve the console on a public URL (`factory console --public-url https://…`), it is never open: the first admin needs a setup token printed in the server's terminal.
+Admins create accounts directly or hand out one-time **invite codes** (5 minutes to a day, for any role). **Settings → Integrations** connects Jira, Sentry and the git host from the console, with tokens kept in the keychain. If you serve the console on a public URL (`factory console --public-url https://…`), it is never open: the first admin needs a setup token printed in the server's terminal.
 
 ## What is here
 
