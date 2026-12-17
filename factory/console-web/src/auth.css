@@ -49,3 +49,12 @@ dialog input[type="email"] { width: 100%; background: var(--surface); border: 1p
 .test-result { display: inline-flex; align-items: center; gap: 6px; font: 400 12.5px var(--mono); }
 .test-result.ok { color: var(--pass); }
 .test-result.bad { color: var(--fail); }
+
+/* the "are you sure?" popup for changes to people */
+dialog.confirm { width: min(440px, calc(100vw - 32px)); }
+dialog.confirm .dhead p { font: 400 14px/1.55 var(--sans); color: var(--ink-2, var(--muted)); }
+dialog.confirm .dhead p b { color: var(--ink); font-weight: 600; }
+dialog.confirm .dbody { padding-top: 18px; }
+.btn.primary.danger { background: var(--fail); border-color: var(--fail); color: #fff; }
+.btn.primary.danger:hover { background: color-mix(in srgb, var(--fail) 88%, #000); }
+.btn.primary.danger:disabled { background: var(--fail); border-color: var(--fail); color: #fff; }

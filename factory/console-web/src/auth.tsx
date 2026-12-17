@@ -3,9 +3,9 @@ import { get, post } from "./api";
 import { Mark } from "./header";
 import { Icon } from "./ui";
 
-export type Role = "admin" | "operator" | "viewer";
+export type Role = "admin" | "manager" | "operator" | "viewer";
 export type User = { id: string; email: string; name: string; role: Role };
-export type Me = { auth_required: boolean; setup_needed: boolean; user: User | null; can: { write: boolean; admin: boolean } };
+export type Me = { auth_required: boolean; setup_needed: boolean; user: User | null; can: { write: boolean; admin: boolean; settings: boolean } };
 
 type Auth = {
   me: Me | null;
@@ -19,7 +19,7 @@ type Auth = {
 };
 
 const say = (e: unknown) => String(e).replace(/^Error: /, "");
-const NONE = { write: false, admin: false };
+const NONE = { write: false, admin: false, settings: false };
 const Ctx = createContext<Auth | null>(null);
 
 export function useAuth(): Auth {
@@ -61,11 +61,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 }
 
 /** What the console shows to someone who may not see a page. */
-export function AdminsOnly() {
+export function AdminsOnly({ settings = false }: { settings?: boolean }) {
   return (
     <div className="empty" role="status">
-      <h2>Admins only</h2>
-      <p>This page is for administrators. Ask an admin if you need a change here.</p>
+      <h2>{settings ? "Admins and managers only" : "Admins only"}</h2>
+      <p>{settings ? "Settings are for admins and managers." : "This page is for administrators."} Ask an admin if you need a change here.</p>
     </div>
   );
 }

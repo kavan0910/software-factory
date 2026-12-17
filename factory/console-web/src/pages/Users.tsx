@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ago, del, patch, post, useLive } from "../api";
 import { generatePassword, useAuth, type Role } from "../auth";
 import { Icon, Skeleton } from "../ui";
@@ -10,7 +10,8 @@ type Fresh = { id: string; code: string; expires_at: number; role: Role };
 
 const say = (e: unknown) => String(e).replace(/^Error: /, "");
 const ROLES: { id: Role; name: string; help: string }[] = [
-  { id: "admin", name: "Admin", help: "Everything, including accounts and integrations" },
+  { id: "admin", name: "Admin", help: "Everything, including accounts and invite codes" },
+  { id: "manager", name: "Manager", help: "Runs the factory and owns Settings (API keys, integrations), but not people" },
   { id: "operator", name: "Operator", help: "Can start, steer and approve work" },
   { id: "viewer", name: "Viewer", help: "Can look, not change" },
 ];
@@ -34,12 +35,54 @@ function RoleSelect({ id, value, onChange, disabled, label }: { id?: string; val
   );
 }
 
+const roleName = (r: Role) => ROLES.find((x) => x.id === r)?.name ?? r;
+const aRole = (r: Role) => `${r === "admin" || r === "operator" ? "an" : "a"} ${roleName(r)}`;
+
+type Ask = { title: string; body: React.ReactNode; confirm: string; danger?: boolean; run: () => Promise<unknown> };
+
+/** Every change to people goes through this: nothing happens until the admin says yes. */
+function ConfirmDialog({ ask, onClose }: { ask: Ask | null; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [working, setWorking] = useState(false);
+  const last = useRef<Ask | null>(null);
+  if (ask) last.current = ask;
+  const shown = ask ?? last.current;
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (ask && !d.open) d.showModal();
+    if (!ask && d.open) d.close();
+  }, [ask]);
+  if (!shown) return null;
+  return (
+    <dialog ref={ref} className="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-body"
+      onCancel={(e) => { if (working) e.preventDefault(); else onClose(); }}
+      onClick={(e) => { if (e.target === ref.current && !working) onClose(); }}>
+      <div className="dhead">
+        <h2 id="confirm-title">{shown.title}</h2>
+        <p id="confirm-body">{shown.body}</p>
+      </div>
+      <div className="dbody">
+        <div className="row" style={{ justifyContent: "flex-end" }}>
+          <button type="button" className="btn ghost" autoFocus disabled={working} onClick={onClose}>Cancel</button>
+          <button type="button" className={`btn primary${shown.danger ? " danger" : ""}`} disabled={working}
+            onClick={async () => {
+              setWorking(true);
+              try { await shown.run(); } finally { setWorking(false); onClose(); }
+            }}>{working ? "Working…" : shown.confirm}</button>
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
 /** Admin: who can sign in, and what they may do. */
 export function Users({ toast }: { toast: (m: string) => void }) {
   const { user: me } = useAuth();
   const { data, error, reload } = useLive<Data>("/api/users", undefined);
   const createRef = useRef<HTMLDialogElement>(null);
-  const [panel, setPanel] = useState<{ id: string; kind: "reset" | "remove" } | null>(null);
+  const [panel, setPanel] = useState<{ id: string } | null>(null);
+  const [ask, setAsk] = useState<Ask | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [newPw, setNewPw] = useState("");
@@ -76,7 +119,7 @@ export function Users({ toast }: { toast: (m: string) => void }) {
         <div>
           <p className="page">Users</p>
           <h1>{data.users.length} {data.users.length === 1 ? "account" : "accounts"}</h1>
-          <p className="lede">Admins can do everything, operators can start and steer work, viewers can only look.</p>
+          <p className="lede">Admins can do everything. Managers run the factory and Settings but not people. Operators start and steer work. Viewers can only look.</p>
         </div>
       </section>
       {problem && <p role="alert" className="error">{problem}</p>}
@@ -93,7 +136,7 @@ export function Users({ toast }: { toast: (m: string) => void }) {
             <tbody>
               {data.users.map((u) => {
                 const self = u.id === me?.id;
-                const open = panel?.id === u.id ? panel.kind : null;
+                const open = panel?.id === u.id;
                 const lastAdmin = u.role === "admin" && !u.disabled && admins <= 1;
                 return [
                   <tr key={u.id}>
@@ -101,7 +144,12 @@ export function Users({ toast }: { toast: (m: string) => void }) {
                     <td className="wrap-any">{u.email}</td>
                     <td>
                       <RoleSelect label={`Role for ${u.name}`} value={u.role} disabled={self || busy === u.id || lastAdmin}
-                        onChange={(r) => change(u, { role: r }, `${u.name} is now ${r === "admin" ? "an admin" : `a${r === "operator" ? "n" : ""} ${r}`}`)} />
+                        onChange={(r) => setAsk({
+                          title: "Change this role?",
+                          body: <><b>{u.name}</b> goes from {roleName(u.role)} to {roleName(r)}. {ROLES.find((x) => x.id === r)?.help}.</>,
+                          confirm: `Make ${u.name.split(" ")[0]} ${aRole(r)}`,
+                          run: () => change(u, { role: r }, `${u.name} is now ${aRole(r)}`),
+                        })} />
                     </td>
                     <td>{u.disabled ? <span className="chip fail">Disabled</span> : <span className="chip pass">Active</span>}</td>
                     <td>{u.last_login ? ago(u.last_login) : <span className="faint">never</span>}</td>
@@ -110,34 +158,53 @@ export function Users({ toast }: { toast: (m: string) => void }) {
                         <button className="btn small" disabled={self || busy === u.id || lastAdmin}
                           aria-label={`${u.disabled ? "Enable" : "Disable"} ${u.name}`}
                           title={self ? "You cannot disable yourself" : undefined}
-                          onClick={() => change(u, { disabled: !u.disabled }, u.disabled ? `${u.name} can sign in again` : `${u.name} is signed out and blocked`)}>
+                          onClick={() => setAsk(u.disabled ? {
+                            title: "Let them sign in again?",
+                            body: <><b>{u.name}</b> will be able to sign in with their password again.</>,
+                            confirm: "Enable",
+                            run: () => change(u, { disabled: false }, `${u.name} can sign in again`),
+                          } : {
+                            title: "Disable this account?",
+                            body: <><b>{u.name}</b> is signed out at once and cannot sign in until you enable them again.</>,
+                            confirm: "Disable",
+                            danger: true,
+                            run: () => change(u, { disabled: true }, `${u.name} is signed out and blocked`),
+                          })}>
                           {u.disabled ? "Enable" : "Disable"}
                         </button>
-                        <button className="btn small" aria-expanded={open === "reset"} aria-label={`Reset password for ${u.name}`}
-                          onClick={() => { setNewPw(generatePassword()); setPanel(open === "reset" ? null : { id: u.id, kind: "reset" }); }}>Reset password</button>
-                        <button className="btn small" disabled={self || lastAdmin} aria-expanded={open === "remove"} aria-label={`Remove ${u.name}`}
+                        <button className="btn small" aria-expanded={open} aria-label={`Reset password for ${u.name}`}
+                          onClick={() => { setNewPw(generatePassword()); setPanel(open ? null : { id: u.id }); }}>Reset password</button>
+                        <button className="btn small" disabled={self || lastAdmin} aria-label={`Remove ${u.name}`}
                           title={self ? "You cannot remove yourself" : undefined}
-                          onClick={() => setPanel(open === "remove" ? null : { id: u.id, kind: "remove" })}>Remove</button>
+                          onClick={() => setAsk({
+                            title: "Remove this account?",
+                            body: <><b>{u.name}</b> ({u.email}) loses access at once. This cannot be undone.</>,
+                            confirm: "Remove account",
+                            danger: true,
+                            run: () => run(u.id, () => del(`/api/users/${u.id}`), `${u.name} was removed`),
+                          })}>Remove</button>
                       </div>
                     </td>
                   </tr>,
                   open && (
                     <tr key={`${u.id}-panel`} className="user-panel">
                       <td colSpan={6}>
-                        {open === "remove" ? (
-                          <div className="row" role="group" aria-label={`Confirm removing ${u.name}`}>
-                            <span>Remove <b>{u.name}</b>? They lose access at once and this cannot be undone.</span>
-                            <button className="btn small primary" autoFocus disabled={busy === u.id}
-                              onClick={async () => { if (await run(u.id, () => del(`/api/users/${u.id}`), `${u.name} was removed`)) setPanel(null); }}>Yes, remove</button>
-                            <button className="btn small ghost" onClick={() => setPanel(null)}>Keep</button>
-                          </div>
-                        ) : (
-                          <form className="row" onSubmit={async (e) => {
+                        {(
+                          <form className="row" onSubmit={(e) => {
                             e.preventDefault();
-                            if (await run(u.id, () => patch(`/api/users/${u.id}`, { password: newPw }), `New password set for ${u.name}`)) {
-                              await copy(newPw);
-                              setPanel(null);
-                            }
+                            const pw = newPw;
+                            setAsk({
+                              title: "Set a new password?",
+                              body: <><b>{u.name}</b>'s current password stops working and they are signed out everywhere. The new one is copied for you to pass on.</>,
+                              confirm: "Set new password",
+                              danger: true,
+                              run: async () => {
+                                if (await run(u.id, () => patch(`/api/users/${u.id}`, { password: pw }), `New password set for ${u.name}`)) {
+                                  await copy(pw);
+                                  setPanel(null);
+                                }
+                              },
+                            });
                           }}>
                             <label htmlFor={`pw-${u.id}`}>New password for {u.name}</label>
                             <input id={`pw-${u.id}`} type="text" value={newPw} onChange={(e) => setNewPw(e.target.value)} minLength={10} required
@@ -161,18 +228,26 @@ export function Users({ toast }: { toast: (m: string) => void }) {
 
       <section className="card" aria-labelledby="invite-h">
         <h2 id="invite-h">Invite someone<small>they choose their own password</small></h2>
-        <form className="row invite-form" onSubmit={async (e) => {
+        <form className="row invite-form" onSubmit={(e) => {
           e.preventDefault();
-          setBusy("invite");
-          setProblem(null);
-          try {
-            setFresh(await post<Fresh>("/api/invites", { role: inviteRole, minutes }));
-            reload();
-          } catch (err) {
-            setProblem(say(err));
-          } finally {
-            setBusy(null);
-          }
+          const role = inviteRole, mins = minutes;
+          setAsk({
+            title: "Generate an invite code?",
+            body: <>Anyone holding the code can create {aRole(role)} account for the next {LIFETIMES.find(([m]) => m === mins)?.[1]}. You will see the code once.</>,
+            confirm: "Generate code",
+            run: async () => {
+              setBusy("invite");
+              setProblem(null);
+              try {
+                setFresh(await post<Fresh>("/api/invites", { role, minutes: mins }));
+                reload();
+              } catch (err) {
+                setProblem(say(err));
+              } finally {
+                setBusy(null);
+              }
+            },
+          });
         }}>
           <label className="af inline"><span>Role</span>
             <RoleSelect label="Role" value={inviteRole} onChange={setInviteRole} />
@@ -217,7 +292,13 @@ export function Users({ toast }: { toast: (m: string) => void }) {
                     <td>{i.used_by ?? <span className="faint">–</span>}</td>
                     <td>{i.status === "active" && (
                       <button className="btn small" disabled={busy === i.id} aria-label={`Revoke invite ending ${i.hint}`}
-                        onClick={() => run(i.id, () => del(`/api/invites/${i.id}`), "Invite revoked")}>Revoke</button>
+                        onClick={() => setAsk({
+                          title: "Revoke this invite?",
+                          body: <>The code ending <b>{i.hint}</b> stops working at once.</>,
+                          confirm: "Revoke invite",
+                          danger: true,
+                          run: () => run(i.id, () => del(`/api/invites/${i.id}`), "Invite revoked"),
+                        })}>Revoke</button>
                     )}</td>
                   </tr>
                 ))}
@@ -227,6 +308,7 @@ export function Users({ toast }: { toast: (m: string) => void }) {
         )}
       </section>
 
+      <ConfirmDialog ask={ask} onClose={() => setAsk(null)} />
       <CreateDialog dialog={createRef} onCreated={(name) => { toast(`${name}'s account is ready`); reload(); }} />
     </div>
   );
@@ -237,20 +319,23 @@ function CreateDialog({ dialog, onCreated }: { dialog: React.RefObject<HTMLDialo
   const [role, setRole] = useState<Role>("operator");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [sure, setSure] = useState<{ name: string; email: string } | null>(null); // second step: "are you sure?" before anything is created
   return (
     <dialog ref={dialog} aria-labelledby="create-title"
       onClick={(e) => { if (e.target === dialog.current) dialog.current?.close(); }}
-      onClose={() => { setError(null); setPw(""); }}>
+      onClose={() => { setError(null); setPw(""); setSure(null); }}>
       <form method="dialog" onSubmit={async (e) => {
         e.preventDefault();
         const form = e.currentTarget;
         const fd = new FormData(form);
+        if (!sure) { setSure({ name: String(fd.get("name")).trim(), email: String(fd.get("email")).trim() }); return; }
         setBusy(true);
         setError(null);
         try {
           await post("/api/users", { email: String(fd.get("email")).trim(), name: String(fd.get("name")).trim(), password: pw, role });
           dialog.current?.close();
           form.reset();
+          setSure(null);
           onCreated(String(fd.get("name")));
         } catch (err) {
           setError(say(err));
@@ -259,10 +344,13 @@ function CreateDialog({ dialog, onCreated }: { dialog: React.RefObject<HTMLDialo
         }
       }}>
         <div className="dhead">
-          <h2 id="create-title">Create account</h2>
-          <p>Make the account yourself and pass the password on. Or invite them and let them choose.</p>
+          <h2 id="create-title">{sure ? "Create this account?" : "Create account"}</h2>
+          <p>{sure
+            ? <>An account for <b>{sure.name}</b> ({sure.email}) is created as {aRole(role)}. They can sign in at once with the password you set.</>
+            : "Make the account yourself and pass the password on. Or invite them and let them choose."}</p>
         </div>
         <div className="dbody">
+          <div style={{ display: sure ? "none" : "grid", gap: 16 }}>
           <label>Name<input type="text" name="name" required autoFocus autoComplete="off" /></label>
           <label>Email<input type="email" name="email" required autoComplete="off" spellCheck={false} /></label>
           <label>Password (at least 10 characters)
@@ -273,10 +361,11 @@ function CreateDialog({ dialog, onCreated }: { dialog: React.RefObject<HTMLDialo
             </span>
           </label>
           <label>Role<RoleSelect label="Role" value={role} onChange={setRole} /></label>
+          </div>
           {error && <p className="error" role="alert" style={{ margin: 0 }}>{error}</p>}
           <div className="row" style={{ justifyContent: "flex-end" }}>
-            <button type="button" className="btn ghost" onClick={() => dialog.current?.close()}>Cancel</button>
-            <button type="submit" className="btn primary" disabled={busy}>{busy ? "Creating…" : "Create account"}</button>
+            <button type="button" className="btn ghost" onClick={() => (sure ? setSure(null) : dialog.current?.close())}>{sure ? "Back" : "Cancel"}</button>
+            <button type="submit" className="btn primary" disabled={busy}>{busy ? "Creating…" : sure ? "Yes, create account" : "Create account"}</button>
           </div>
         </div>
       </form>

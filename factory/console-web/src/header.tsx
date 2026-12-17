@@ -42,7 +42,7 @@ export function Header({ current, waiting, theme, setTheme }: Props) {
   const [open, setOpen] = useState(false);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const { me, user, can } = useAuth();
-  const pages = PAGES.filter((p) => (p.id === "users" ? !!user && can.admin : p.id === "settings" ? can.admin : true));
+  const pages = PAGES.filter((p) => (p.id === "users" ? !!user && can.admin : p.id === "settings" ? can.settings : true));
 
   // the layout reads the width of the menu from the document
   useEffect(() => {
@@ -102,10 +102,6 @@ export function Header({ current, waiting, theme, setTheme }: Props) {
           <button type="button" className="side-close" onClick={() => setOpen(false)} aria-label="Close the menu"><Icon name="x" size={18} /></button>
         </div>
         <nav className="side-nav" aria-label="Pages">
-          <a href="/" title="Overview">
-            <Icon name="home" size={18} />
-            <span className="side-label">Overview</span>
-          </a>
           {pages.map((p) => (
             <a key={p.id} href={`/console/#/${p.id}`} aria-current={p.id === current ? "page" : undefined} title={p.name}>
               <Icon name={p.icon} size={18} />
