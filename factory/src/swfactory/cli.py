@@ -823,6 +823,33 @@ def cmd_mcp(args) -> int:  # pragma: no cover - stdio loop
     return 0
 
 
+def cmd_admin_create(args) -> int:
+    """Make an account without the browser (the first admin, or a locked-out one). With no --password a strong one is
+    generated and printed once, and never stored anywhere else."""
+    import getpass
+    import secrets
+
+    from . import auth
+
+    f = load_factory(_root(args))
+    con = db.connect(f.path(f.spec.paths.state_db))
+    auth.ensure(con)
+    password, shown = args.password, False
+    if password is None and args.prompt:
+        password = getpass.getpass("Password (10+ characters): ")
+    if password is None:
+        password, shown = secrets.token_urlsafe(15), True
+    try:
+        user = auth.create_user(con, args.email, args.name or "", password, args.role)
+    except auth.AuthError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    print(f"Created {user['role']} {user['email']}")
+    if shown:
+        print(f"Password (shown once, change it under Users > Reset password): {password}")
+    return 0
+
+
 def cmd_console(args) -> int:  # pragma: no cover - server loop
     from .console.app import serve
 
@@ -1078,11 +1105,25 @@ def main(argv: list[str] | None = None) -> int:
     bu.add_argument("--add", type=float, help="dollars to add to the ticket's hard budget")
     bu.add_argument("--daily", type=float, help="the cap over every agent call in 24h (overrides factory.yaml)")
     bu.set_defaults(fn=cmd_budget)
+    ad = sub.add_parser("admin", help="accounts for the console")
+    ads = ad.add_subparsers(dest="admin_cmd", required=True)
+    ac = ads.add_parser("create", help="create an account (the first one should be an admin)")
+    ac.add_argument("--email", required=True)
+    ac.add_argument("--name", default="")
+    ac.add_argument("--role", choices=["admin", "operator", "viewer"], default="admin")
+    ac.add_argument("--password", help="avoid: it lands in your shell history. Omit to generate one")
+    ac.add_argument("--prompt", action="store_true", help="type the password at a hidden prompt instead")
+    ac.set_defaults(fn=cmd_admin_create)
+
     co = sub.add_parser("console", help="the app: landing page at http://127.0.0.1:8787/, console at /console/")
     co.add_argument("--port", type=int, default=8787)
     co.add_argument("--run", action="store_true", help="also run the line (the one runner) in this process")
     co.add_argument("--step-delay", type=float, default=0, help="seconds between state changes (demo pacing)")
-    co.add_argument("--public-url", help="also answer at this https address (tailscale serve); it has no login")
+    co.add_argument(
+        "--public-url",
+        help="also answer at this https address (tailscale serve). Sign-in is always required there; the first "
+        "admin needs the setup token printed at start",
+    )
     co.set_defaults(fn=cmd_console)
 
     args = p.parse_args(argv)

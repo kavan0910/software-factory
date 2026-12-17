@@ -15,7 +15,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
 
-from .. import db, guardrails
+from .. import credentials, db, guardrails
 from ..config import Factory
 from ..retention import redact
 from ..schemas import SCHEMAS
@@ -42,14 +42,56 @@ class HarnessContext:
     clock: object = time.time
 
 
+class ByoHarness:
+    """The default harness, unless the person running the factory switched on "Use my own API key" in Settings.
+
+    Decided at every call, not at start-up, so flipping the switch takes effect on the next agent call without a
+    restart and in every process that shares the state database (the runner, the console, the CLI). On, the call goes to
+    the chosen provider on the person's own key; off, it goes wherever factory.yaml says (the scripted model, by
+    default). The budget caps apply either way."""
+
+    def __init__(self, factory: Factory, base: Harness):
+        self.factory, self.base, self._last = factory, base, base
+
+    @property
+    def name(self) -> str:  # recorded on the run row, so it is the harness the last call actually used
+        return self._last.name
+
+    def run(self, call, agent, model, system_prompt):
+        f = self.factory
+        con = db.connect(f.path(f.spec.paths.state_db))
+        try:
+            provider = credentials.provider_enabled(con)
+        finally:
+            con.close()
+        if provider is None:
+            self._last = self.base
+            return self.base.run(call, agent, model, system_prompt)
+        key = credentials.read_key(provider)
+        if not key:
+            raise RealCallsDisabled(
+                f"Settings says to use your own {credentials.PROVIDERS[provider].name} key, "
+                "but none is stored: add it again"
+            )
+        self._last = _build(f, credentials.PROVIDERS[provider].harness, allow=True, key=key)
+        return self._last.run(call, agent, model, system_prompt)
+
+
 def make_harness(factory: Factory, kind: str | None = None) -> Harness:
-    kind = kind or factory.spec.harness.default
-    allow = factory.spec.harness.allow_real_calls
+    """`kind` given: exactly that harness (benchmarks and tests ask for one). Not given: the factory's default, which a
+    person's own API key (Settings) can override at call time."""
+    if kind:
+        return _build(factory, kind)
+    return ByoHarness(factory, _build(factory, factory.spec.harness.default))
+
+
+def _build(factory: Factory, kind: str, *, allow: bool | None = None, key: str | None = None) -> Harness:
+    allow = factory.spec.harness.allow_real_calls if allow is None else allow
     if kind == "fake":
         scripts = factory.spec.harness.fake_scripts
         return FakeHarness(scripts_dir=factory.path(scripts) if scripts else None)
     if kind == "sdk":
-        return SdkHarness(allow, max_call_usd=factory.spec.harness.max_call_usd)
+        return SdkHarness(allow, max_call_usd=factory.spec.harness.max_call_usd, key=key)
     if kind == "claude-cli":
         return ClaudeCliHarness(allow, max_call_usd=factory.spec.harness.max_call_usd)
     if kind == "gemini":  # keyed by the tier's Claude model id, which is what run_agent passes in
@@ -58,6 +100,7 @@ def make_harness(factory: Factory, kind: str | None = None) -> Harness:
             allow,
             {tiers[t].id: m for t, m in factory.spec.harness.gemini.items() if t in tiers},
             max_output_tokens=factory.spec.harness.max_output_tokens,
+            key=key,
         )
     raise ValueError(f"unknown harness {kind!r}")
 

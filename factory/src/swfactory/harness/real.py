@@ -41,19 +41,30 @@ def parse_json_object(text: str) -> dict:
 class SdkHarness:
     name = "sdk"
 
-    def __init__(self, allow_real_calls: bool, keychain_service: str = "factory/anthropic", max_call_usd: float = 2.0):
+    def __init__(
+        self,
+        allow_real_calls: bool,
+        keychain_service: str = "factory/anthropic",
+        max_call_usd: float = 2.0,
+        key: str | None = None,
+    ):
         self.max_call_usd = max_call_usd  # the SDK stops a call that would cost more (COST-1)
         self.allow = allow_real_calls
         self.service = keychain_service
+        self._key = key  # a person's own key (credentials.py); None reads the operator's Keychain entry
 
     def run(self, call: AgentCall, agent: AgentSpec, model: ModelSpec, system_prompt: str) -> RawResult:
         if not self.allow:
             raise RealCallsDisabled("harness.allow_real_calls is false in factory.yaml")
-        import keyring
-
-        key = keyring.get_password(self.service, "api-key")
+        key = self._key
         if not key:
-            raise RealCallsDisabled(f"no Anthropic API key in Keychain service {self.service!r} (account 'api-key')")
+            import keyring
+
+            key = keyring.get_password(self.service, "api-key")
+        if not key:
+            raise RealCallsDisabled(
+                f"no Anthropic API key: add yours in the console's Settings, or in Keychain service {self.service!r}"
+            )
         try:
             from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, query  # type: ignore
         except ImportError as e:  # pragma: no cover
@@ -161,17 +172,23 @@ class GeminiHarness:
         retries: int = 4,
         client=None,
         max_output_tokens: int = 32768,
+        key: str | None = None,
     ):
         self.allow, self.models, self.service = allow_real_calls, models, keychain_service
+        self._own_key = key  # a person's own key (credentials.py); None reads the operator's Keychain entry
         self.timeout, self.retries, self._client = timeout_s, retries, client
         self.max_output_tokens = max_output_tokens
 
     def _key(self) -> str:
+        if self._own_key:
+            return self._own_key
         import keyring
 
         key = keyring.get_password(self.service, "api-key")
         if not key:
-            raise RealCallsDisabled(f"no Gemini API key in Keychain service {self.service!r} (account 'api-key')")
+            raise RealCallsDisabled(
+                f"no Gemini API key: add yours in the console's Settings, or in Keychain service {self.service!r}"
+            )
         return key
 
     def run(self, call: AgentCall, agent: AgentSpec, model: ModelSpec, system_prompt: str) -> RawResult:
