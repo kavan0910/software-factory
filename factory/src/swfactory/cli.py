@@ -1121,8 +1121,9 @@ def main(argv: list[str] | None = None) -> int:
     co.add_argument("--step-delay", type=float, default=0, help="seconds between state changes (demo pacing)")
     co.add_argument(
         "--public-url",
-        help="also answer at this https address (tailscale serve). Sign-in is always required there; the first "
-        "admin needs the setup token printed at start",
+        action="append",
+        help="also answer at this https address (tailscale serve or funnel); repeat it for several. Sign-in is "
+        "always required there; the first admin needs the setup token printed at start",
     )
     co.set_defaults(fn=cmd_console)
 

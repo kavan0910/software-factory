@@ -148,7 +148,13 @@ def _public(url: str) -> tuple[str, str]:
     return f"https://{u.netloc.lower().removesuffix(':443')}", u.hostname
 
 
-def create_app(root: str | Path = ".", port: int = 8787, public_url: str | None = None) -> FastAPI:
+def create_app(
+    root: str | Path = ".", port: int = 8787, public_url: str | list[str] | tuple[str, ...] | None = None
+) -> FastAPI:
+    """`public_url`: one outside address, or several (a tailnet-only one and a public Funnel one, say): each is an
+    allowed Host and an allowed Origin for writes. Any of them makes the console require sign-in."""
+    public_urls = [public_url] if isinstance(public_url, str) else list(public_url or [])
+    public_url = public_urls[0] if public_urls else None  # sign-in and the setup token key off "served publicly"
     f = load_factory(root)
     con = db.connect(f.path(f.spec.paths.state_db))
     ops = Operator(f, con=con)
@@ -167,10 +173,11 @@ def create_app(root: str | Path = ".", port: int = 8787, public_url: str | None 
     from starlette.middleware.trustedhost import TrustedHostMiddleware
 
     hosts = ["127.0.0.1", "localhost", "testserver"]
-    if public_url:
-        origin, host = _public(public_url)
+    for url in public_urls:
+        origin, host = _public(url)
         allowed_origins.add(origin)
-        hosts.append(host)
+        if host not in hosts:
+            hosts.append(host)
 
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
 
@@ -779,7 +786,7 @@ def serve(
     port: int = 8787,
     run: bool = False,
     step_delay: float | None = None,
-    public_url: str | None = None,
+    public_url: str | list[str] | None = None,
 ) -> None:
     import uvicorn
 
