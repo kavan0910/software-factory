@@ -10,6 +10,7 @@ const CONSOLE_URL = '/console/'
 // This page's own menu: its sections. The app's pages are behind sign-in.
 const NAV = [
   { href: '#blueprint', label: 'How it works' },
+  { href: '#projects', label: 'Projects' },
   { href: '#gates', label: 'You decide' },
   { href: '#safety', label: 'Safety' },
   { href: '#faq', label: 'FAQ' },
@@ -70,6 +71,8 @@ const FAQ = [
   ['Which models does it use?', 'Opus 5.5 for the Lead and Dev, Sonnet 5.5 for the specialists and Haiku 5.5 for scoring. These are starting points: benchmarks on your own past tickets decide the model for each stage.'],
   ['Where does it run?', 'Locally on a Mac for this proof of concept. Only Jira, GitHub and the model API are outside. Agent commands run inside a throwaway container per ticket.'],
   ['What happens to a ticket that’s too big?', 'The TPM sizes every ticket during clarification. One that is too big becomes a mission: the Lead splits it into milestones and child tickets, you approve the split once with /approve-mission, and each child runs the normal line.'],
+  ['Can several teams share one factory?', 'Yes. Each team gets a project with its own repos and people. A person sees only the projects they belong to, and what they can do there is their role in that project. Admins see and manage everything, including which repo is used by which project.'],
+  ['Who can sign in?', 'Admins create accounts or hand out one-time invite codes. Every change to people or roles asks for confirmation first. Your own model API key and the Jira, Sentry and GitHub connections are added in Settings; tokens stay in the keychain, never in the repo or the logs.'],
   ['What does it need from us?', 'A Jira sandbox project with a Factory Bot user, two private GitHub repos (the pilot app and the factory) and an API key for the models.'],
   ['Are these results yet?', 'Not yet. This is the design for a proof of concept. Its numbers will come from seeded runs on the pilot app; the figures quoted from Warp are theirs, from Zach Lloyd’s talk.'],
 ]
@@ -282,6 +285,30 @@ export default function Overview({ waiting, theme, setTheme }: { waiting: number
                 </div>
               </div>
             </div>
+          </div>
+        </section>
+
+        {/* ---------- projects: repos, people, roles ---------- */}
+        <section className="section" id="projects" aria-labelledby="projects-title">
+          <div className="wrap">
+            <div className="head reveal">
+              <Label>Projects</Label>
+              <h2 id="projects-title">Many projects, many repos, the right people in&nbsp;each.</h2>
+            </div>
+            <ol className="contrast">
+              {[
+                ['Repos', 'A project holds its repos', 'A ticket belongs to one project by its key, so PAY-12 goes to Payments and its repos. Admins see which repo serves which project.', 'PAY → payments-api, web-app'],
+                ['People', 'A role in each project', 'Viewer, operator or manager, set per project. The same person can run Payments and only watch Website, and sees nothing of any project they are not in.', 'Payments: manager · Website: viewer'],
+                ['Changes', 'One ticket, several repos', 'When a change needs more than one repo, the Lead splits it by repo. Each part gets its own pull request, and the ticket is done once a person has merged them all.', 'api PR → web PR → done'],
+              ].map(([what, title, text, tag], i) => (
+                <li key={title} className="c-item reveal lit" style={{ '--i': i } as CSSProperties}>
+                  <p className="was">{what}</p>
+                  <h3>{title}</h3>
+                  <p>{text}</p>
+                  <p className="c-tag" aria-hidden="true">{tag}</p>
+                </li>
+              ))}
+            </ol>
           </div>
         </section>
 
