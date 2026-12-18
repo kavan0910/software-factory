@@ -358,6 +358,9 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
                 continue
             project = projects.project_for_key(self.con, issue.key)  # by the key's prefix; None: admins only
             repo = projects.primary_repo(self.con, project, self.f.spec.repos)
+            wanted = db.get_control(self.con, f"repo:{issue.key}")  # a mission child: the repo the Lead named
+            if wanted:
+                repo = projects.child_repo(self.con, project, wanted, self.f.spec.repos)
             self.con.execute(
                 "INSERT INTO tickets (key, repo, title, description, creator, issue_type, state, state_since,"
                 " created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -986,9 +989,11 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         pm: Questions = self.agent(t, "pm", "clarify", inputs)
         questions = list(pm.questions)
         if round_no == 1:
-            tpm: TechReview = self.agent(
-                t, "tpm", "clarify", {"ticket": self.ticket_input(t), "pm_questions": [q.text for q in pm.questions]}
-            )
+            tpm_in = {"ticket": self.ticket_input(t), "pm_questions": [q.text for q in pm.questions]}
+            repos_here = projects.project_repo_names(self.con, projects.ticket_project(self.con, t.key))
+            if len(repos_here) > 1 and not t.flags.get("mission"):  # only a project with several repos is asked
+                tpm_in["repos"] = repos_here
+            tpm: TechReview = self.agent(t, "tpm", "clarify", tpm_in)
             self.con.execute(
                 "UPDATE tickets SET work_type = ?, size = ? WHERE key = ?", (tpm.work_type, tpm.size, t.key)
             )
@@ -1004,8 +1009,11 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
                     f"{tpm.reason or 'please split it into smaller tickets'}.",
                 )
                 return self.transition(t, "rejected", "oversized", why=tpm.reason)
-            if tpm.oversized:  # R6.2: no longer a rejection; the Lead proposes a mission
-                return self.transition(t, "mission-plan", "oversized_mission", why=tpm.reason or tpm.size)
+            if tpm.oversized or (tpm.spans_repos and "repos" in tpm_in):
+                # R6.2: no longer a rejection; the Lead proposes a mission. A change across several repos is one too:
+                # each child changes one repo, with its own PR, and the parent is done when every child has landed.
+                why = tpm.reason or (f"spans {len(repos_here)} repos" if tpm.spans_repos else tpm.size)
+                return self.transition(t, "mission-plan", "oversized_mission", why=why)
             questions += clarify.new_questions(questions, tpm.questions)  # the TPM must not re-ask what PM asks
             if flags.get("clarify_override") != "no-questions":
                 # Learned clarification (R5.2): the creator x repo x work type profile decides how much to ask.

@@ -486,6 +486,26 @@ def assign_ticket(con: sqlite3.Connection, key: str, project: str | None, repo: 
     con.execute("INSERT OR IGNORE INTO ticket_repos (ticket, repo) VALUES (?, ?)", (key, repo))
 
 
+def project_repo_names(con: sqlite3.Connection, pid: str | None) -> list[str]:
+    if not pid:
+        return []
+    rows = con.execute("SELECT repo FROM project_repos WHERE project = ? ORDER BY position", (pid,))
+    return [r["repo"] for r in rows]
+
+
+def child_repo(con: sqlite3.Connection, project: str | None, wanted: str, spec_repos: dict) -> str:
+    """The repo a mission child runs on: the one the Lead named if the project uses it, else the project's first.
+    A name outside the project is ignored, never obeyed: that is the boundary between projects."""
+    if wanted and wanted in project_repo_names(con, project) and wanted in spec_repos:
+        return wanted
+    return primary_repo(con, project, spec_repos)
+
+
+def add_ticket_repos(con: sqlite3.Connection, key: str, repos: list[str]) -> None:
+    for r in repos:
+        con.execute("INSERT OR IGNORE INTO ticket_repos (ticket, repo) VALUES (?, ?)", (key, r))
+
+
 def ticket_repo_names(con: sqlite3.Connection, key: str) -> list[str]:
     return [r["repo"] for r in con.execute("SELECT repo FROM ticket_repos WHERE ticket = ? ORDER BY rowid", (key,))]
 

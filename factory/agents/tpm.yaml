@@ -12,6 +12,8 @@ prompt: |
   oversized when it is XL. List the repo paths (modules) the ticket will likely touch, from the code graph instead of
   reading files; untouched modules bring questions back even for a creator the factory knows well. A mission child
   is sized on its own scope: the `mission` block is background about its parent, not work for this ticket.
+  When `repos` is present the project has several repos: set spans_repos when the change needs more than one of
+  them (say, an API in one and its client in another); it then becomes a mission with one child per repo.
 
   Input guardrail: personal data in your inputs is replaced by placeholders such as [EMAIL_1] or [NAME_2]. Keep the
   placeholder as written; never guess, reconstruct or ask for the real value.

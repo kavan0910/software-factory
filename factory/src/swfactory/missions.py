@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from . import db
+from . import db, projects
 from . import sealed as S
 from . import verify as V
 from .profile import load_profile_at
@@ -28,9 +28,15 @@ LANDED = ("merged", "monitor", "done")
 STUCK = ("rejected", "escalated", "blocked", "over-budget")
 
 
-def validate(plan: MissionPlan) -> list[str]:
-    """The graph checks the model is not trusted with."""
+def validate(plan: MissionPlan, repos: list[str] | None = None) -> list[str]:
+    """The graph checks the model is not trusted with. `repos`: the project's repos, when it has several."""
     out = []
+    if repos is not None:
+        out += [
+            f"{c.id} names repo '{c.repo}', which is not one of this project's repos"
+            for c in plan.children
+            if c.repo and c.repo not in repos
+        ]
     ms = [m.id for m in plan.milestones]
     kids = {c.id: c for c in plan.children}
     if len(plan.children) < 2:
@@ -98,6 +104,10 @@ def view(con, key: str) -> dict | None:
             "SELECT key, state FROM tickets WHERE key IN (SELECT ticket FROM mission_children WHERE parent = ?)", (key,)
         )
     }
+    plan = {}
+    row = con.execute("SELECT flags_json FROM tickets WHERE key = ?", (key,)).fetchone()
+    if row:
+        plan = {c["id"]: c for c in json.loads(row["flags_json"] or "{}").get("mission_plan", {}).get("children", [])}
     return {
         "parent": key,
         "milestones": [
@@ -119,6 +129,7 @@ def view(con, key: str) -> dict | None:
                 "milestone": c["milestone"],
                 "depends_on": json.loads(c["depends_on"]),
                 "ticket": c["ticket"],
+                "repo": plan.get(c["child_id"], {}).get("repo", ""),
                 "state": states.get(c["ticket"]) if c["ticket"] else None,
                 "status": c["status"],
             }
@@ -151,6 +162,9 @@ class MissionHandlers:
 
     def h_mission_plan(self, t) -> None:
         inputs = {"ticket": self.ticket_input(t), "modules": t.flags.get("modules", [])}
+        repos = projects.project_repo_names(self.con, projects.ticket_project(self.con, t.key))
+        if len(repos) > 1:
+            inputs["repos"] = repos
         if t.flags.get("mission_feedback"):
             inputs["feedback"] = t.flags["mission_feedback"]
         plan: MissionPlan = self.agent(t, "lead", "mission-plan", inputs)
@@ -162,7 +176,7 @@ class MissionHandlers:
                 f"{plan.reason or 'please split it into smaller tickets'}.",
             )
             return self.transition(self.ticket(t.key), "rejected", "oversized", why=plan.reason)
-        problems = validate(plan)
+        problems = validate(plan, repos if len(repos) > 1 else None)
         if problems:
             db.event(self.con, t.key, "mission_invalid", self.clock(), problems=problems)
             self.post(
@@ -225,6 +239,29 @@ class MissionHandlers:
             )
         if t.flags.get("mission_sealed"):
             return
+        home = projects.child_repo(self.con, projects.ticket_project(self.con, t.key), "", self.f.spec.repos)
+        used = list(
+            dict.fromkeys(
+                projects.child_repo(self.con, projects.ticket_project(self.con, t.key), c.repo, self.f.spec.repos)
+                for c in plan.children
+            )
+        )
+        projects.add_ticket_repos(self.con, t.key, used)  # the parent shows every repo its children change
+        if any(r != home for r in used):
+            # Sealed scenarios run against one repo's main; a change across repos has no single main to check, so
+            # its milestones close when their children land (and the approval note says so).
+            for m in plan.milestones:
+                self._milestone_sealed(t.key, m.id, {"status": "not-configured"})
+            self.set_flags(t, mission_sealed=True)
+            return db.event(
+                self.con,
+                t.key,
+                "mission_started",
+                now,
+                children=len(plan.children),
+                milestones=len(plan.milestones),
+                repos=used,
+            )
         path = self.main_checkout(t)
         profile, _ = load_profile_at(
             path, "HEAD", self.repo_spec(t).profile, sandbox=self.f.spec.runner.kind == "docker"
@@ -399,6 +436,9 @@ class MissionHandlers:
             )
             key = issue.key
         db.set_control(self.con, f"source:{key}", "mission")
+        named = self._child_plan(t, c["child_id"]).get("repo", "")
+        if named:
+            db.set_control(self.con, f"repo:{key}", named)  # intake puts the child on that repo
         self.con.execute(
             "UPDATE mission_children SET ticket = ?, status = 'filed', filed_at = ? WHERE parent = ? AND child_id = ?",
             (key, self.clock(), t.key, c["child_id"]),
@@ -419,7 +459,11 @@ class MissionHandlers:
             "summary": plan.get("summary", ""),
             "child": cid,
             "interface": self._child_plan(p, cid).get("interface", ""),
-            "siblings": [f"{c['id']}: {c['title']}" for c in plan.get("children", []) if c["id"] != cid],
+            "siblings": [
+                f"{c['id']}{' (' + c['repo'] + ')' if c.get('repo') else ''}: {c['title']}"
+                for c in plan.get("children", [])
+                if c["id"] != cid
+            ],
         }
 
     def refile_child(self, parent: str, cid: str, by: str = "operator") -> dict:

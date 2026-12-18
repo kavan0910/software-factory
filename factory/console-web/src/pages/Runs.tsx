@@ -25,7 +25,7 @@ type Detail = {
 
 type Mission = {
   milestones: { id: string; title: string; goal: string; status: string; sealed: { status?: string; count?: number } }[];
-  children: { id: string; title: string; milestone: string; depends_on: string[]; ticket: string | null; state: string | null; status: string }[];
+  children: { id: string; title: string; milestone: string; depends_on: string[]; ticket: string | null; repo?: string; state: string | null; status: string }[];
 };
 
 type HookBlock = { from: string; to: string; hooks: string[]; reason: string; at: number };
@@ -270,7 +270,11 @@ function planned(p: { milestones: { id: string; title: string; goal: string }[];
 function MissionPanel({ m }: { m: Mission }) {
   return (
     <section className="mission" aria-label="Mission">
-      <p className="muted" style={{ margin: 0, fontSize: 13 }}>Milestones close in order, each only when its sealed checks pass on main.</p>
+      <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+        {m.milestones.some((x) => x.sealed.status === "sealed")
+          ? "Milestones close in order, each only when its sealed checks pass on main."
+          : "Milestones close in order, each once its tickets have landed."}
+      </p>
       <ol>
         {m.milestones.map((ms) => (
           <li key={ms.id} className="ms">
@@ -284,6 +288,7 @@ function MissionPanel({ m }: { m: Mission }) {
                 <li key={c.id}>
                   {c.title}: {c.ticket ? <a href={`#/runs/${c.ticket}`}>{c.ticket}</a> : "not filed yet"}
                   {c.depends_on.length ? `, after ${c.depends_on.map((id) => m.children.find((x) => x.id === id)?.title ?? id).join(", ")}` : ""}
+                  {c.repo && <span className="chip quiet" title="The repo this ticket changes">{c.repo}</span>}
                   <span className="tag">{c.state ?? c.status}</span>
                 </li>
               ))}
