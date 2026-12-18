@@ -22,6 +22,10 @@ export type LineState = {
 export type TicketRow = {
   key: string;
   title: string;
+  project: string | null;
+  project_name: string | null;
+  repos: string[];
+  your_role: string | null;
   state: string;
   human: boolean;
   terminal: boolean;

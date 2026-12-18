@@ -260,6 +260,7 @@ def create_app(
     @app.get("/api/tickets")
     def tickets(request: Request):
         keys = seen(request)
+        access = request.state.access
         names = {p["id"]: p["name"] for p in con.execute("SELECT id, name FROM projects")}
         rows = [
             r
@@ -279,6 +280,7 @@ def create_app(
                     "title": r["title"],
                     "project": r["project"],
                     "project_name": names.get(r["project"]),
+                    "your_role": access.role(r["project"]),
                     "repos": projects.ticket_repo_names(con, r["key"]) or [r["repo"]],
                     "state": r["state"],
                     "human": f.blueprint.states[r["state"]].human,
@@ -299,7 +301,7 @@ def create_app(
         return out
 
     @app.get("/api/tickets/{key}")
-    def ticket(key: str):
+    def ticket(key: str, request: Request):
         r = con.execute("SELECT * FROM tickets WHERE key = ?", (key,)).fetchone()
         if r is None:
             raise HTTPException(404, f"no ticket {key}")
@@ -343,8 +345,13 @@ def create_app(
             if d.exists()
             else []
         )
+        pname = con.execute("SELECT name FROM projects WHERE id = ?", (r["project"],)).fetchone()
         return {
             "key": key,
+            "project": r["project"],
+            "project_name": pname["name"] if pname else None,
+            "repos": projects.ticket_repo_names(con, key) or [r["repo"]],
+            "your_role": request.state.access.role(r["project"]),  # what this person may do here: the buttons follow it
             "title": r["title"],
             "description": r["description"],
             "state": r["state"],

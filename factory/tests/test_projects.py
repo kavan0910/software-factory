@@ -206,11 +206,57 @@ def test_a_global_manager_keeps_settings_but_still_sees_only_their_projects(worl
     bob = _login(world["root"], "bob@example.com")
     assert bob.get("/api/byo").status_code == 200 and bob.get("/api/integrations").status_code == 200
     assert bob.get("/api/knowledge").status_code == 200 and bob.get("/api/benchmarks").status_code == 403
+    assert bob.get("/api/log").status_code == 403  # the runner's output names every project's tickets
     assert [t["key"] for t in bob.get("/api/tickets").json()] == ["BBB-1"]
     assert bob.get("/api/tickets/AAA-1").status_code == 404
 
 
+def test_a_ticket_says_what_you_may_do_to_it_in_its_own_project(world):
+    alice, bob, admin = world["alice"], world["bob"], world["admin"]
+    here = alice.get("/api/tickets/AAA-1").json()
+    assert (here["your_role"], here["project"], here["project_name"], here["repos"]) == (
+        "operator",
+        "alpha",
+        "Alpha",
+        ["pilot-tasktracker"],
+    )
+    assert [t["your_role"] for t in alice.get("/api/tickets").json()] == ["operator"]
+    assert bob.get("/api/tickets/BBB-1").json()["your_role"] == "viewer"
+    assert admin.get("/api/tickets/BBB-1").json()["your_role"] == "manager"
+    # the same person, a viewer in one project and an operator in another: each ticket answers for itself
+    r = admin.post("/api/projects/beta/members", json={"email": "alice@example.com", "role": "viewer"}, headers=H)
+    assert r.status_code == 200
+    alice = _login(world["root"], "alice@example.com")
+    assert {t["key"]: t["your_role"] for t in alice.get("/api/tickets").json()} == {
+        "AAA-1": "operator",
+        "BBB-1": "viewer",
+    }
+    assert alice.post("/api/tickets/BBB-1/pause", headers=H).status_code == 403
+    assert {p["id"]: p["role"] for p in alice.get("/api/auth/me").json()["projects"]} == {
+        "alpha": "operator",
+        "beta": "viewer",
+    }
+
+
+def test_an_admin_is_offered_every_project_to_start_a_ticket_in(world):
+    mine = world["admin"].get("/api/auth/me").json()
+    assert {p["id"] for p in mine["projects"]} >= {"alpha", "beta"}
+    assert {p["role"] for p in mine["projects"]} == {"manager"}
+
+
 # ------------------------------------------------------------------------------- project managers and admins
+
+
+def test_a_project_manager_cannot_reach_into_another_projects_people(world):
+    carol, admin = world["carol"], world["admin"]
+    bob = world["ids"]["bob"]
+    assert carol.patch(f"/api/projects/beta/members/{bob}", json={"role": "manager"}, headers=H).status_code == 404
+    assert carol.delete(f"/api/projects/beta/members/{bob}", headers=H).status_code == 404
+    # a member's id under a project they manage does not reach someone who sits only in another one
+    assert carol.patch(f"/api/projects/alpha/members/{bob}", json={"role": "manager"}, headers=H).status_code == 404
+    assert carol.delete(f"/api/projects/alpha/members/{bob}", headers=H).status_code == 404
+    seats = {m["user_id"]: m["role"] for m in admin.get("/api/projects/beta").json()["members"]}
+    assert seats == {bob: "viewer"}
 
 
 def test_a_project_manager_runs_their_people_but_not_the_projects_keys(world):
