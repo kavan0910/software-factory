@@ -429,7 +429,18 @@ def _m3_knowledge_base(con: sqlite3.Connection) -> None:
     kb_migrate(con)
 
 
-MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {2: _m2_lesson_approval, 3: _m3_knowledge_base}
+def _m4_projects(con: sqlite3.Connection) -> None:
+    """Projects, their repos and members, and which project each ticket is in (projects.py)."""
+    from .projects import migrate as projects_migrate
+
+    projects_migrate(con)
+
+
+MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
+    2: _m2_lesson_approval,
+    3: _m3_knowledge_base,
+    4: _m4_projects,
+}
 
 
 def migrate(con: sqlite3.Connection) -> int:

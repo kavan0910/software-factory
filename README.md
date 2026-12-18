@@ -42,12 +42,27 @@ The repo ships with **no API key**. Out of the box the factory runs on a scripte
 
 The first time you open the console you are asked to **create the admin account**. After that everything needs a sign-in:
 
-| Role | Can |
+| Account | Can |
 |---|---|
-| `admin` | everything, plus accounts and invite codes |
-| `manager` | runs the factory and owns **Settings** (API keys, integrations), but cannot touch accounts or invite codes |
-| `operator` | start and steer tickets, approve, upload to the knowledge base, pause the line |
-| `viewer` | read everything, change nothing |
+| `admin` | everything: every project, repo and account, plus invite codes |
+| `manager` | owns **Settings** (API keys, integrations), the knowledge base and the line's pause switch, but cannot touch accounts. Works in the projects they are added to |
+| member (`operator` or `viewer` on older accounts) | works only in the projects they are added to |
+
+### Projects
+
+A **project** is a set of repos and the people who work on them. Every ticket belongs to one project, picked by its tracker key (`PAY-12` belongs to the project that owns `PAY`). Repos are shared across projects, so one repo can serve several.
+
+What someone may do is their **role in each project**:
+
+| Project role | Can |
+|---|---|
+| `manager` | everything below, plus add and remove people and change their roles |
+| `operator` | start and steer tickets, approve at the gates |
+| `viewer` | look, change nothing |
+
+People see only the projects they belong to; anything else answers "not found", so ticket keys cannot be probed. Admins see and manage every project, and **Projects → Repositories** shows which repo is used by which project. Repos are declared in `factory.yaml` (which is also where their hooks live); admins can add simple ones (an https address and a branch) from the console. Upgrading creates a `default` project holding every existing repo and ticket, and keeps everyone's current access.
+
+A ticket still runs on **one repo**, the first one of its project. Changing several repos from one ticket is the next step; the data model for it is in place.
 
 Admins create accounts directly or hand out one-time **invite codes** (5 minutes to a day, for any role). **Settings → Integrations** connects Jira, Sentry and the git host from the console, with tokens kept in the keychain. If you serve the console on a public URL (`factory console --public-url https://…`), it is never open: the first admin needs a setup token printed in the server's terminal.
 

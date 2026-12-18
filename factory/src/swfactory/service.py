@@ -99,6 +99,7 @@ class Operator:
         reporter: str = "creator",
         issue_type: str = "Story",
         source: str = "mcp",
+        project: str | None = None,
     ) -> dict:
         """Start an existing tracker ticket (assign it to the Factory Bot) or create one and start it."""
         bot = self.f.spec.tracker.bot
@@ -117,9 +118,13 @@ class Operator:
         elif title:
             if not isinstance(self.tracker, LocalTracker):  # pragma: no cover
                 return {"ok": False, "error": "creating tickets is only supported on the local tracker"}
-            issue = self.tracker.create(
-                self.f.spec.tracker.projects[0], title, description, reporter, issue_type, assignee=bot
-            )
+            tracker_key = self.f.spec.tracker.projects[0]
+            if project:  # a console ticket for a project is filed under that project's tracker key
+                row = self.con.execute("SELECT tracker_keys FROM projects WHERE id = ?", (project,)).fetchone()
+                if row is None or not row["tracker_keys"]:
+                    return {"ok": False, "error": "that project has no tracker key to file the ticket under"}
+                tracker_key = row["tracker_keys"].split(",")[0]
+            issue = self.tracker.create(tracker_key, title, description, reporter, issue_type, assignee=bot)
             key = issue.key
         else:
             return {"ok": False, "error": "give a ticket key, or a title to create one"}
