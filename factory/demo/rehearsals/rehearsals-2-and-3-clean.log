@@ -16,14 +16,14 @@
 [ 263.2s] canary drill: rolled back {'errors': 0.2}
 [
   {
-    "instance": "/Users/kavanbrahmbhatt/code/software-factory/factory/.factory-rehearsal-1797093042-1.nosync",
+    "instance": "<repo>/factory/.factory-rehearsal-1797093042-1.nosync",
     "ticket": "FACT-1",
     "clean": true,
     "total_s": 201.4,
     "sealed_caught": true
   },
   {
-    "instance": "/Users/kavanbrahmbhatt/code/software-factory/factory/.factory-rehearsal-1797093243-2.nosync",
+    "instance": "<repo>/factory/.factory-rehearsal-1797093243-2.nosync",
     "ticket": "FACT-1",
     "clean": true,
     "total_s": 263.2,

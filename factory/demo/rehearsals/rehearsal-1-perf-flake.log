@@ -6,7 +6,7 @@
 [ 287.4s] canary drill: rolled back {'errors': 0.2}
 [
   {
-    "instance": "/Users/kavanbrahmbhatt/code/software-factory/factory/.factory-rehearsal-1797092600-1.nosync",
+    "instance": "<repo>/factory/.factory-rehearsal-1797092600-1.nosync",
     "ticket": "FACT-1",
     "clean": false,
     "total_s": 287.4,
