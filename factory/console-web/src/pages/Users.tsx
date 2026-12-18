@@ -93,7 +93,7 @@ export function Users({ toast }: { toast: (m: string) => void }) {
       {problem && <p role="alert" className="error" style={{ margin: 0 }}>{problem}</p>}
 
       <section className="card flush" aria-labelledby="accounts-h">
-        <h2 id="accounts-h" className="ph">Accounts<small>You cannot remove or demote yourself, and the last admin stays an admin.</small></h2>
+        <h2 id="accounts-h" className="ph">Accounts</h2>
         <ul className="people">
           {data.users.map((u) => {
             const self = u.id === me?.id;
@@ -191,7 +191,7 @@ export function Users({ toast }: { toast: (m: string) => void }) {
       </section>
 
       <section className="card" aria-labelledby="invite-h">
-        <h2 id="invite-h">Invite someone<small>they choose their own password</small></h2>
+        <h2 id="invite-h">Invite someone</h2>
         <form className="row invite-form" onSubmit={(e) => {
           e.preventDefault();
           const role = inviteRole, mins = minutes;

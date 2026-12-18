@@ -67,18 +67,12 @@ export default function App({ page, ticket, state, error, theme, setTheme }: Pro
       <div className="status-strip" data-shell>
         <div className="row status-row" role="status" aria-live="polite">
           <Runner state={state} error={error} />
-          {state && <LineChip state={state} />}
+          {state?.line === "paused" && <span className="chip person"><Icon name="pause" size={13} />Line paused</span>}
           {state?.held.length ? <HoldChip held={state.held} onDone={setToast} canWrite={can.settings} /> : null}
           {state && !state.runner.alive && (
-            <span className="stopped">
-              <Icon name="terminal" size={14} />Nothing moves until the runner starts: <code>factory run</code> or <code>factory console --run</code>
+            <span className="stopped" title="Nothing moves until the runner starts">
+              Start it with <code>factory console --run</code>
             </span>
-          )}
-          {state?.byo && (
-            <span className="chip line" title="Agent calls run on the API key you added in Settings">Your own API key</span>
-          )}
-          {state && state.harness === "fake" && (
-            <span className="chip quiet" title="Real model calls are off; outputs are scripted and priced at real rates">Scripted model</span>
           )}
         </div>
         <div className="actions">
@@ -117,20 +111,17 @@ function Runner({ state, error }: { state: LineState | null; error: string | nul
   if (error) return <span className="lamp down"><i />Console can't reach the factory</span>;
   if (!state) return <span className="lamp"><i />Connecting</span>;
   const live = state.runner.alive;
-  const beat = state.runner.last_beat_s_ago;
+  const notes = [
+    state.byo ? "Agent calls use the API key you added in Settings" : "",
+    state.harness === "fake" ? "Real model calls are off: outputs are scripted" : "",
+  ].filter(Boolean);
   return (
     <span className={`lamp${live ? " live" : ""}`}
-      title={live ? "The runner is ticking" : "Start it with: factory run (or factory console --run)"}>
+      title={[live ? "The runner is ticking" : "The runner is stopped", ...notes].join(". ")}>
       <i />
-      {live ? <><b>Runner live</b>{beat !== null && beat < 90 ? <span className="faint">last beat {Math.round(beat)}s ago</span> : null}</> : <b>Runner stopped</b>}
+      <b>{live ? "Runner live" : "Runner stopped"}</b>
     </span>
   );
-}
-
-function LineChip({ state }: { state: LineState }) {
-  if (state.line === "paused") return <span className="chip person"><Icon name="pause" size={13} />Line paused</span>;
-  if (!state.runner.alive) return <span className="chip quiet">Line idle</span>;
-  return <span className="chip line">Line running</span>;
 }
 
 function HoldChip({ held, onDone, canWrite }: { held: string[]; onDone: (m: string) => void; canWrite: boolean }) {

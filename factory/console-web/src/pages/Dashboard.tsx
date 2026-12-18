@@ -34,6 +34,17 @@ function useTab(): [Tab, (t: Tab) => void] {
 export function Dashboard({ version }: { version?: string }) {
   const { data: m, error } = useLive<Metrics>("/api/metrics", version);
   const [tab, setTab] = useTab();
+  if (m && m.tickets === 0 && !error) {
+    return (
+      <section className="head">
+        <div>
+          <p className="page">Dashboard</p>
+          <h1>Nothing to measure yet</h1>
+          <p className="lede">Cycle time, spend and scores appear here once the first ticket has moved through the line.</p>
+        </div>
+      </section>
+    );
+  }
   return (
     <>
       <section className="head">
@@ -88,7 +99,7 @@ function Productivity({ m }: { m: Metrics }) {
         { v: n(m.human_touches_per_pr, 1), k: "Human touches per PR", s: "replies and review rounds" },
       ]} />
       <section className="card span-7 lit">
-        <h2>Cycle time per stage<small>median, hours on the line</small></h2>
+        <h2>Cycle time per stage</h2>
         <Bars fmt={hours} rows={[
           { name: "Ticket to approved spec", value: cyc.ticket_to_approved_h ?? 0 },
           { name: "Approved to PR", value: cyc.approved_to_pr_h ?? 0 },
@@ -98,7 +109,7 @@ function Productivity({ m }: { m: Metrics }) {
         <p className="note">Orange bars are time waiting on people; ink is the factory's own time. A bar with no length took under a minute.</p>
       </section>
       <section className="card span-5 lit">
-        <h2>Clarification<small>learned per creator, repo and work type</small></h2>
+        <h2>Clarification</h2>
         <dl className="kv">
           <dt>Questions per ticket</dt><dd className="mono">{n(m.questions_per_ticket)}</dd>
           <dt>Question rounds per ticket</dt><dd className="mono">{n(m.clarification_rounds_per_ticket)}</dd>
@@ -109,7 +120,7 @@ function Productivity({ m }: { m: Metrics }) {
         </dl>
       </section>
       <section className="card span-12">
-        <h2>Every ticket<small>where the numbers above come from</small></h2>
+        <h2>Every ticket</h2>
         <div className="table-wrap">
           <table className="stacked">
             <thead><tr><th>Ticket</th><th>Station</th><th className="num">Questions</th><th className="num">Rework loops</th><th className="num">Cost</th><th className="end">Merged</th></tr></thead>
@@ -130,7 +141,6 @@ function Productivity({ m }: { m: Metrics }) {
 function Spending({ m }: { m: Metrics }) {
   const total = m.by_agent.reduce((a, r) => a + r.cost_usd, 0);
   const byTicket = [...m.by_ticket].sort((a, b) => b.cost - a.cost);
-  const top = byTicket[0];
   return (
     <div className="grid">
       <Ledger items={[
@@ -140,17 +150,16 @@ function Spending({ m }: { m: Metrics }) {
         { v: usd(m.budget.hard, 3), k: "Hard budget per ticket", s: "the ticket stops: over budget" },
       ]} />
       <section className="card span-8 lit">
-        <h2>Spend per day<small>every agent call, priced at real rates</small></h2>
+        <h2>Spend per day</h2>
         <AreaChart data={m.by_day.map((d) => ({ label: day(d.day), value: d.cost_usd, t: Date.parse(`${d.day}T12:00:00`), note: `${d.calls} ${d.calls === 1 ? "call" : "calls"}` }))}
           format={(v) => usd(v, 3)} caption={`Days with at least one call, spaced by date; the ring is the last day, still open. Hover or focus a day for its spend.`} />
       </section>
       <section className="card span-4 lit">
-        <h2>Spend by agent<small>model beside it</small></h2>
+        <h2>Spend by agent</h2>
         <Bars fmt={(v) => usd(v, 3)} rows={m.by_agent.map((r) => ({ key: `${r.agent}${r.model}`, name: `${r.agent}, ${r.model.replace("claude-", "").replace(/-\d+-\d+$/, "")}`, value: r.cost_usd }))} />
       </section>
       <section className="card span-12 lit">
-        <h2>Spend by ticket
-          <small>{top ? `the costliest, ${top.key}, used ${((top.cost / m.budget.hard) * 100).toFixed(1)}% of the ${usd(m.budget.hard, 3)} hard budget` : "no ticket has spent anything yet"}</small></h2>
+        <h2>Spend by ticket</h2>
         <Bars fmt={(v) => usd(v, 3)} rows={byTicket.map((t) => ({ name: t.key, value: t.cost }))} />
       </section>
       <section className="card span-12">
@@ -174,7 +183,7 @@ function ScorerRates({ m }: { m: Metrics }) {
   return (
     <div className="grid">
       <section className="card span-7 lit">
-        <h2>Pass rate per scorer<small>latest score per run, lowest first</small></h2>
+        <h2>Pass rate per scorer</h2>
         <Bars fmt={pct} max={1} marks={[{ at: 0.8, label: "80%" }]}
           rows={rows.map(([k, s]) => ({ name: label(k.replace(/_/g, "-")), value: s.pass_rate, tone: s.pass_rate < 0.8 ? "fail" as const : undefined, hint: s.pass_rate < 0.8 ? "under 80%" : undefined }))} />
         <p className="note">{failing ? `${failing} ${failing === 1 ? "scorer passes" : "scorers pass"} less than 80% of runs (red, left of the mark).` : "Every scorer passes at least 80% of runs."} The improver turns failures into pull requests.</p>
@@ -285,7 +294,7 @@ function Outcomes({ m }: { m: Metrics }) {
       <div className="span-5 stack" style={{ alignContent: "start" }}>
         <section className="card lit"><h2>Spend by model</h2><Bars rows={rows(o.by_model)} fmt={(v) => usd(v, 3)} /></section>
         <section className="card">
-          <h2>Releases<small>through the canary on staging</small></h2>
+          <h2>Releases</h2>
           <div className="row">
             {Object.entries(o.releases).length ? Object.entries(o.releases).map(([k, v]) => (
               <span key={k} className={`chip ${k === "released" ? "pass" : k.includes("roll") ? "fail" : "quiet"}`}>

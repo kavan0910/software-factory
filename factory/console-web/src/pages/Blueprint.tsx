@@ -172,7 +172,7 @@ export function Blueprint({ version, go, now, live, paused, start }: { version?:
             {lastMove ? ` Last move ${ago(lastMove.at, now)}: ${lastMove.ticket} to ${label(lastMove.to_state)}.` : ""}
           </p>
         </div>
-        <div className="ledger">
+        {all.length > 0 && <div className="ledger">
           {n > 0 ? (
             <div className="stat lead lit">
               <div className="v">{n}</div>
@@ -182,47 +182,32 @@ export function Blueprint({ version, go, now, live, paused, start }: { version?:
                 <Waits size={14} />Answer {waiting[0].key}<Icon name="arrow" size={14} />
               </a>
             </div>
-          ) : (
-            <div className="stat lit">
-              <div className="v">0</div>
-              <div className="k">Waiting on a person</div>
-              <div className="s">nobody is waiting</div>
-            </div>
-          )}
+          ) : null}
           <div className="stat lit">
             <div className="v"><Figure value={active.length} format={(x) => String(Math.round(x))} /><small>of {all.length}</small></div>
             <div className="k">On the line</div>
-            <div className="s">the rest finished, or left it</div>
-          </div>
-          <div className="stat lit">
-            <div className="v"><Figure value={merged} format={(x) => String(Math.round(x))} /></div>
-            <div className="k">Merged by people</div>
-            <div className="s">the factory never merges</div>
+            <div className="s">{merged} merged by people</div>
           </div>
           <div className="stat lit">
             <div className="v">{spentAll === null ? <span className="faint">…</span> : <Figure value={spentAll} format={(x) => usd(x, 3)} />}</div>
             <div className="k">Spent in all</div>
-            <div className="s">{usd(onTickets, 3)} on tickets; scorers and improver counted apart</div>
+            <div className="s">{usd(onTickets, 3)} on tickets</div>
             {spend && spend.by_day.length > 1 && (
               <>
                 <Spark points={spend.by_day.map((d) => d.cost_usd)} openLast
                   label={`Spend per day over the last ${spend.by_day.length} active days, today still open`} />
-                <div className="s">per day, last {spend.by_day.length} active days</div>
               </>
             )}
           </div>
-        </div>
+        </div>}
       </section>
 
       <section className="card map-card" aria-labelledby="map-title">
         <div className="map-head">
-          <h2 id="map-title">Every ticket, at its station<small>drawn from stages/blueprint.yaml</small></h2>
+          <h2 id="map-title">Every ticket, at its station</h2>
           <div className="legend" style={{ marginLeft: "auto" }} aria-label="Legend">
-            <span><i className="track" />The line</span>
             <span><i />The factory works</span>
             <span><i className="person" />A person acts</span>
-            <span><i className="unbuilt" />Declared, built later</span>
-            <span><Plate k="FACT-1" />A ticket</span>
           </div>
         </div>
         <p className="swipe">Swipe sideways to follow the line</p>
@@ -232,85 +217,53 @@ export function Blueprint({ version, go, now, live, paused, start }: { version?:
         <OffLine bp={bp} go={go} />
       </section>
 
-      <div className="line-row">
-        <section className="card reveal" style={{ ["--d" as string]: 3 }} aria-labelledby="q-title">
-          <h2 id="q-title">Waiting on a person<small>longest wait first</small></h2>
-          {waiting.length === 0 ? (
-            <div className="queue-empty">
-              <b>Nobody is waiting.</b>
-              <span className="muted">The factory has every answer and approval it needs.{active.length === 0 ? "" : " It asks in the ticket thread when that changes."}</span>
-              {active.length === 0 && start && <button className="btn small" style={{ justifySelf: "start", marginTop: 6 }} onClick={start}><Icon name="plus" size={16} />Start a ticket</button>}
-            </div>
-          ) : (
-            <ol className="queue">
-              {waiting.map((t) => (
-                <li key={t.key}>
-                  <a href={`#/runs/${encodeURIComponent(t.key)}`}>
-                    <Plate k={t.key} tone="person" />
-                    <span className="what">
-                      <b>{t.title}</b>
-                      <span>{label(t.state)}: {firstSentence(bp.states[t.state]?.desc)}</span>
-                    </span>
-                    <span className="since" title={`Waiting since ${new Date(t.updated_at * 1000).toLocaleString()}`}>{since(t.updated_at, now)}</span>
-                  </a>
-                </li>
-              ))}
-            </ol>
-          )}
-          <Gates bp={bp} />
-        </section>
-        <section className="card reveal" style={{ ["--d" as string]: 4 }} aria-labelledby="f-title">
-          <h2 id="f-title">Latest moves<small>from the run store</small></h2>
-          {bp.recent.length === 0 ? (
-            <p className="muted">Nothing has moved yet. Moves appear here the moment the runner makes them.</p>
-          ) : (
-            <ol className="feed">
-              {bp.recent.slice(0, 10).map((r) => {
-                const person = bp.states[r.to_state]?.human;
-                return (
-                  <li key={r.id} className={fresh.has(r.id) ? "fresh" : undefined}>
-                    <span className="t" title={new Date(r.at * 1000).toLocaleString()}>{clock(r.at)}</span>
-                    <span>
-                      <span className="move">
-                        <a href={`#/runs/${encodeURIComponent(r.ticket)}`} aria-label={`Open ${r.ticket}`} style={{ textDecoration: "none" }}>
-                          <Plate k={r.ticket} tone={person ? "person" : "line"} />
-                        </a>
-                        <span>
-                          {r.from_state ? `${label(r.from_state)} → ` : "entered at "}
-                          <span className={`to${person ? " person" : ""}`}>{label(r.to_state)}</span>
-                        </span>
+      {(waiting.length > 0 || bp.recent.length > 0) && (
+      <div className={`line-row${waiting.length === 0 ? " solo" : ""}`}>
+        {waiting.length > 0 && <section className="card reveal" style={{ ["--d" as string]: 3 }} aria-labelledby="q-title">
+          <h2 id="q-title">Waiting on a person</h2>
+          <ol className="queue">
+            {waiting.map((t) => (
+              <li key={t.key}>
+                <a href={`#/runs/${encodeURIComponent(t.key)}`}>
+                  <Plate k={t.key} tone="person" />
+                  <span className="what">
+                    <b>{t.title}</b>
+                    <span>{label(t.state)}: {firstSentence(bp.states[t.state]?.desc)}</span>
+                  </span>
+                  <span className="since" title={`Waiting since ${new Date(t.updated_at * 1000).toLocaleString()}`}>{since(t.updated_at, now)}</span>
+                </a>
+              </li>
+            ))}
+          </ol>
+        </section>}
+        {bp.recent.length > 0 && <section className="card reveal" style={{ ["--d" as string]: 4 }} aria-labelledby="f-title">
+          <h2 id="f-title">Latest moves</h2>
+          <ol className="feed">
+            {bp.recent.slice(0, 8).map((r) => {
+              const person = bp.states[r.to_state]?.human;
+              return (
+                <li key={r.id} className={fresh.has(r.id) ? "fresh" : undefined}>
+                  <span className="t" title={new Date(r.at * 1000).toLocaleString()}>{clock(r.at)}</span>
+                  <span>
+                    <span className="move">
+                      <a href={`#/runs/${encodeURIComponent(r.ticket)}`} aria-label={`Open ${r.ticket}`} style={{ textDecoration: "none" }}>
+                        <Plate k={r.ticket} tone={person ? "person" : "line"} />
+                      </a>
+                      <span>
+                        {r.from_state ? `${label(r.from_state)} → ` : "entered at "}
+                        <span className={`to${person ? " person" : ""}`}>{label(r.to_state)}</span>
                       </span>
-                      {r.why && <span className="why">{tidy(r.why)}</span>}
                     </span>
-                  </li>
-                );
-              })}
-            </ol>
-          )}
-        </section>
+                    {r.why && <span className="why">{tidy(r.why)}</span>}
+                  </span>
+                </li>
+              );
+            })}
+          </ol>
+        </section>}
       </div>
+      )}
     </>
-  );
-}
-
-/** Every station where a person acts, and how many tickets sit at each: where people's attention goes. */
-function Gates({ bp }: { bp: BP }) {
-  const gates = Object.entries(bp.states).filter(([, s]) => s.human && !s.terminal)
-    .map(([id, s]) => ({ id, n: bp.tickets[id]?.length ?? 0, global: s.global }))
-    .sort((a, b) => Number(a.global) - Number(b.global));
-  return (
-    <div className="gates">
-      <h3>Where people act on this line</h3>
-      <ul>
-        {gates.map((g) => (
-          <li key={g.id} className={g.n ? "on" : undefined}>
-            <i aria-hidden="true" />
-            <span title={bp.states[g.id].desc}>{label(g.id)}{g.global ? ", from any station" : ""}</span>
-            <b>{g.n}<span className="sr"> {g.n === 1 ? "ticket" : "tickets"}</span></b>
-          </li>
-        ))}
-      </ul>
-    </div>
   );
 }
 

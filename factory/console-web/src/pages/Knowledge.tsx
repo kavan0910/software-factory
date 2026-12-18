@@ -97,7 +97,7 @@ export function Knowledge({ version, toast }: { version?: string; toast: (m: str
         </section>}
 
         <section className="card span-12">
-          <h2>Documents<small>{data.embedder}</small></h2>
+          <h2>Documents</h2>
           {data.docs.length === 0 ? <p className="muted" style={{ margin: 0 }}>Nothing uploaded. Without documents, agents get only the ticket.</p> : (
             <div className="table-wrap">
               <table>
@@ -121,7 +121,7 @@ export function Knowledge({ version, toast }: { version?: string; toast: (m: str
         </section>
 
         <section className="card span-6">
-          <h2>Try a search<small>what an agent would be given</small></h2>
+          <h2>Try a search</h2>
           <form className="row" onSubmit={(e) => { e.preventDefault(); run(() => post<{ hits: Hit[] }>("/api/knowledge/search", { query }), (r) => setHits(r.hits)); }}>
             <input type="text" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="e.g. how long do customers have to ask for a refund?" aria-label="Search query" style={{ flex: 1 }} />
             <button className="btn small primary" disabled={!query.trim()}>Search</button>
@@ -137,7 +137,7 @@ export function Knowledge({ version, toast }: { version?: string; toast: (m: str
         </section>
 
         <section className="card span-6">
-          <h2>Try the guardrail<small>what a model would see</small></h2>
+          <h2>Try the guardrail</h2>
           <form onSubmit={(e) => { e.preventDefault(); run(() => post<{ masked: string; counts: Record<string, number> }>("/api/guardrails/preview", { text: sample }), setPreview); }}>
             <textarea value={sample} onChange={(e) => setSample(e.target.value)} rows={3} aria-label="Sample text" placeholder="Paste a ticket description with an email, a phone number…" style={{ width: "100%" }} />
             <button className="btn small primary" disabled={!sample.trim()} style={{ marginTop: 8 }}>Mask</button>

@@ -2,10 +2,6 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { Mark } from '../header'
 import SiteHeader from './SiteHeader'
 import type { Theme } from '../theme'
-import Clarify from './sections/Clarify'
-import Lifecycle from './sections/Lifecycle'
-import Features, { FEATURE_COUNT } from './sections/Features'
-import Guardrails from './sections/Guardrails'
 
 
 // The console is served by the same app, beside this page: one server, one port (`factory console --run`).
@@ -13,12 +9,9 @@ const CONSOLE_URL = '/console/'
 
 // This page's own menu: its sections. The app's pages are behind sign-in.
 const NAV = [
-  { href: '#features', label: 'Features' },
-  { href: '#blueprint', label: 'The blueprint' },
-  { href: '#team', label: 'The team' },
-  { href: '#gates', label: 'Gates' },
-  { href: '#guardrails', label: 'Guardrails' },
-  { href: '#learn', label: 'How it learns' },
+  { href: '#blueprint', label: 'How it works' },
+  { href: '#gates', label: 'You decide' },
+  { href: '#safety', label: 'Safety' },
   { href: '#faq', label: 'FAQ' },
 ]
 
@@ -45,31 +38,6 @@ const STATES: { name: string; key: string; yaml: [string, string][]; text: strin
 const BP_GROUPS: [string, number, number][] = [['Understand', 0, 5], ['Build', 5, 9], ['Review', 9, 11], ['Ship', 11, 15]]
 const BP_WHO = ['The poller, plain code', 'PM and TPM', 'You, the creator', 'PM', 'You, the creator', 'Lead', 'Dev', 'QA, E2E, Perf and Security', 'Lead', 'The orchestrator', 'You, the reviewer', 'Release', 'Release', 'Release', 'Scorers']
 
-// the crew, one row per stretch of the line: who works there, and the file it hands on
-const ROSTER: { grp: string; when: string; out: string; rows: [string, string, string][] }[] = [
-  { grp: 'Clarify', when: 'before any code', out: 'spec.md', rows: [
-    ['PM', 'Finds the ambiguity, writes the spec', 'Sonnet 5.5'],
-    ['TPM', 'Sizes the ticket, splits big ones', 'Sonnet 5.5'],
-  ] },
-  { grp: 'Build', when: 'in its own worktree', out: 'diff + tests', rows: [
-    ['Dev ×1–2', 'Tests first, then reviews its own diff', 'Opus 5.5'],
-  ] },
-  { grp: 'Verify', when: 'all four at once', out: 'results ×4', rows: [
-    ['QA', 'Checks each criterion, seals scenarios', 'Sonnet 5.5'],
-    ['E2E', 'Playwright specs, with video', 'Sonnet 5.5'],
-    ['Perf', 'Fails anything 10% slower', 'Sonnet 5.5'],
-    ['Security', 'Reviews the diff for risk', 'Sonnet 5.5'],
-  ] },
-  { grp: 'Ship and run', when: 'after the merge', out: 'release.md', rows: [
-    ['Release', 'Deploys, watches the canary', 'Sonnet 5.5'],
-    ['Incident', 'Alert to hot-fix ticket', 'Opus 5.5'],
-    ['Charter', 'Holds a goal, never edits code', 'Opus 5.5'],
-  ] },
-  { grp: 'Score', when: 'after each run', out: 'improvement PRs', rows: [
-    ['Scorers ×6', 'Grade every finished run', 'Haiku 5.5'],
-    ['Improver', 'Opens PRs against the factory', 'Opus 5.5'],
-  ] },
-]
 
 const LAYERS = [
   ['00', 'Factory as code', 'factory.yaml, agents, stages, skills, scorers and benchmarks, all versioned in git.'],
@@ -203,22 +171,6 @@ export default function Overview({ waiting, theme, setTheme }: { waiting: number
     return () => { io.disconnect(); clearTimeout(fail) }
   }, [])
 
-  // the statement: words brighten as they cross a line low in the viewport
-  const statementRef = useRef<HTMLParagraphElement>(null)
-  useEffect(() => {
-    const p = statementRef.current
-    if (!p) return
-    const words = [...p.querySelectorAll<HTMLElement>('.w')]
-    let raf = 0
-    const tick = () => { raf = 0; const line = innerHeight * 0.82; for (const w of words) w.toggleAttribute('data-on', w.getBoundingClientRect().top < line) }
-    const on = () => { if (!raf) raf = requestAnimationFrame(tick) }
-    tick()
-    addEventListener('scroll', on, { passive: true }); addEventListener('resize', on)
-    return () => { removeEventListener('scroll', on); removeEventListener('resize', on) }
-  }, [])
-
-
-  const statement = 'An agent you can’t inspect is a liability. A factory is a system you can measure, steer and improve.'
   const st = STATES[bpAt]
 
   return (
@@ -244,20 +196,6 @@ export default function Overview({ waiting, theme, setTheme }: { waiting: number
           </div>
         </section>
 
-        {/* ---------- statement ---------- */}
-        <section className="statement" aria-label="Why a factory">
-          <div className="wrap">
-            <Label>Why a factory</Label>
-            <p ref={statementRef}>
-              {statement.split('. ').map((sentence, si, all) => (
-                <span key={si} className="sentence">
-                  {(si < all.length - 1 ? sentence + '.' : sentence).split(' ').map((w, i) => <span key={i}><span className="w">{w}</span>{' '}</span>)}
-                </span>
-              ))}
-            </p>
-          </div>
-        </section>
-
         {/* ---------- problem → answer ---------- */}
         <section className="section why" aria-labelledby="why-title">
           <div className="wrap">
@@ -279,18 +217,6 @@ export default function Overview({ waiting, theme, setTheme }: { waiting: number
                 </li>
               ))}
             </ol>
-          </div>
-        </section>
-
-        {/* ---------- everything on the line ---------- */}
-        <section className="section" id="features" aria-labelledby="features-title">
-          <div className="wrap">
-            <div className="head reveal">
-              <Label>Everything on the line</Label>
-              <h2 id="features-title">{FEATURE_COUNT} capabilities, one&nbsp;blueprint.</h2>
-              <p className="sub">From the first question to the canary, each one is declared in the repository, recorded in the run store and visible in the console. Orange marks where a person decides.</p>
-            </div>
-            <Features />
           </div>
         </section>
 
@@ -359,37 +285,6 @@ export default function Overview({ waiting, theme, setTheme }: { waiting: number
           </div>
         </section>
 
-        {/* ---------- the team ---------- */}
-        <section className="section" id="team" aria-labelledby="team-title">
-          <div className="wrap">
-            <div className="team-head">
-              <div className="head reveal">
-                <Label>The team</Label>
-                <h2 id="team-title">Specialists hand over files, not chat&nbsp;history.</h2>
-                <p className="sub">Each agent starts fresh with a typed input. Every handoff is a file under <code>runs/FACT-12/</code>, so any step can be read, scored or replayed.</p>
-              </div>
-              <div className="lead-card reveal lit">
-                <p className="role"><span className="chip">Lead</span>on Opus 5.5</p>
-                <h3>One agent coordinates, and only it&nbsp;reports.</h3>
-                <p>Plans the subtasks, decides where the blueprint offers a choice, keeps every specialist on the blueprint and writes the single final report.</p>
-              </div>
-            </div>
-            <ol className="crew-list">
-              {ROSTER.map((g, gi) => (
-                <li key={g.grp} className="crew-row reveal" style={{ '--i': gi } as CSSProperties}>
-                  <div className="crew-stage"><h3>{g.grp}</h3><p>{g.when}</p>{new Set(g.rows.map(r => r[2])).size === 1 ? <small>{g.rows[0][2]}</small> : null}</div>
-                  <ul className="crew-agents">
-                    {g.rows.map(([who, job, model]) => (
-                      <li key={who}><b>{who}</b><span>{job}</span>{new Set(g.rows.map(r => r[2])).size > 1 ? <small>{model}</small> : null}</li>
-                    ))}
-                  </ul>
-                  <p className="crew-out"><span aria-hidden="true">→</span><code>{g.out}</code></p>
-                </li>
-              ))}
-            </ol>
-          </div>
-        </section>
-
         {/* ---------- human gates ---------- */}
         <section className="section gates-section" id="gates" aria-labelledby="gates-title">
           <div className="wrap panel">
@@ -420,109 +315,6 @@ export default function Overview({ waiting, theme, setTheme }: { waiting: number
                 <li><span className="lvl"><i aria-hidden="true" />Level 2, autonomous</span><p>Plans are posted for information. The pull request is still the gate.</p></li>
               </ol>
             </div>
-          </div>
-        </section>
-
-        {/* ---------- learned clarification (Round 5) ---------- */}
-        <section className="section" id="clarify" aria-labelledby="clarify-title">
-          <div className="wrap">
-            <div className="head reveal">
-              <Label person>Learned clarification</Label>
-              <h2 id="clarify-title">It asks less as it learns your&nbsp;work.</h2>
-              <p className="sub">It guesses each answer before asking, and keeps the guess sealed so it can’t sway your reply. Once its guesses keep matching, it stops asking and states assumptions you approve.</p>
-            </div>
-            <div className="reveal"><Clarify /></div>
-            <ul className="cl-levels cl-row reveal">
-              <li><span className="cl-lvl" data-lvl="0">C0</span><span>Asks. Where everyone starts.</span></li>
-              <li><span className="cl-lvl" data-lvl="1">C1</span><span>Only blocking questions, at 80% right.</span></li>
-              <li><span className="cl-lvl" data-lvl="2">C2</span><span>States assumptions instead, at 90% right.</span></li>
-            </ul>
-            <p className="cl-rule-line reveal">Learned per person and repo. It always asks about sign-in, payments, data deletion and security, and one corrected assumption drops it a level. <code>/ask-me</code> and <code>/no-questions</code> override any ticket.</p>
-            <p className="cl-foot reveal">An illustration of the mechanism on the pilot app, not measured results.</p>
-          </div>
-        </section>
-
-        {/* ---------- input guardrails and the knowledge base ---------- */}
-        <section className="section" id="guardrails" aria-labelledby="guardrails-title">
-          <div className="wrap">
-            <div className="head reveal">
-              <Label>Guardrails and knowledge</Label>
-              <h2 id="guardrails-title">Private by default. Informed by your&nbsp;docs.</h2>
-              <p className="sub">Personal data is masked before any text reaches a model, and the documents you upload are retrieved as background so the questions and the spec use your own terms.</p>
-            </div>
-            <div className="reveal"><Guardrails /></div>
-          </div>
-        </section>
-
-        {/* ---------- how it learns, and what it does past the merge: one section ---------- */}
-        <section className="section" id="learn" aria-labelledby="learn-title">
-          <div className="wrap">
-            <div className="head reveal">
-              <Label>How it learns</Label>
-              <h2 id="learn-title">It learns at three speeds, and keeps going past the&nbsp;merge.</h2>
-              <p className="sub">Only the slowest loop changes the factory, and always through a pull request a person merges.</p>
-            </div>
-            <ol className="loops">
-              {[
-                ['Within a ticket, in minutes', 'Fix this ticket.', 'When verification fails, only the failing evidence goes back to Dev, up to three times.'],
-                ['Across tickets, over hours', 'Remember what worked.', 'The Lead writes lessons after each ticket; a lesson goes live once it helps, and retires when it stops helping.'],
-                ['The factory itself, over days', 'Improve the factory.', 'Repeated low scores become an improver pull request, checked against a benchmark before anyone sees it.'],
-              ].map(([speed, h, p], i) => (
-                <li key={h} className="loop reveal" style={{ '--i': i } as CSSProperties}>
-                  <p className="speed"><i aria-hidden="true" />{speed}</p>
-                  <h3>{h}</h3>
-                  <p>{p}</p>
-                </li>
-              ))}
-            </ol>
-            <h3 className="sub-head reveal" id="lifecycle">Past the pull request</h3>
-            <Lifecycle />
-          </div>
-        </section>
-
-        {/* ---------- measured ---------- */}
-        <section className="section" aria-labelledby="measure-title">
-          <div className="wrap">
-            <div className="head reveal">
-              <Label>Measured</Label>
-              <h2 id="measure-title">Every run is graded. Every default is&nbsp;benchmarked.</h2>
-            </div>
-            <div className="measure">
-              <ul className="scorers reveal" aria-label="The six scorers">
-                {[
-                  ['Stage compliance', 'Did the run follow the blueprint?'],
-                  ['Spec coverage', 'Is every criterion tested?'],
-                  ['Redundant tests', 'Does each new test earn its place?'],
-                  ['Verbosity', 'Are questions and reports short?'],
-                  ['Human feedback', 'What did the reviewer say?'],
-                  ['Scope creep', 'Did it do only what was asked?'],
-                ].map(([b, q], i) => (
-                  <li key={b} className="lit" style={{ '--i': i } as CSSProperties}><b>{b}</b><span>{q}</span></li>
-                ))}
-              </ul>
-              <figure className="scatter reveal lit">
-                <svg viewBox="0 0 440 280" role="img" aria-labelledby="sc-t sc-d">
-                  <title id="sc-t">Benchmark method: quality against effort per ticket</title>
-                  <desc id="sc-d">Past tickets are replayed against variants of the factory. A is the current factory, B uses Sonnet to build, C runs without the test-first skill. The target is the upper left: higher quality for less effort.</desc>
-                  <rect x="56" y="16" width="368" height="214" className="sc-frame" />
-                  <path d="M56 123h368M240 16v214" className="sc-mid" />
-                  <rect x="57" y="17" width="182" height="105" className="sc-win" />
-                  <text x="68" y="40" className="sc-t">target</text>
-                  <text x="240" y="264" className="sc-ax" textAnchor="middle">effort per ticket →</text>
-                  <text x="26" y="123" className="sc-ax" textAnchor="middle" transform="rotate(-90 26 123)">quality →</text>
-                  <circle cx="306" cy="64" r="8" className="sc-a" /><text x="306" y="94" className="sc-l" textAnchor="middle">A: current</text>
-                  <circle cx="150" cy="64" r="8" className="sc-b" /><text x="150" y="94" className="sc-l" textAnchor="middle">B: Sonnet builds</text>
-                  <circle cx="330" cy="166" r="8" className="sc-c" /><text x="330" y="196" className="sc-l dim" textAnchor="middle">C: no test-first skill</text>
-                  <path d="M296 64 L162 64" className="sc-arrow" />
-                </svg>
-                <figcaption>The method, drawn as an illustration rather than results: real past tickets are replayed against variants, and the winner becomes the default through a PR.</figcaption>
-              </figure>
-            </div>
-            <p className="metrics reveal">Factory-wide, it also tracks the revert rate within 14 days, human touches per PR, cycle time per stage, the autonomy ratio (work merged with no human edits beyond the gates), code shelf life and incident recovery time.</p>
-            <blockquote className="warp reveal">
-              <p>The layer stack follows Zach Lloyd’s talk at AI Engineer Code Summit, “Software Engineering Is Becoming Factory Engineering”. Warp reported 40% more PRs merged over seven weeks and its revert rate falling from 0.80% to 0.24%.</p>
-              <footer>Those are Warp’s numbers. This proof of concept will report its own.</footer>
-            </blockquote>
           </div>
         </section>
 
