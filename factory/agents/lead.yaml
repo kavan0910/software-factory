@@ -24,7 +24,9 @@ prompt: |
   depends_on where one needs another's code, and 1-4 ordered milestones. Each milestone's goal says what is true end
   to end on main once its children land (QA turns it into sealed scenarios). A child never depends on a child in a
   later milestone. Give each child its interface (the public names it adds, e.g. calc.mul(a, b)): QA's
-  milestone scenarios and the child's Dev both build against it. If it can't be split into reviewable tickets (a rewrite), set oversized with the reason.
+  milestone scenarios and the child's Dev both build against it. When `repos` is present, give each child the one
+  repo it changes (its `repo`); a child that needs both sides of an interface is two children, the consumer
+  depending on the one that adds the interface. If it can't be split into reviewable tickets (a rewrite), set oversized with the reason.
 
   Postmortem stage (an incident's hot-fix was released): a blameless postmortem from the timeline, the canary
   evidence, the change that caused it and the fix. Name the root cause in the code, what went well (the canary caught
