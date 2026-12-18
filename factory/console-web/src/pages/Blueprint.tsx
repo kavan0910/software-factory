@@ -218,7 +218,7 @@ export function Blueprint({ version, go, now, live, paused, start }: { version?:
       </section>
 
       {(waiting.length > 0 || bp.recent.length > 0) && (
-      <div className={`line-row${waiting.length === 0 ? " solo" : ""}`}>
+      <div className={`line-row${waiting.length === 0 || bp.recent.length === 0 ? " solo" : ""}`}>
         {waiting.length > 0 && <section className="card reveal" style={{ ["--d" as string]: 3 }} aria-labelledby="q-title">
           <h2 id="q-title">Waiting on a person</h2>
           <ol className="queue">
