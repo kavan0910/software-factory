@@ -1,0 +1,70 @@
+/* Projects and repositories: quiet lists, no boxes inside boxes. Tokens come from styles.css, so Day and Night both work. */
+
+.projects .back-link { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; width: fit-content; font: 400 12.5px var(--mono); color: var(--muted); }
+.projects .back-link .icon { transform: rotate(90deg); }
+.projects .back-link:hover { color: var(--ink); }
+.projects .back-link:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: 4px; }
+
+.head .page code, .proj-key { font: 500 12px var(--mono); letter-spacing: 0.02em; padding: 2px 7px; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--hair); color: var(--ink-2); }
+.head .page { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* the list of projects */
+.proj-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.proj-row { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 16px; padding: 16px 20px; border: 1px solid var(--hair); border-radius: var(--r); background: var(--surface); box-shadow: var(--shadow); cursor: pointer; transition: border-color 160ms var(--ease), transform 160ms var(--ease); }
+.proj-row:hover { border-color: var(--control); }
+.proj-row:active { transform: scale(0.995); }
+.proj-row:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+.proj-row > .icon:last-child { color: var(--muted); transform: rotate(-90deg); flex: none; }
+.proj-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--hair); color: var(--ink-2); flex: none; }
+.proj-main { display: grid; gap: 3px; min-width: 0; flex: 1; }
+.proj-main b { font: 500 16px/1.25 var(--sans); letter-spacing: -0.015em; }
+.muted-line { font: 400 12.5px/1.4 var(--mono); color: var(--muted); }
+
+/* a quiet list inside a card: name and detail on the left, controls on the right */
+.card .ph small { margin-left: 4px; }
+.plist { list-style: none; margin: 0; padding: 0; }
+.plist > li { display: flex; align-items: center; gap: 12px; padding: 12px clamp(18px, 1.5vw, 28px); border-bottom: 1px solid var(--hair); min-width: 0; }
+.plist > li:last-child { border-bottom: 0; }
+.plist > li > .icon { color: var(--muted); flex: none; }
+.plist .grow { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.plist .grow b { font: 500 14.5px/1.3 var(--sans); letter-spacing: -0.01em; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.plist .grow .faint { font: 400 12.5px/1.4 var(--mono); overflow: hidden; text-overflow: ellipsis; }
+.plist li.off .grow, .plist li.off .avatar { opacity: 0.55; }
+.plist select { min-width: 120px; }
+.quiet-note { margin: 0; padding: 18px clamp(18px, 1.5vw, 28px); color: var(--muted); font: 400 13.5px var(--sans); }
+.repo-lines .used { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; max-width: 40%; }
+.repo-lines .src { font: 400 12px var(--mono); padding: 0 10px; }
+
+.add-person { display: flex; gap: 8px; flex-wrap: wrap; padding: 14px clamp(18px, 1.5vw, 28px); border-top: 1px solid var(--hair); background: var(--surface-2); border-radius: 0 0 var(--r) var(--r); }
+.add-person input { flex: 1 1 240px; min-width: 0; min-height: 40px; background: var(--surface); border: 1px solid var(--control); border-radius: var(--r-s); padding: 8px 12px; font: 400 16px var(--sans); }
+@media (min-width: 900px) { .add-person input { font-size: 14px; } }
+.add-person input:focus { outline: none; border-color: var(--ink); box-shadow: 0 0 0 3px var(--work-soft); }
+.add-person .btn { min-height: 40px; }
+
+/* dialogs */
+.dform { display: grid; gap: 16px; }
+.dform label small, .dform legend small { font: 400 12px/1.5 var(--mono); color: var(--muted); }
+.dform input:not([type="checkbox"]) { width: 100%; min-height: 40px; background: var(--surface); border: 1px solid var(--control); border-radius: var(--r-s); padding: 8px 12px; font: 400 16px var(--sans); }
+@media (min-width: 900px) { .dform input:not([type="checkbox"]) { font-size: 14px; } }
+.dform input:focus { outline: none; border-color: var(--ink); box-shadow: 0 0 0 3px var(--work-soft); }
+.pick { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 240px; overflow: auto; }
+.pick legend { padding: 0 0 6px; font: 400 12px var(--mono); color: var(--muted); }
+.check { display: flex !important; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--hair); border-radius: var(--r-s); cursor: pointer; font: 500 14px var(--sans) !important; color: var(--ink) !important; }
+.check:has(input:checked) { border-color: var(--ink); background: var(--work-soft); }
+.check input { margin-top: 3px; accent-color: var(--ink); width: 16px; height: 16px; }
+.check span { display: grid; gap: 2px; }
+
+/* the account menu and the users list: a line about projects */
+.up-projects { list-style: none; margin: 4px 0 0; padding: 8px 0 0; border-top: 1px solid var(--hair); width: 100%; display: grid; gap: 4px; font: 400 13px var(--sans); }
+.up-projects li { display: flex; justify-content: space-between; gap: 12px; }
+.people li .who > div > span.inproj { font: 400 12px/1.4 var(--sans); color: var(--muted); }
+
+@media (max-width: 640px) {
+  .proj-row { padding: 14px 16px; gap: 12px; }
+  .proj-key { display: none; }
+  .plist > li { flex-wrap: wrap; row-gap: 10px; }
+  .plist > li .grow { flex: 1 1 60%; }
+  .people-lines > li select { margin-left: 44px; }
+  .card .ph { flex-wrap: wrap; row-gap: 8px; }
+  .repo-lines .used { max-width: none; justify-content: flex-start; flex-basis: 100%; }
+}

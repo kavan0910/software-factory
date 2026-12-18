@@ -1,7 +1,7 @@
-export type Page = "blueprint" | "runs" | "dashboard" | "scorers" | "benchmarks" | "knowledge" | "definition" | "settings" | "users";
+export type Page = "blueprint" | "runs" | "dashboard" | "scorers" | "benchmarks" | "knowledge" | "definition" | "projects" | "settings" | "users";
 export type Route = { view: "overview" } | { view: "console"; page: Page; ticket?: string; join?: boolean; setup?: boolean };
 
-export const PAGES: { id: Page; name: string; icon: "line" | "runs" | "dashboard" | "scorers" | "benchmarks" | "doc" | "definition" | "settings" | "book" | "users" }[] = [
+export const PAGES: { id: Page; name: string; icon: "line" | "runs" | "dashboard" | "scorers" | "benchmarks" | "doc" | "definition" | "settings" | "book" | "users" | "projects" }[] = [
   { id: "blueprint", name: "The line", icon: "line" },
   { id: "runs", name: "Runs", icon: "runs" },
   { id: "dashboard", name: "Dashboard", icon: "dashboard" },
@@ -9,6 +9,7 @@ export const PAGES: { id: Page; name: string; icon: "line" | "runs" | "dashboard
   { id: "benchmarks", name: "Benchmarks", icon: "benchmarks" },
   { id: "knowledge", name: "Knowledge", icon: "book" },
   { id: "definition", name: "Definition", icon: "definition" },
+  { id: "projects", name: "Projects", icon: "projects" },
   { id: "users", name: "Users", icon: "users" },
   { id: "settings", name: "Settings", icon: "settings" },
 ];

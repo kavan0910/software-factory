@@ -5,13 +5,15 @@ import { Icon } from "./ui";
 
 export type Role = "admin" | "manager" | "operator" | "viewer";
 export type User = { id: string; email: string; name: string; role: Role };
-export type Me = { auth_required: boolean; setup_needed: boolean; user: User | null; can: { write: boolean; admin: boolean; settings: boolean } };
+export type MyProject = { id: string; name: string; role: ProjectRole | null };
+export type Me = { auth_required: boolean; setup_needed: boolean; user: User | null; can: { write: boolean; admin: boolean; settings: boolean }; projects: MyProject[] };
 
 type Auth = {
   me: Me | null;
   error: string | null;
   user: User | null;
   can: Me["can"];
+  projects: MyProject[];
   /** Replace the session state with a me-shaped reply (sign-in, setup and sign-up all return one). */
   set: (m: Me) => void;
   refresh: () => Promise<void>;
@@ -54,22 +56,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [refresh]);
   const value = useMemo<Auth>(
-    () => ({ me, error, user: me?.user ?? null, can: me?.can ?? NONE, set: setMe, refresh, signOut }),
+    () => ({ me, error, user: me?.user ?? null, can: me?.can ?? NONE, projects: me?.projects ?? [], set: setMe, refresh, signOut }),
     [me, error, refresh, signOut],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
-/** The four roles, in the words people see. One place, so the menu, the Users page and the invites say the same thing. */
-export const ROLES: { id: Role; name: string; help: string; can: string }[] = [
-  { id: "admin", name: "Admin", can: "Everything", help: "Everything, including accounts and invite codes" },
-  { id: "manager", name: "Manager", can: "Factory and Settings", help: "Runs the factory and owns Settings (API keys, integrations), but not people" },
-  { id: "operator", name: "Operator", can: "Starts and steers work", help: "Can start, steer and approve work" },
-  { id: "viewer", name: "Viewer", can: "Looks, never changes", help: "Can look, not change" },
+/** What an account is. Almost everything a person may do is decided by their role in each project (PROJECT_ROLES);
+    the account only says whether they run the whole factory (admin), own its settings (manager) or are a member. An old
+    "operator" account is a member too: the projects say what it may do. */
+export const ROLES: { id: Role; name: string; help: string }[] = [
+  { id: "admin", name: "Admin", help: "Sees and manages every project, repo and account" },
+  { id: "manager", name: "Manager", help: "Owns API keys and integrations, and works in the projects they are added to" },
+  { id: "viewer", name: "Member", help: "Works only in the projects they are added to" },
 ];
-export const roleName = (r: string) => ROLES.find((x) => x.id === r)?.name ?? r;
-export const roleHelp = (r: string) => ROLES.find((x) => x.id === r)?.help ?? "";
-export const aRole = (r: Role) => `${r === "admin" || r === "operator" ? "an" : "a"} ${roleName(r)}`;
+export const accountKind = (r: string): Role => (r === "operator" ? "viewer" : (r as Role));
+export const roleName = (r: string) => ROLES.find((x) => x.id === accountKind(r))?.name ?? r;
+export const roleHelp = (r: string) => ROLES.find((x) => x.id === accountKind(r))?.help ?? "";
+export const aRole = (r: string) => (/^[aeiou]/i.test(roleName(r)) ? "an " : "a ") + roleName(r);
+
+export type ProjectRole = "manager" | "operator" | "viewer";
+export const PROJECT_ROLES: { id: ProjectRole; name: string; help: string }[] = [
+  { id: "manager", name: "Manager", help: "Runs the project and who is in it" },
+  { id: "operator", name: "Operator", help: "Starts, steers and approves tickets" },
+  { id: "viewer", name: "Viewer", help: "Can look, not change" },
+];
+export const projectRoleName = (r: string | null | undefined) => PROJECT_ROLES.find((x) => x.id === r)?.name ?? "";
 
 /** Two letters from a name (or the start of an email), for the avatar. */
 export const initials = (name: string, email = "") => {

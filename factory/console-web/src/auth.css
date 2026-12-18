@@ -104,13 +104,12 @@ dialog.confirm .dbody { padding-top: 18px; }
 @media (max-width: 640px) { .usertrigger .un { display: none; } .usertrigger { padding-right: 8px; } }
 
 /* ------------------------------------------------------------------ users */
-.roles { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gap); }
+.roles { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap); }
 .roles li { padding: 16px 18px; border: 1px solid var(--hair); border-radius: var(--r); background: var(--surface); box-shadow: var(--shadow); display: grid; gap: 10px; align-content: start; min-width: 0; }
 .roles .rtop { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .roles .n { font: 400 28px/1 var(--sans); letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
 .roles p { margin: 0; font: 400 13px/1.5 var(--sans); color: var(--ink-2); text-wrap: pretty; }
-@media (max-width: 1000px) { .roles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 420px) { .roles { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 760px) { .roles { grid-template-columns: minmax(0, 1fr); } }
 
 .card .ph { padding: 18px clamp(18px, 1.5vw, 28px) 14px; margin: 0; border-bottom: 1px solid var(--hair); }
 .people { list-style: none; margin: 0; padding: 0; }
