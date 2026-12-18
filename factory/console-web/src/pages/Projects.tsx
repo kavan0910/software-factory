@@ -153,7 +153,7 @@ function ProjectPage({ id, go, toast, version }: { id: string; go: (page: "proje
       {problem && <p role="alert" className="error" style={{ margin: 0 }}>{problem}</p>}
 
       <section className="card flush" aria-labelledby="repos-h">
-        <h2 id="repos-h" className="ph">Repositories<small>Tickets here may change these.</small>
+        <h2 id="repos-h" className="ph">Repositories
           {can.admin && <button className="btn small" style={{ marginLeft: "auto" }} onClick={() => reposRef.current?.showModal()}>Choose repos</button>}
         </h2>
         {data.repos.length === 0 ? (

@@ -151,7 +151,7 @@ function ModelAccess({ version, toast }: { version?: string; toast: (m: string) 
           </ul>
         </section>
         <section className="card">
-          <h2>Spending limits<small>factory.yaml · budget_usd</small></h2>
+          <h2>Spending limits</h2>
           <dl className="limits">
             <div><dt>Per ticket</dt><dd>${data.budget.ticket}</dd></div>
             <div><dt>Per day</dt><dd>{data.budget.daily ? "$" + data.budget.daily : "none"}</dd></div>

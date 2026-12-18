@@ -68,3 +68,6 @@
   .card .ph { flex-wrap: wrap; row-gap: 8px; }
   .repo-lines .used { max-width: none; justify-content: flex-start; flex-basis: 100%; }
 }
+
+/* one quiet line per description; the full text is a tooltip */
+.clamp1 { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
