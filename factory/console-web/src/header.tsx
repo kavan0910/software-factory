@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Avatar, roleHelp, roleName, useAuth } from "./auth";
+import { Avatar, projectRoleName, roleHelp, roleName, useAuth } from "./auth";
 import { PAGES, type Page } from "./routes";
 import type { Theme } from "./theme";
 import { Icon } from "./ui";
@@ -42,7 +42,13 @@ export function Header({ current, waiting, theme, setTheme }: Props) {
   const [open, setOpen] = useState(false);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const { me, user, can } = useAuth();
-  const pages = PAGES.filter((p) => (p.id === "users" ? !!user && can.admin : p.id === "settings" ? can.settings : true));
+  // A page is listed only when the server would answer it: the whole-factory pages are for admins (and managers).
+  const seesPage = (id: string) =>
+    id === "users" ? !!user && can.admin
+    : id === "benchmarks" || id === "definition" ? can.admin
+    : id === "knowledge" || id === "settings" ? can.settings
+    : true;
+  const pages = PAGES.filter((p) => seesPage(p.id));
 
   // the layout reads the width of the menu from the document
   useEffect(() => {
@@ -123,7 +129,7 @@ export function Header({ current, waiting, theme, setTheme }: Props) {
 
 /** Who is signed in, and the way out. */
 function UserMenu() {
-  const { user, signOut } = useAuth();
+  const { user, signOut, projects } = useAuth();
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -154,6 +160,11 @@ function UserMenu() {
           <div className="up-role">
             <span className="chip role" data-role={user.role}>{roleName(user.role)}</span>
             <p>{roleHelp(user.role)}.</p>
+            {user.role !== "admin" && projects.length > 0 && (
+              <ul className="up-projects" aria-label="Your projects">
+                {projects.map((p) => <li key={p.id}><span>{p.name}</span><span className="faint">{projectRoleName(p.role)}</span></li>)}
+              </ul>
+            )}
           </div>
           <button type="button" className="up-out" autoFocus onClick={signOut}>
             <Icon name="logout" size={16} />Sign out

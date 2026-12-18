@@ -134,10 +134,11 @@ def test_limiter_blocks_then_recovers():
 def test_authorize_matrix():
     admin, manager, op, viewer = ({"role": r} for r in ("admin", "manager", "operator", "viewer"))
     assert auth.authorize(None, "GET", "/api/tickets") == (401, "sign in")
-    assert auth.authorize(viewer, "GET", "/api/tickets") is None
-    assert auth.authorize(viewer, "POST", "/api/tickets")[0] == 403
-    for who in (op, manager, admin):
-        assert auth.authorize(who, "POST", "/api/tickets") is None
+    # what a signed-in person may do to tickets is their role in each project (test_projects.py), not their account
+    for who in (viewer, op, manager, admin):
+        assert (
+            auth.authorize(who, "GET", "/api/tickets") is None and auth.authorize(who, "POST", "/api/tickets") is None
+        )
     # accounts and invites: admin only, reads included
     for path in ("/api/users", "/api/users/abc", "/api/invites"):
         for who in (manager, op, viewer):
@@ -149,9 +150,9 @@ def test_authorize_matrix():
             assert auth.authorize(who, "GET", path) is None and auth.authorize(who, "PUT", path) is None
         for who in (op, viewer):
             assert auth.authorize(who, "GET", path)[0] == 403
-    assert auth.can_do("manager") == {"write": True, "admin": False, "settings": True}
-    assert auth.can_do("operator") == {"write": True, "admin": False, "settings": False}
-    assert auth.can_do("viewer") == {"write": False, "admin": False, "settings": False}
+    assert auth.can_do("manager") == {"write": False, "admin": False, "settings": True}  # `write`: from the projects
+    assert auth.can_do("operator") == {"write": False, "admin": False, "settings": False}
+    assert auth.can_do("admin") == {"write": False, "admin": True, "settings": True}
 
 
 def test_a_database_from_before_the_manager_role_is_migrated_without_losing_anything(tmp_path):
@@ -256,8 +257,9 @@ def test_roles_over_http(factory_root):
             ).status_code
             == 403
         )
-    assert viewer.post("/api/line/pause", headers=H).status_code == 403
-    assert op.post("/api/line/pause", headers=H).status_code == 200
+    for c in (op, viewer):  # pausing the line stops every project: an account job, not a project one
+        assert c.post("/api/line/pause", headers=H).status_code == 403
+    assert admin.post("/api/line/pause", headers=H).status_code == 200
     assert admin.get("/api/byo").status_code == 200
 
 
@@ -329,7 +331,7 @@ def test_manager_runs_settings_but_cannot_touch_accounts(factory_root):
     assert r.status_code == 200 and r.json()["user"]["role"] == "manager"
     mgr = _client(factory_root)
     me = mgr.post("/api/auth/login", json={"email": "m@example.com", "password": PW}, headers=H).json()
-    assert me["can"] == {"write": True, "admin": False, "settings": True}
+    assert me["can"] == {"write": False, "admin": False, "settings": True}  # tickets: only through projects
     # settings: yes
     assert mgr.get("/api/byo").status_code == 200 and mgr.get("/api/integrations").status_code == 200
     assert mgr.post("/api/byo", json={"enabled": False}, headers=H).status_code == 200

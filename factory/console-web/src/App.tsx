@@ -9,6 +9,7 @@ import { Benchmarks } from "./pages/Benchmarks";
 import { Definition } from "./pages/Definition";
 import { Settings } from "./pages/Settings";
 import { Users } from "./pages/Users";
+import { Projects } from "./pages/Projects";
 import { AdminsOnly, useAuth } from "./auth";
 import { ENTERING, Icon } from "./ui";
 import { Header } from "./header";
@@ -66,22 +67,16 @@ export default function App({ page, ticket, state, error, theme, setTheme }: Pro
       <div className="status-strip" data-shell>
         <div className="row status-row" role="status" aria-live="polite">
           <Runner state={state} error={error} />
-          {state && <LineChip state={state} />}
-          {state?.held.length ? <HoldChip held={state.held} onDone={setToast} canWrite={can.write} /> : null}
+          {state?.line === "paused" && <span className="chip person"><Icon name="pause" size={13} />Line paused</span>}
+          {state?.held.length ? <HoldChip held={state.held} onDone={setToast} canWrite={can.settings} /> : null}
           {state && !state.runner.alive && (
-            <span className="stopped">
-              <Icon name="terminal" size={14} />Nothing moves until the runner starts: <code>factory run</code> or <code>factory console --run</code>
+            <span className="stopped" title="Nothing moves until the runner starts">
+              Start it with <code>factory console --run</code>
             </span>
-          )}
-          {state?.byo && (
-            <span className="chip line" title="Agent calls run on the API key you added in Settings">Your own API key</span>
-          )}
-          {state && state.harness === "fake" && (
-            <span className="chip quiet" title="Real model calls are off; outputs are scripted and priced at real rates">Scripted model</span>
           )}
         </div>
         <div className="actions">
-          {can.write && <LineToggle state={state} onDone={setToast} />}
+          {can.settings && <LineToggle state={state} onDone={setToast} />}
           {can.write ? <button className={`btn small${waiting || error ? "" : " primary"}`} onClick={start} disabled={!!error}
             title={error ? "The console can't reach the factory" : waiting ? `${waiting} tickets wait on a person first` : undefined}>
             <Icon name="plus" size={16} />
@@ -94,9 +89,10 @@ export default function App({ page, ticket, state, error, theme, setTheme }: Pro
         {page === "runs" && <Runs version={v} go={go} selected={ticket} toast={setToast} now={state?.now} start={can.write ? start : undefined} />}
         {page === "dashboard" && <Dashboard version={v} />}
         {page === "scorers" && <Scorers version={v} go={go} />}
-        {page === "benchmarks" && <Benchmarks version={v} />}
-        {page === "knowledge" && <Knowledge version={v} toast={setToast} />}
-        {page === "definition" && <Definition />}
+        {page === "benchmarks" && (can.admin ? <Benchmarks version={v} /> : <AdminsOnly />)}
+        {page === "knowledge" && (can.settings ? <Knowledge version={v} toast={setToast} /> : <AdminsOnly settings />)}
+        {page === "definition" && (can.admin ? <Definition /> : <AdminsOnly />)}
+        {page === "projects" && <Projects id={ticket} go={go} toast={setToast} version={v} />}
         {page === "users" && (user && can.admin ? <Users toast={setToast} /> : <AdminsOnly />)}
         {page === "settings" && (can.settings ? <Settings version={v} toast={setToast} /> : <AdminsOnly settings />)}
       </main>
@@ -115,20 +111,17 @@ function Runner({ state, error }: { state: LineState | null; error: string | nul
   if (error) return <span className="lamp down"><i />Console can't reach the factory</span>;
   if (!state) return <span className="lamp"><i />Connecting</span>;
   const live = state.runner.alive;
-  const beat = state.runner.last_beat_s_ago;
+  const notes = [
+    state.byo ? "Agent calls use the API key you added in Settings" : "",
+    state.harness === "fake" ? "Real model calls are off: outputs are scripted" : "",
+  ].filter(Boolean);
   return (
     <span className={`lamp${live ? " live" : ""}`}
-      title={live ? "The runner is ticking" : "Start it with: factory run (or factory console --run)"}>
+      title={[live ? "The runner is ticking" : "The runner is stopped", ...notes].join(". ")}>
       <i />
-      {live ? <><b>Runner live</b>{beat !== null && beat < 90 ? <span className="faint">last beat {Math.round(beat)}s ago</span> : null}</> : <b>Runner stopped</b>}
+      <b>{live ? "Runner live" : "Runner stopped"}</b>
     </span>
   );
-}
-
-function LineChip({ state }: { state: LineState }) {
-  if (state.line === "paused") return <span className="chip person"><Icon name="pause" size={13} />Line paused</span>;
-  if (!state.runner.alive) return <span className="chip quiet">Line idle</span>;
-  return <span className="chip line">Line running</span>;
 }
 
 function HoldChip({ held, onDone, canWrite }: { held: string[]; onDone: (m: string) => void; canWrite: boolean }) {
@@ -176,6 +169,8 @@ function LineToggle({ state, onDone }: { state: LineState | null; onDone: (m: st
 
 function StartDialog({ dialog, onStarted }: { dialog: React.RefObject<HTMLDialogElement>; onStarted: (msg: string, key?: string) => void }) {
   const [mode, setMode] = useState<"key" | "new">("key");
+  const { projects } = useAuth();
+  const writable = projects.filter((p) => p.role === "manager" || p.role === "operator");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   return (
@@ -193,7 +188,7 @@ function StartDialog({ dialog, onStarted }: { dialog: React.RefObject<HTMLDialog
             const r = await post<{ key: string; title: string }>("/api/tickets",
               mode === "key"
                 ? { key: String(fd.get("key")).trim().toUpperCase() }
-                : { title: fd.get("title"), description: fd.get("description"), reporter: fd.get("reporter") || "creator" });
+                : { title: fd.get("title"), description: fd.get("description"), reporter: fd.get("reporter") || "creator", project: String(fd.get("project") ?? "") });
             dialog.current?.close();
             (e.target as HTMLFormElement).reset();
             onStarted(`${r.key} started: ${r.title}`, r.key);
@@ -218,6 +213,12 @@ function StartDialog({ dialog, onStarted }: { dialog: React.RefObject<HTMLDialog
             aria-invalid={error ? true : undefined} aria-describedby={error ? "start-error" : undefined} /></label>
         ) : (
           <>
+            {writable.length > 1 && (
+              <label>Project
+                <select name="project" defaultValue={writable[0].id}>{writable.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+              </label>
+            )}
+            {writable.length === 1 && <input type="hidden" name="project" value={writable[0].id} />}
             <label>Title<input type="text" name="title" required placeholder="Let people export their tasks as CSV" /></label>
             <label>Description<textarea name="description" rows={3} placeholder="What people should be able to do, and why" /></label>
             <label>Reporter<input type="text" name="reporter" placeholder="alice" autoComplete="off" /></label>

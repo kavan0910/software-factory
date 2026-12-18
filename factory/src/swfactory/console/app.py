@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .. import bench, benchviz, credentials, db, rag
+from .. import bench, benchviz, credentials, db, projects, rag
 from .. import metrics as M
 from ..config import Factory, load_factory
 from ..hooks import runs as hook_runs
@@ -102,6 +102,7 @@ def _text(p: Path) -> str:
 
 
 class StartBody(BaseModel):
+    project: str = ""
     key: str = ""
     title: str = ""
     description: str = ""
@@ -158,6 +159,8 @@ def create_app(
     f = load_factory(root)
     con = db.connect(f.path(f.spec.paths.state_db))
     ops = Operator(f, con=con)
+    projects.seed_default(con, f.spec)  # the first start after the upgrade: one `default` project holds what exists
+    projects.apply_repos(f, con)  # repos an admin added from the console
     runs_root = f.path(f.spec.paths.runs)
     app = FastAPI(title="Software Factory console", docs_url=None, redoc_url=None)
     allowed_origins = {
@@ -192,6 +195,9 @@ def create_app(
     # anyone is asked to sign in.
     auth_routes.install(app, con, public_url=public_url)  # accounts, roles and the gate every /api call passes
     register_integrations(app, con=con, f=f, wake=ops.wake)  # Jira, Sentry, git host: admin-only (see auth.py)
+    from .project_routes import register as register_projects
+
+    register_projects(app, con=con, f=f, wake=ops.wake)  # projects, members, repos (rules in policy.py)
 
     @app.middleware("http")
     async def guard_writes(request: Request, call_next):
@@ -209,11 +215,27 @@ def create_app(
     def cost(key: str) -> float:
         return round(db.spent_usd(con, key), 4)
 
+    def seen(request: Request) -> set[str] | None:
+        """The ticket keys this caller may see, or None for every ticket (an admin, or open local mode)."""
+        return projects.visible_keys(con, request.state.access)
+
+    def only(keys: set[str] | None, column: str = "ticket") -> tuple[str, list[str]]:
+        """A SQL condition keeping rows of the caller's tickets. A row of a scoring or bench run ("FACT-1~x") counts as
+        its ticket's."""
+        if keys is None:
+            return "1", []
+        marks, ks = projects.in_clause(keys)
+        return f"substr({column}, 1, instr({column} || '~', '~') - 1) IN ({marks})", ks
+
+    def refuse(e: projects.ProjectError):
+        raise HTTPException(e.status, str(e)) from None
+
     # ------------------------------------------------------------------ live state
 
     @app.get("/api/state")
-    def state():
+    def state(request: Request):
         """A cheap poll target: `version` changes whenever anything happens."""
+        keys = seen(request)
         v = con.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
         t = con.execute("SELECT COALESCE(MAX(id), 0) FROM transitions").fetchone()[0]
         return {
@@ -228,14 +250,23 @@ def create_app(
             "waiting": [
                 r["key"]
                 for r in con.execute("SELECT key, state FROM tickets ORDER BY updated_at DESC")
-                if f.blueprint.states[r["state"]].human and not f.blueprint.states[r["state"]].terminal
+                if f.blueprint.states[r["state"]].human
+                and not f.blueprint.states[r["state"]].terminal
+                and (keys is None or r["key"] in keys)
             ],
             "now": time.time(),
         }
 
     @app.get("/api/tickets")
-    def tickets():
-        rows = con.execute("SELECT * FROM tickets ORDER BY updated_at DESC").fetchall()
+    def tickets(request: Request):
+        keys = seen(request)
+        access = request.state.access
+        names = {p["id"]: p["name"] for p in con.execute("SELECT id, name FROM projects")}
+        rows = [
+            r
+            for r in con.execute("SELECT * FROM tickets ORDER BY updated_at DESC").fetchall()
+            if keys is None or r["key"] in keys
+        ]
         out = []
         for r in rows:
             flags = json.loads(r["flags_json"] or "{}")
@@ -247,6 +278,10 @@ def create_app(
                 {
                     "key": r["key"],
                     "title": r["title"],
+                    "project": r["project"],
+                    "project_name": names.get(r["project"]),
+                    "your_role": access.role(r["project"]),
+                    "repos": projects.ticket_repo_names(con, r["key"]) or [r["repo"]],
                     "state": r["state"],
                     "human": f.blueprint.states[r["state"]].human,
                     "terminal": f.blueprint.states[r["state"]].terminal,
@@ -266,7 +301,7 @@ def create_app(
         return out
 
     @app.get("/api/tickets/{key}")
-    def ticket(key: str):
+    def ticket(key: str, request: Request):
         r = con.execute("SELECT * FROM tickets WHERE key = ?", (key,)).fetchone()
         if r is None:
             raise HTTPException(404, f"no ticket {key}")
@@ -310,8 +345,13 @@ def create_app(
             if d.exists()
             else []
         )
+        pname = con.execute("SELECT name FROM projects WHERE id = ?", (r["project"],)).fetchone()
         return {
             "key": key,
+            "project": r["project"],
+            "project_name": pname["name"] if pname else None,
+            "repos": projects.ticket_repo_names(con, key) or [r["repo"]],
+            "your_role": request.state.access.role(r["project"]),  # what this person may do here: the buttons follow it
             "title": r["title"],
             "description": r["description"],
             "state": r["state"],
@@ -393,7 +433,8 @@ def create_app(
     # ------------------------------------------------------------------ the line
 
     @app.get("/api/blueprint")
-    def blueprint():
+    def blueprint(request: Request):
+        keys = seen(request)
         bp = f.blueprint
         lay = layout(f)
         counts: dict[str, list[dict]] = {}
@@ -402,13 +443,18 @@ def create_app(
             " (SELECT ticket, MAX(at) AS moved FROM transitions GROUP BY ticket) m ON m.ticket = t.key"
             " ORDER BY m.moved DESC"
         ):
+            if keys is not None and r["key"] not in keys:
+                continue
             counts.setdefault(r["state"], []).append(
                 {"key": r["key"], "title": r["title"], "paused": bool(r["paused"])}
             )
+        cond, args = only(keys)
         recent = [
             dict(x)
             for x in con.execute(
-                "SELECT id, ticket, from_state, to_state, why, at FROM transitions ORDER BY id DESC LIMIT 24"
+                f"SELECT id, ticket, from_state, to_state, why, at FROM transitions WHERE {cond}"
+                " ORDER BY id DESC LIMIT 24",
+                args,
             )
         ]
         return {
@@ -432,21 +478,25 @@ def create_app(
     # ------------------------------------------------------------------ dashboard
 
     @app.get("/api/metrics")
-    def metrics():
-        m = M.compute(con)
+    def metrics(request: Request):
+        keys = seen(request)
+        cond, args = only(keys)
+        m = M.compute(con, keys=keys)
         by_agent = [
             dict(r)
             for r in con.execute(
                 "SELECT agent, model, COUNT(*) AS calls, SUM(tokens_in) AS tokens_in, SUM(tokens_out) AS tokens_out,"
                 " SUM(tokens_cached) AS tokens_cached, ROUND(SUM(cost_usd), 5) AS cost_usd FROM runs"
-                " WHERE ticket NOT LIKE '%~%' GROUP BY agent, model ORDER BY cost_usd DESC"
+                f" WHERE ticket NOT LIKE '%~%' AND {cond} GROUP BY agent, model ORDER BY cost_usd DESC",
+                args,
             )
         ]
         by_day = [
             dict(r)
             for r in con.execute(
                 "SELECT date(started_at, 'unixepoch', 'localtime') AS day, ROUND(SUM(cost_usd), 5) AS cost_usd,"
-                " COUNT(*) AS calls FROM runs GROUP BY day ORDER BY day"
+                f" COUNT(*) AS calls FROM runs WHERE {cond} GROUP BY day ORDER BY day",
+                args,
             )
         ]
         by_ticket = [
@@ -469,7 +519,9 @@ def create_app(
         }
 
     @app.get("/api/scorers")
-    def scorers():
+    def scorers(request: Request):
+        keys = seen(request)
+        cond, args = only(keys)
         defs = [
             {
                 "name": s.name,
@@ -486,13 +538,18 @@ def create_app(
             {**dict(r), "evidence": json.loads(r["evidence_json"])}
             for r in con.execute(
                 "SELECT ticket, scorer, score, threshold, passed, reason, evidence_json, cost_usd, at FROM scores"
-                " ORDER BY at DESC"
+                f" WHERE {cond} ORDER BY at DESC",
+                args,
             )
         ]
-        improvements = [dict(r) for r in con.execute("SELECT * FROM improvements ORDER BY id DESC")]
+        # how the factory improves itself is about the whole factory, not one project
+        improvements = (
+            [dict(r) for r in con.execute("SELECT * FROM improvements ORDER BY id DESC")] if keys is None else []
+        )
         lessons = [
             {k: r[k] for k in ("id", "text", "kind", "creator", "repo", "status", "helped", "used", "source_ticket")}
             for r in con.execute("SELECT * FROM lessons ORDER BY id DESC")
+            if keys is None or (r["source_ticket"] or "").split("~")[0] in keys
         ]
         return {"scorers": defs, "scores": scores, "improvements": improvements, "lessons": lessons}
 
@@ -577,7 +634,22 @@ def create_app(
             raise HTTPException(409, str(e)) from e
 
     @app.post("/api/tickets")
-    def start(body: StartBody):
+    def start(body: StartBody, request: Request):
+        access = request.state.access
+        key = body.key.strip().upper()
+        project = projects.project_for_key(con, key) if key else (body.project.strip() or None)
+        if project is None and not key:  # no project named: the only one the caller may start work in
+            ids = sorted(p for p, role in access.roles.items() if projects.RANK[role] >= projects.RANK["operator"])
+            project = ids[0] if len(ids) == 1 else None
+            if project is None and not access.everything:
+                raise HTTPException(400, "choose the project this ticket is for")
+        try:
+            if project is not None:
+                projects.require_project(con, access, project, "operator")
+            elif not access.everything:
+                raise projects.ProjectError(f"no ticket {key}", 404)  # a key no project owns: admins only
+        except projects.ProjectError as e:
+            refuse(e)
         r = act(
             ops.start_ticket,
             key=body.key or None,
@@ -585,6 +657,7 @@ def create_app(
             description=body.description,
             reporter=body.reporter,
             source="console",
+            project=project,
         )
         if not r["ok"]:
             raise HTTPException(400, r["error"])
@@ -636,11 +709,25 @@ def create_app(
         return act(ops.charter_set, name, what == "resume")
 
     @app.get("/api/hooks")
-    def hooks_view(ticket: str | None = None):
+    def hooks_view(request: Request, ticket: str | None = None):
+        access = request.state.access
         try:
-            return ops.hooks(ticket)
+            if ticket:
+                projects.require_ticket(con, access, ticket, "viewer")
+            elif not access.everything:
+                raise projects.ProjectError("only an admin can list every hook run", 403)
+            out = ops.hooks(ticket)
+        except projects.ProjectError as e:
+            refuse(e)
         except KeyError as e:
             raise HTTPException(404, str(e)) from e
+        if ticket and not access.everything:  # other projects' held tickets and repos' hooks are not theirs to see
+            mine = set(projects.ticket_repo_names(con, ticket))
+            out["held"] = [h for h in out["held"] if h["key"] == ticket]
+            out["declared"] = [
+                d for d in out["declared"] if d["scope"] == "factory" or any(r in d["scope"] for r in mine)
+            ]
+        return out
 
     @app.post("/api/tickets/{key}/hooks/retry")
     def hooks_retry(key: str):

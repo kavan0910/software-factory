@@ -15,7 +15,8 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from .. import auth, db
+from .. import auth, db, projects
+from . import policy
 
 COOKIE = "factory_session"
 
@@ -71,20 +72,27 @@ def install(app: FastAPI, con, *, public_url: str | None) -> None:
         )
     app.state.setup_token = setup_token
 
-    def can_do_for(user: dict | None, n_users: int) -> dict:
+    def access_of(user: dict | None, n_users: int) -> projects.Access:
+        open_mode = user is None and n_users == 0 and not public_url  # no accounts yet, one person on one laptop
+        return projects.access_for(con, user, open_mode=open_mode)
+
+    def can_do_for(user: dict | None, access: projects.Access) -> dict:
         if user is not None:
-            return auth.can_do(user["role"])
-        everything = n_users == 0 and not public_url  # open local mode: no accounts yet, one person on one laptop
-        return {"write": everything, "admin": everything, "settings": everything}
+            return {**auth.can_do(user["role"]), "write": access.can_write_anywhere}
+        return {"write": access.everything, "admin": access.everything, "settings": access.everything}
 
     def me_body(user: dict | None) -> dict:
         n = auth.user_count(con)
+        access = access_of(user, n)
         return {
             "auth_required": n > 0 or bool(public_url),
             "setup_needed": n == 0,
             "setup_token_needed": bool(setup_token) and n == 0,
             "user": user,
-            "can": can_do_for(user, n),
+            "can": can_do_for(user, access),
+            "projects": [
+                {"id": p["id"], "name": p["name"], "role": p["role"]} for p in projects.list_projects(con, access)
+            ],
         }
 
     def current(request: Request) -> dict | None:
@@ -109,11 +117,15 @@ def install(app: FastAPI, con, *, public_url: str | None) -> None:
             return await call_next(request)
         user = current(request)
         request.state.user = user
-        if user is None and auth.user_count(con) == 0 and not public_url:
+        n = auth.user_count(con)
+        request.state.access = access_of(user, n)
+        if user is None and n == 0 and not public_url:
             if path.startswith(("/api/users", "/api/invites")):  # nobody to manage yet
                 return JSONResponse({"detail": "create the admin account first"}, 409)
             return await call_next(request)  # open local mode: no account exists yet
         denied = auth.authorize(user, request.method, path)
+        if denied is None:
+            denied = policy.check(app, con, request, user, request.state.access)
         if denied:
             return JSONResponse({"detail": denied[1]}, denied[0])
         return await call_next(request)
@@ -176,7 +188,8 @@ def install(app: FastAPI, con, *, public_url: str | None) -> None:
     # ------------------------------------------------------------------ admin (the gate has already checked the role)
 
     def users_view() -> dict:
-        return {"users": auth.list_users(con), "invites": auth.list_invites(con)}
+        users = [{**u, "projects": projects.memberships_of(con, u["id"])} for u in auth.list_users(con)]
+        return {"users": users, "invites": auth.list_invites(con)}
 
     def run(work):
         try:

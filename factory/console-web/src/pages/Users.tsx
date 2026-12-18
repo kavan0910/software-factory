@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { ago, del, patch, post, useLive } from "../api";
-import { Avatar, ROLES, aRole, generatePassword, roleHelp, roleName, useAuth, type Role } from "../auth";
+import { Avatar, ROLES, accountKind, aRole, generatePassword, projectRoleName, roleHelp, roleName, useAuth, type ProjectRole, type Role } from "../auth";
+import { ConfirmDialog, type Ask } from "../confirm";
 import { Icon, Skeleton } from "../ui";
 
-type Account = { id: string; email: string; name: string; role: Role; disabled: boolean; created_at: number; last_login: number | null };
+type Account = { id: string; email: string; name: string; role: Role; disabled: boolean; created_at: number; last_login: number | null; projects: { id: string; name: string; role: ProjectRole }[] };
 type Invite = { id: string; hint: string; role: Role; status: "active" | "used" | "expired" | "revoked"; created_at: number; expires_at: number; used_by: string | null };
 type Data = { users: Account[]; invites: Invite[] };
 type Fresh = { id: string; code: string; expires_at: number; role: Role };
@@ -23,47 +24,9 @@ async function copy(text: string) {
 
 function RoleSelect({ id, value, onChange, disabled, label }: { id?: string; value: Role; onChange: (r: Role) => void; disabled?: boolean; label: string }) {
   return (
-    <select id={id} aria-label={label} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value as Role)}>
+    <select id={id} aria-label={label} value={accountKind(value)} disabled={disabled} onChange={(e) => onChange(e.target.value as Role)}>
       {ROLES.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
     </select>
-  );
-}
-
-type Ask = { title: string; body: React.ReactNode; confirm: string; danger?: boolean; run: () => Promise<unknown> };
-
-/** Every change to people goes through this: nothing happens until the admin says yes. */
-function ConfirmDialog({ ask, onClose }: { ask: Ask | null; onClose: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const [working, setWorking] = useState(false);
-  const last = useRef<Ask | null>(null);
-  if (ask) last.current = ask;
-  const shown = ask ?? last.current;
-  useEffect(() => {
-    const d = ref.current;
-    if (!d) return;
-    if (ask && !d.open) d.showModal();
-    if (!ask && d.open) d.close();
-  }, [ask]);
-  if (!shown) return null;
-  return (
-    <dialog ref={ref} className="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-body"
-      onCancel={(e) => { if (working) e.preventDefault(); else onClose(); }}
-      onClick={(e) => { if (e.target === ref.current && !working) onClose(); }}>
-      <div className="dhead">
-        <h2 id="confirm-title">{shown.title}</h2>
-        <p id="confirm-body">{shown.body}</p>
-      </div>
-      <div className="dbody">
-        <div className="row" style={{ justifyContent: "flex-end" }}>
-          <button type="button" className="btn ghost" autoFocus disabled={working} onClick={onClose}>Cancel</button>
-          <button type="button" className={`btn primary${shown.danger ? " danger" : ""}`} disabled={working}
-            onClick={async () => {
-              setWorking(true);
-              try { await shown.run(); } finally { setWorking(false); onClose(); }
-            }}>{working ? "Working…" : shown.confirm}</button>
-        </div>
-      </div>
-    </dialog>
   );
 }
 
@@ -78,7 +41,7 @@ export function Users({ toast }: { toast: (m: string) => void }) {
   const [problem, setProblem] = useState<string | null>(null);
   const [newPw, setNewPw] = useState("");
   const [fresh, setFresh] = useState<Fresh | null>(null);
-  const [inviteRole, setInviteRole] = useState<Role>("operator");
+  const [inviteRole, setInviteRole] = useState<Role>("viewer");
   const [minutes, setMinutes] = useState(30);
   const [copied, setCopied] = useState<string | null>(null);
 
@@ -110,7 +73,7 @@ export function Users({ toast }: { toast: (m: string) => void }) {
         <div>
           <p className="page">Users</p>
           <h1>{data.users.length} {data.users.length === 1 ? "account" : "accounts"}</h1>
-          <p className="lede">Who can sign in to this console, and what each role is allowed to do.</p>
+          <p className="lede">Who can sign in. What someone may do inside a project is set on that project.</p>
         </div>
         <div className="right">
           <button className="btn primary" onClick={() => createRef.current?.showModal()}>
@@ -122,7 +85,7 @@ export function Users({ toast }: { toast: (m: string) => void }) {
       <ul className="roles" aria-label="Roles and how many people hold each">
         {ROLES.map((r) => (
           <li key={r.id}>
-            <span className="rtop"><span className="chip role" data-role={r.id}>{r.name}</span><b className="n">{data.users.filter((u) => u.role === r.id && !u.disabled).length}</b></span>
+            <span className="rtop"><span className="chip role" data-role={r.id}>{r.name}</span><b className="n">{data.users.filter((u) => accountKind(u.role) === r.id && !u.disabled).length}</b></span>
             <p>{r.help}.</p>
           </li>
         ))}
@@ -130,7 +93,7 @@ export function Users({ toast }: { toast: (m: string) => void }) {
       {problem && <p role="alert" className="error" style={{ margin: 0 }}>{problem}</p>}
 
       <section className="card flush" aria-labelledby="accounts-h">
-        <h2 id="accounts-h" className="ph">Accounts<small>You cannot remove or demote yourself, and the last admin stays an admin.</small></h2>
+        <h2 id="accounts-h" className="ph">Accounts</h2>
         <ul className="people">
           {data.users.map((u) => {
             const self = u.id === me?.id;
@@ -143,6 +106,13 @@ export function Users({ toast }: { toast: (m: string) => void }) {
                   <div>
                     <b>{u.name}{self && <span className="chip quiet">you</span>}</b>
                     <span className="wrap-any">{u.email}</span>
+                    {u.role !== "admin" && (
+                      <span className="inproj">
+                        {u.projects.length
+                          ? u.projects.map((p) => `${p.name} (${projectRoleName(p.role)})`).join(", ")
+                          : "Not in any project yet"}
+                      </span>
+                    )}
                   </div>
                 </div>
                 <div className="prole">
@@ -221,7 +191,7 @@ export function Users({ toast }: { toast: (m: string) => void }) {
       </section>
 
       <section className="card" aria-labelledby="invite-h">
-        <h2 id="invite-h">Invite someone<small>they choose their own password</small></h2>
+        <h2 id="invite-h">Invite someone</h2>
         <form className="row invite-form" onSubmit={(e) => {
           e.preventDefault();
           const role = inviteRole, mins = minutes;
@@ -304,7 +274,7 @@ export function Users({ toast }: { toast: (m: string) => void }) {
 
 function CreateDialog({ dialog, onCreated }: { dialog: React.RefObject<HTMLDialogElement>; onCreated: (name: string) => void }) {
   const [pw, setPw] = useState("");
-  const [role, setRole] = useState<Role>("operator");
+  const [role, setRole] = useState<Role>("viewer");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [sure, setSure] = useState<{ name: string; email: string } | null>(null); // second step: "are you sure?" before anything is created

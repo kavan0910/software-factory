@@ -107,9 +107,10 @@ def outcomes(con: sqlite3.Connection, now: float | None = None) -> dict:
     }
 
 
-def compute(con: sqlite3.Connection, since: float | None = None) -> dict:
+def compute(con: sqlite3.Connection, since: float | None = None, keys: set[str] | None = None) -> dict:
+    """`keys`: only these tickets (a person who sees some projects); None: every ticket."""
     q = "SELECT * FROM tickets" + (" WHERE created_at >= ?" if since else "") + " ORDER BY created_at"
-    tickets = con.execute(q, (since,) if since else ()).fetchall()
+    tickets = [t for t in con.execute(q, (since,) if since else ()).fetchall() if keys is None or t["key"] in keys]
     per = []
     for t in tickets:
         trans = con.execute("SELECT * FROM transitions WHERE ticket = ? ORDER BY id", (t["key"],)).fetchall()

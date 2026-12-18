@@ -10,6 +10,7 @@ type Detail = {
   work_type: string | null; size: string | null; round: number; paused: boolean; cost_usd: number;
   spec: { summary: string; criteria: { given: string; when: string; then: string }[]; assumptions: string[] } | null;
   plan: { size: string; subtasks: { id: string; title: string; owner: string; files: string[] }[] } | null;
+  project: string | null; project_name: string | null; repos: string[]; your_role: string | null;
   flags: Record<string, any>;
   transitions: { from_state: string | null; to_state: string; why: string; at: number }[];
   runs: { id: number; agent: string; stage: string; attempt: number; model: string; tokens_in: number; tokens_out: number; tokens_cached: number; cost_usd: number; seconds: number; status: string; at: number }[];
@@ -44,8 +45,12 @@ const YOUR_MOVE: Record<string, { title: string; how: string; command?: string }
 
 type Filter = "all" | "waiting" | "moving" | "finished";
 
+/** What a person may do to a ticket is their role in its project, not an account-wide switch. */
+const acts = (d: { your_role: string | null }) => d.your_role === "manager" || d.your_role === "operator";
+
 export function Runs({ version, go, selected, toast, now, start }: { version?: string; go: Go; selected?: string; toast: (m: string) => void; now?: number; start?: () => void }) {
   const { data: rows, error } = useLive<TicketRow[]>("/api/tickets", version);
+  const several = useAuth().projects.length > 1;
   const { data: shape } = useLive<LineShape>(rows ? "/api/blueprint" : null, "static");
   const [filter, setFilter] = useState<Filter>("all");
   const key = selected ?? rows?.[0]?.key;
@@ -109,7 +114,7 @@ export function Runs({ version, go, selected, toast, now, start }: { version?: s
                         onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go("runs", r.key); } }}>
                         <td>
                           <div className="title" title={r.title}>{r.title}</div>
-                          <div className="who"><Plate k={r.key} tone={r.terminal ? "done" : waits ? "person" : "line"} /><span className="src">{source(r.source)}</span></div>
+                          <div className="who"><Plate k={r.key} tone={r.terminal ? "done" : waits ? "person" : "line"} /><span className="src">{source(r.source)}{several && r.project_name ? ` · ${r.project_name}` : ""}</span></div>
                         </td>
                         <td>
                           <StateChip state={r.state} human={r.human} terminal={r.terminal} paused={r.paused} />
@@ -151,7 +156,6 @@ export function StateChip({ state, human, terminal, paused }: { state: string; h
 const TABS = ["Timeline", "Thread", "Agents", "Artifacts", "Scores", "Predictions"] as const;
 
 function TicketDetail({ ticketKey, version, toast, now }: { ticketKey: string; version?: string; toast: (m: string) => void; now?: number }) {
-  const { can } = useAuth();
   const { data: d, error, reload } = useLive<Detail>(`/api/tickets/${encodeURIComponent(ticketKey)}`, version);
   const [tab, setTab] = useState<(typeof TABS)[number]>("Timeline");
   if (error)
@@ -191,6 +195,8 @@ function TicketDetail({ ticketKey, version, toast, now }: { ticketKey: string; v
       <Route d={d} />
 
       <dl className="facts">
+        {d.project_name && <div><dt>Project</dt><dd>{d.project_name}</dd></div>}
+        {d.repos.length > 0 && <div><dt>{d.repos.length > 1 ? "Repos" : "Repo"}</dt><dd className="mono">{d.repos.join(", ")}</dd></div>}
         <div><dt>Creator</dt><dd>{d.creator}</dd></div>
         <div><dt>Spent</dt><dd className="mono">{usd(d.cost_usd, 3)}</dd></div>
         {pr && <div><dt>Pull request</dt><dd><a href={pr.url} target="_blank" rel="noreferrer">#{pr.number}{d.flags.draft ? ", draft" : ""}</a></dd></div>}
@@ -203,8 +209,8 @@ function TicketDetail({ ticketKey, version, toast, now }: { ticketKey: string; v
         </dl>
       )}
 
-      {can.write && d.flags.hook_block && d.flags.hook_block.from === d.state && <HookHold d={d} block={d.flags.hook_block} toast={toast} reload={reload} />}
-      {can.write && <Actions d={d} waits={waits} toast={toast} reload={reload} />}
+      {acts(d) && d.flags.hook_block && d.flags.hook_block.from === d.state && <HookHold d={d} block={d.flags.hook_block} toast={toast} reload={reload} />}
+      {acts(d) && <Actions d={d} waits={waits} toast={toast} reload={reload} />}
       {d.mission ? <MissionPanel m={d.mission} /> : d.flags.mission_plan?.milestones ? <MissionPanel m={planned(d.flags.mission_plan)} /> : null}
 
       <div className="tabs" role="tablist" aria-label={`${d.key} records`}>
@@ -552,7 +558,6 @@ function Versioned({ d }: { d: Detail }) {
   const [type, setType] = useState("change");
   const [text, setText] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
-  const { can } = useAuth();
   const load = () => get<Version[]>(`/api/tickets/${d.key}/versions`).then(setVs, () => setVs([]));
   useEffect(() => { load(); }, [d.key, d.state]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!vs || !vs.length) return null;
@@ -574,7 +579,7 @@ function Versioned({ d }: { d: Detail }) {
           </li>
         ))}
       </ol>
-      {can.write && <form className="row" onSubmit={async (e) => {
+      {acts(d) && <form className="row" onSubmit={async (e) => {
         e.preventDefault();
         try {
           await post(`/api/tickets/${d.key}/artifacts/${cur.kind}/${cur.version}/comments`, { line, type, body: text });

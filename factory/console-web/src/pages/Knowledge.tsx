@@ -74,11 +74,11 @@ export function Knowledge({ version, toast }: { version?: string; toast: (m: str
       {data.stale && (
         <p className="note" role="alert">
           Some passages were embedded with another embedder than <code>{data.embedder}</code>, so search skips them.{" "}
-          {can.write && <button className="btn small" onClick={() => run(() => post("/api/knowledge/reindex"), () => { toast("Re-embedded every passage"); reload(); })}>Re-embed all</button>}
+          {can.settings && <button className="btn small" onClick={() => run(() => post("/api/knowledge/reindex"), () => { toast("Re-embedded every passage"); reload(); })}>Re-embed all</button>}
         </p>
       )}
       <div className="grid">
-        {can.write && <section className="card span-12">
+        {can.settings && <section className="card span-12">
           <h2>Upload<small>{data.supported.join(" ")}; up to {data.max_mb} MB each</small></h2>
           <div
             className={`dropzone${over ? " over" : ""}`}
@@ -97,11 +97,11 @@ export function Knowledge({ version, toast }: { version?: string; toast: (m: str
         </section>}
 
         <section className="card span-12">
-          <h2>Documents<small>{data.embedder}</small></h2>
+          <h2>Documents</h2>
           {data.docs.length === 0 ? <p className="muted" style={{ margin: 0 }}>Nothing uploaded. Without documents, agents get only the ticket.</p> : (
             <div className="table-wrap">
               <table>
-                <thead><tr><th>Document</th><th className="num">Passages</th><th className="num">Characters</th><th>Masked</th><th>Added</th>{can.write && <th />}</tr></thead>
+                <thead><tr><th>Document</th><th className="num">Passages</th><th className="num">Characters</th><th>Masked</th><th>Added</th>{can.settings && <th />}</tr></thead>
                 <tbody>
                   {data.docs.map((d) => (
                     <tr key={d.id}>
@@ -110,7 +110,7 @@ export function Knowledge({ version, toast }: { version?: string; toast: (m: str
                       <td className="num">{d.chars.toLocaleString()}</td>
                       <td>{Object.keys(d.masked).length ? <span className="chip quiet">{maskedText(d.masked)}</span> : <span className="faint">none found</span>}</td>
                       <td>{ago(d.created_at)}</td>
-                      {can.write && <td><button className="btn small" aria-label={`Remove ${d.name}`}
+                      {can.settings && <td><button className="btn small" aria-label={`Remove ${d.name}`}
                         onClick={() => run(() => del(`/api/knowledge/${d.id}`), () => { toast(`Removed ${d.name}`); reload(); })}>Remove</button></td>}
                     </tr>
                   ))}
@@ -121,7 +121,7 @@ export function Knowledge({ version, toast }: { version?: string; toast: (m: str
         </section>
 
         <section className="card span-6">
-          <h2>Try a search<small>what an agent would be given</small></h2>
+          <h2>Try a search</h2>
           <form className="row" onSubmit={(e) => { e.preventDefault(); run(() => post<{ hits: Hit[] }>("/api/knowledge/search", { query }), (r) => setHits(r.hits)); }}>
             <input type="text" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="e.g. how long do customers have to ask for a refund?" aria-label="Search query" style={{ flex: 1 }} />
             <button className="btn small primary" disabled={!query.trim()}>Search</button>
@@ -137,7 +137,7 @@ export function Knowledge({ version, toast }: { version?: string; toast: (m: str
         </section>
 
         <section className="card span-6">
-          <h2>Try the guardrail<small>what a model would see</small></h2>
+          <h2>Try the guardrail</h2>
           <form onSubmit={(e) => { e.preventDefault(); run(() => post<{ masked: string; counts: Record<string, number> }>("/api/guardrails/preview", { text: sample }), setPreview); }}>
             <textarea value={sample} onChange={(e) => setSample(e.target.value)} rows={3} aria-label="Sample text" placeholder="Paste a ticket description with an email, a phone number…" style={{ width: "100%" }} />
             <button className="btn small primary" disabled={!sample.trim()} style={{ marginTop: 8 }}>Mask</button>

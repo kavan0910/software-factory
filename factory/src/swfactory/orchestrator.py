@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 from . import artifacts as A
-from . import brevity, clarify, db, rag, scoring, trust
+from . import brevity, clarify, db, projects, rag, scoring, trust
 from . import hooks as H
 from .build import BuildHandlers
 from .charters import CharterHandlers
@@ -176,6 +176,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         self.ctx = HarnessContext(factory=factory, con=con, harness=harness, clock=clock)
         self.bp = factory.blueprint
         self.pol = factory.blueprint.policies
+        projects.seed_default(con, factory.spec)
         self.lessons = Lessons(con, factory.spec.lessons)
         # Builds another Orchestrator (own DB connection and tracker) for a worker thread; set by the CLI for a
         # file-backed runner. Without it the line stays serial whatever `concurrency` says.
@@ -344,8 +345,10 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
 
     def intake(self) -> list[str]:
         spec = self.f.spec.tracker
+        projects.apply_repos(self.f, self.con)  # repos added from the console
         new = []
-        for issue in self.tracker.search_assigned(spec.projects, spec.issue_types):
+        keys = list(dict.fromkeys([*spec.projects, *projects.all_tracker_keys(self.con)]))
+        for issue in self.tracker.search_assigned(keys, spec.issue_types):
             now = self.clock()
             if self.con.execute("SELECT 1 FROM tickets WHERE key = ?", (issue.key,)).fetchone():
                 self.con.execute(
@@ -353,7 +356,8 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
                     (issue.title, issue.description, now, issue.key),
                 )
                 continue
-            repo = next(iter(self.f.spec.repos))
+            project = projects.project_for_key(self.con, issue.key)  # by the key's prefix; None: admins only
+            repo = projects.primary_repo(self.con, project, self.f.spec.repos)
             self.con.execute(
                 "INSERT INTO tickets (key, repo, title, description, creator, issue_type, state, state_since,"
                 " created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -370,6 +374,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
                     now,
                 ),
             )
+            projects.assign_ticket(self.con, issue.key, project, repo)
             self.con.execute(
                 "INSERT INTO transitions (ticket, from_state, to_state, why, at) VALUES (?, ?, ?, ?, ?)",
                 (issue.key, None, self.bp.start, "assigned to the bot", now),

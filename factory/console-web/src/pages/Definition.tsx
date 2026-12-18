@@ -60,7 +60,7 @@ export function Definition() {
           {text === null ? <Skeleton lines={10} /> : <pre className="block code" tabIndex={0} aria-label={`${path}, read-only`} style={{ maxHeight: 680 }}>{text}</pre>}
         </section>
         <section className="card span-12">
-          <h2>The team<small>{data.agents.length} agents, each with its model, stages, skills and tools</small></h2>
+          <h2>The team</h2>
           <div className="table-wrap"><table className="stacked">
             <thead><tr><th>Agent</th><th>Model</th><th>Stages</th><th>Skills</th><th>Tools</th></tr></thead>
             <tbody>{data.agents.map((a) => (

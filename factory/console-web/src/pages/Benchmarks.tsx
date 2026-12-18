@@ -47,7 +47,7 @@ export function Benchmarks({ version }: { version?: string }) {
             </div>
             {run && (
               <>
-                <h2>{run.suite}<small>best quality first, then cheapest</small></h2>
+                <h2>{run.suite}</h2>
                 <div className="table-wrap" style={{ marginBottom: 16 }}>
                   <table>
                     <thead><tr><th>Variant</th><th className="num">Quality</th><th className="num">Cost per case</th><th className="num">Cases</th></tr></thead>
@@ -87,7 +87,7 @@ export function Benchmarks({ version }: { version?: string }) {
 function Cases({ data, card }: { data: Data; card?: boolean }) {
   return (
     <section className={`card ${card ? "" : "span-4"}`}>
-      <h2>Cases<small>past tickets with accepted tests</small></h2>
+      <h2>Cases</h2>
       {data.cases.length === 0 ? <p className="muted" style={{ margin: 0 }}>None yet. A merged ticket becomes a case with <code>factory bench case KEY</code>.</p> : (
         <ul className="feed wide">
           {data.cases.map((c) => (

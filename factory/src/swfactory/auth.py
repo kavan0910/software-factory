@@ -508,12 +508,14 @@ PUBLIC_API = frozenset({"/api/auth/me", "/api/auth/login", "/api/auth/setup", "/
 
 
 def can_do(role: str) -> dict:
-    """What the console may offer a role (the UI hides the rest; the server enforces it in `authorize`)."""
-    return {"write": role != "viewer", "admin": role == "admin", "settings": role in ("admin", "manager")}
+    """What the console may offer an account role. Whether someone may change *tickets* is not decided here but by
+    their role in each project (projects.py); `write` here only says the account is not an admin or manager."""
+    return {"write": False, "admin": role == "admin", "settings": role in ("admin", "manager")}
 
 
 def authorize(user: dict | None, method: str, path: str) -> tuple[int, str] | None:
-    """None when allowed, else (status, message). `user` None = no valid session."""
+    """None when allowed, else (status, message). `user` None = no valid session. Project rules (who may see or change
+    which ticket) are applied after this, in console/policy.py."""
     if user is None:
         return 401, "sign in"
     role = user["role"]
@@ -521,6 +523,4 @@ def authorize(user: dict | None, method: str, path: str) -> tuple[int, str] | No
         return None if role == "admin" else (403, "only an admin can manage accounts")
     if path.startswith(SETTINGS_PREFIXES):
         return None if role in ("admin", "manager") else (403, "only an admin or a manager can change settings")
-    if method not in ("GET", "HEAD", "OPTIONS") and role == "viewer":
-        return 403, "your account is read-only"
     return None
