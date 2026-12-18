@@ -5,7 +5,8 @@ invite codes; passwords are scrypt hashes; a session token is random, lives only
 hashed, so a copy of the database can't be used to sign in.
 
 Roles
-  admin     everything, plus accounts, invites, API keys and integrations
+  admin     everything, plus accounts and invite codes
+  manager   runs the factory and owns Settings (API keys, integrations), but cannot touch accounts or invites
   operator  runs the factory: start and steer tickets, approve, upload to the knowledge base, pause the line
   viewer    reads everything, changes nothing
 
@@ -28,7 +29,7 @@ import unicodedata
 import uuid
 from collections import defaultdict
 
-ROLES = ("admin", "operator", "viewer")
+ROLES = ("admin", "manager", "operator", "viewer")
 MIN_PASSWORD = 10
 SESSION_TTL_S = 14 * 24 * 3600
 SESSION_SLIDE_S = 24 * 3600  # only write the new expiry when it has moved this far
@@ -37,36 +38,46 @@ INVITE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O/1/I/L: nothing to 
 INVITE_LENGTH = 8
 _EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s]{2,}$")
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS users (
+USERS_DDL = """
+CREATE TABLE {name} (
   id TEXT PRIMARY KEY,
   email TEXT NOT NULL UNIQUE,
   name TEXT NOT NULL,
   password_hash TEXT NOT NULL,
-  role TEXT NOT NULL CHECK (role IN ('admin','operator','viewer')),
+  role TEXT NOT NULL CHECK (role IN ('admin','manager','operator','viewer')),
   disabled_at REAL,
   created_at REAL NOT NULL,
   last_login REAL
-);
-CREATE TABLE IF NOT EXISTS sessions (
-  token_hash TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  expires_at REAL NOT NULL
-);
-CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
-CREATE TABLE IF NOT EXISTS invites (
+)"""
+INVITES_DDL = """
+CREATE TABLE {name} (
   id TEXT PRIMARY KEY,
   code_hash TEXT NOT NULL UNIQUE,
   hint TEXT NOT NULL,
-  role TEXT NOT NULL CHECK (role IN ('admin','operator','viewer')),
+  role TEXT NOT NULL CHECK (role IN ('admin','manager','operator','viewer')),
   created_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   created_at REAL NOT NULL,
   expires_at REAL NOT NULL,
   used_at REAL,
   used_by TEXT REFERENCES users(id) ON DELETE SET NULL,
   revoked_at REAL
+)"""
+SCHEMA = (
+    USERS_DDL.format(name="IF NOT EXISTS users").replace(
+        "CREATE TABLE IF NOT EXISTS users", "CREATE TABLE IF NOT EXISTS users"
+    )
+    + ";\n"
+    + """
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at REAL NOT NULL
 );
+CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
 """
+    + INVITES_DDL.format(name="IF NOT EXISTS invites")
+    + ";\n"
+)
 
 
 class AuthError(Exception):
@@ -79,6 +90,41 @@ class AuthError(Exception):
 
 def ensure(con: sqlite3.Connection) -> None:
     con.executescript(SCHEMA)
+    _allow_manager_role(con)
+
+
+def _allow_manager_role(con: sqlite3.Connection) -> None:
+    """Databases made before the manager role have `CHECK (role IN ('admin','operator','viewer'))`, which SQLite can't
+    alter in place: rebuild the two tables (SQLite's documented 12-step procedure), keeping every row and every session.
+    Runs once; a database that already allows the role is left alone."""
+    old = [
+        t
+        for t in ("users", "invites")
+        if (row := con.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (t,)).fetchone())
+        and "'manager'" not in row["sql"]
+    ]
+    if not old:
+        return
+    con.execute("PRAGMA foreign_keys = OFF")  # must be set outside a transaction
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        for t, ddl in (("users", USERS_DDL), ("invites", INVITES_DDL)):
+            if t not in old:
+                continue
+            con.execute(ddl.format(name=f"{t}_new"))
+            cols = ", ".join(r["name"] for r in con.execute(f"PRAGMA table_info({t}_new)"))  # by name, not position
+            con.execute(f"INSERT INTO {t}_new ({cols}) SELECT {cols} FROM {t}")
+            con.execute(f"DROP TABLE {t}")
+            con.execute(f"ALTER TABLE {t}_new RENAME TO {t}")
+        bad = con.execute("PRAGMA foreign_key_check").fetchall()
+        if bad:
+            raise AuthError(f"the accounts migration would break {len(bad)} references: nothing was changed", 500)
+        con.execute("COMMIT")
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+    finally:
+        con.execute("PRAGMA foreign_keys = ON")
 
 
 # ---------------------------------------------------------------------------------------------------------- passwords
@@ -453,18 +499,28 @@ def redeem_invite(
 
 # ---------------------------------------------------------------------------------------------------- authorization
 
-# Routes only an admin may touch, reads included: they hold or reveal how money is spent and who can get in.
-ADMIN_PREFIXES = ("/api/users", "/api/invites", "/api/byo", "/api/integrations")
+# Accounts and invite codes: admin only, reads included (they list who can get in).
+USER_ADMIN_PREFIXES = ("/api/users", "/api/invites")
+# API keys and integrations: how money is spent and what the factory can reach. Admin or manager, reads included.
+SETTINGS_PREFIXES = ("/api/byo", "/api/integrations")
 # Reachable with no session: how a person gets one.
 PUBLIC_API = frozenset({"/api/auth/me", "/api/auth/login", "/api/auth/setup", "/api/auth/signup", "/api/auth/logout"})
+
+
+def can_do(role: str) -> dict:
+    """What the console may offer a role (the UI hides the rest; the server enforces it in `authorize`)."""
+    return {"write": role != "viewer", "admin": role == "admin", "settings": role in ("admin", "manager")}
 
 
 def authorize(user: dict | None, method: str, path: str) -> tuple[int, str] | None:
     """None when allowed, else (status, message). `user` None = no valid session."""
     if user is None:
         return 401, "sign in"
-    if path.startswith(ADMIN_PREFIXES):
-        return None if user["role"] == "admin" else (403, "only an admin can do that")
-    if method not in ("GET", "HEAD", "OPTIONS") and user["role"] == "viewer":
+    role = user["role"]
+    if path.startswith(USER_ADMIN_PREFIXES):
+        return None if role == "admin" else (403, "only an admin can manage accounts")
+    if path.startswith(SETTINGS_PREFIXES):
+        return None if role in ("admin", "manager") else (403, "only an admin or a manager can change settings")
+    if method not in ("GET", "HEAD", "OPTIONS") and role == "viewer":
         return 403, "your account is read-only"
     return None

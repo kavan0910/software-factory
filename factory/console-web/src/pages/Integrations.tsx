@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { del, post, put, useLive } from "../api";
-import { Icon, Skeleton } from "../ui";
+import { Logo } from "../logos";
+import { Icon, Skeleton, Switch } from "../ui";
 
 type Field = { key: string; label: string; type: "text" | "url" | "secret" | "select" | "bool"; required: boolean; help: string; options: string[] | null; value: string | null; secret_hint: string | null };
 type Item = { id: string; name: string; kind: string; enabled: boolean; configured: boolean; status: "unset" | "configured" | "ok" | "error"; docs: string; fields: Field[] };
@@ -14,7 +15,7 @@ export function Integrations({ toast }: { toast: (m: string) => void }) {
   if (error) return <div className="empty" role="alert"><h2>The console can't read the integrations</h2><p>{error}</p></div>;
   if (!data) return <div className="card"><Skeleton lines={5} /></div>;
   if (!data.items.length) return <div className="empty"><h2>No integrations</h2><p>This factory has nothing to connect yet.</p></div>;
-  return <>{data.items.map((it) => <Card key={it.id} item={it} toast={toast} reload={reload} />)}</>;
+  return <div className="integ-grid">{data.items.map((it) => <Card key={it.id} item={it} toast={toast} reload={reload} />)}</div>;
 }
 
 function Card({ item, toast, reload }: { item: Item; toast: (m: string) => void; reload: () => void }) {
@@ -59,13 +60,20 @@ function Card({ item, toast, reload }: { item: Item; toast: (m: string) => void;
 
   return (
     <section className="card integ" aria-labelledby={`${uid}-h`}>
-      <h2 id={`${uid}-h`}>{item.name}<small>{item.kind}</small><span className={`chip ${chip}`} style={{ marginLeft: "auto" }}>{label}</span></h2>
-      {item.docs && <p className="faint" style={{ marginTop: -6, whiteSpace: "pre-line" }}>{item.docs}</p>}
+      <header className="integ-head">
+        <Logo id={item.id} size={44} />
+        <div>
+          <h2 id={`${uid}-h`}>{item.name}</h2>
+          <span className="faint">{item.kind}</span>
+        </div>
+        <span className={`chip ${chip}`} style={{ marginLeft: "auto" }}>{label}</span>
+      </header>
+      {item.docs && <p className="faint integ-docs">{item.docs}</p>}
       <form onSubmit={save} className="integ-form">
-        <label className="row" style={{ gap: 10, alignItems: "center" }}>
-          <input type="checkbox" role="switch" checked={enabled} onChange={(e) => edit(() => setEnabled(e.target.checked))} />
-          <b>{enabled ? "Enabled" : "Turned off"}</b>
-        </label>
+        <div className="integ-on">
+          <span><b>{enabled ? "Enabled" : "Turned off"}</b><small className="faint">{enabled ? "The factory uses this connection." : "Saved settings are kept, but not used."}</small></span>
+          <Switch checked={enabled} onChange={(on) => edit(() => setEnabled(on))} label={item.name + " enabled"} />
+        </div>
         {current.fields.map((f) => {
           const id = `${uid}-${f.key}`;
           const help = f.help ? `${id}-help` : undefined;

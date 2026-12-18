@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useAuth } from "./auth";
+import { Avatar, roleHelp, roleName, useAuth } from "./auth";
 import { PAGES, type Page } from "./routes";
 import type { Theme } from "./theme";
 import { Icon } from "./ui";
@@ -42,7 +42,7 @@ export function Header({ current, waiting, theme, setTheme }: Props) {
   const [open, setOpen] = useState(false);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const { me, user, can } = useAuth();
-  const pages = PAGES.filter((p) => (p.id === "users" ? !!user && can.admin : p.id === "settings" ? can.admin : true));
+  const pages = PAGES.filter((p) => (p.id === "users" ? !!user && can.admin : p.id === "settings" ? can.settings : true));
 
   // the layout reads the width of the menu from the document
   useEffect(() => {
@@ -102,10 +102,6 @@ export function Header({ current, waiting, theme, setTheme }: Props) {
           <button type="button" className="side-close" onClick={() => setOpen(false)} aria-label="Close the menu"><Icon name="x" size={18} /></button>
         </div>
         <nav className="side-nav" aria-label="Pages">
-          <a href="/" title="Overview">
-            <Icon name="home" size={18} />
-            <span className="side-label">Overview</span>
-          </a>
           {pages.map((p) => (
             <a key={p.id} href={`/console/#/${p.id}`} aria-current={p.id === current ? "page" : undefined} title={p.name}>
               <Icon name={p.icon} size={18} />
@@ -141,16 +137,27 @@ function UserMenu() {
   if (!user) return null;
   return (
     <div className="usermenu" ref={box}>
-      <button type="button" className="btn small" aria-expanded={open} aria-controls="user-pop" onClick={() => setOpen(!open)}>
-        <Icon name="person" size={15} />
+      <button type="button" className="btn small usertrigger" aria-expanded={open} aria-controls="user-pop" aria-haspopup="true" onClick={() => setOpen(!open)}>
+        <Avatar name={user.name} email={user.email} size={22} />
         <span className="un">{user.name || user.email}</span>
+        <Icon name="chevron" size={14} />
       </button>
       {open && (
-        <div className="user-pop card" id="user-pop" role="group" aria-label="Account">
-          <b>{user.name}</b>
-          <span className="faint">{user.email}</span>
-          <span className="chip quiet">{user.role}</span>
-          <button type="button" className="btn small" autoFocus onClick={signOut}>Sign out</button>
+        <div className="user-pop" id="user-pop" role="group" aria-label="Account">
+          <div className="up-who">
+            <Avatar name={user.name} email={user.email} size={44} you />
+            <div>
+              <b>{user.name || user.email}</b>
+              <span title={user.email}>{user.email}</span>
+            </div>
+          </div>
+          <div className="up-role">
+            <span className="chip role" data-role={user.role}>{roleName(user.role)}</span>
+            <p>{roleHelp(user.role)}.</p>
+          </div>
+          <button type="button" className="up-out" autoFocus onClick={signOut}>
+            <Icon name="logout" size={16} />Sign out
+          </button>
         </div>
       )}
     </div>

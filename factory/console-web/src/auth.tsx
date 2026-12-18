@@ -3,9 +3,9 @@ import { get, post } from "./api";
 import { Mark } from "./header";
 import { Icon } from "./ui";
 
-export type Role = "admin" | "operator" | "viewer";
+export type Role = "admin" | "manager" | "operator" | "viewer";
 export type User = { id: string; email: string; name: string; role: Role };
-export type Me = { auth_required: boolean; setup_needed: boolean; user: User | null; can: { write: boolean; admin: boolean } };
+export type Me = { auth_required: boolean; setup_needed: boolean; user: User | null; can: { write: boolean; admin: boolean; settings: boolean } };
 
 type Auth = {
   me: Me | null;
@@ -19,7 +19,7 @@ type Auth = {
 };
 
 const say = (e: unknown) => String(e).replace(/^Error: /, "");
-const NONE = { write: false, admin: false };
+const NONE = { write: false, admin: false, settings: false };
 const Ctx = createContext<Auth | null>(null);
 
 export function useAuth(): Auth {
@@ -60,12 +60,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
+/** The four roles, in the words people see. One place, so the menu, the Users page and the invites say the same thing. */
+export const ROLES: { id: Role; name: string; help: string; can: string }[] = [
+  { id: "admin", name: "Admin", can: "Everything", help: "Everything, including accounts and invite codes" },
+  { id: "manager", name: "Manager", can: "Factory and Settings", help: "Runs the factory and owns Settings (API keys, integrations), but not people" },
+  { id: "operator", name: "Operator", can: "Starts and steers work", help: "Can start, steer and approve work" },
+  { id: "viewer", name: "Viewer", can: "Looks, never changes", help: "Can look, not change" },
+];
+export const roleName = (r: string) => ROLES.find((x) => x.id === r)?.name ?? r;
+export const roleHelp = (r: string) => ROLES.find((x) => x.id === r)?.help ?? "";
+export const aRole = (r: Role) => `${r === "admin" || r === "operator" ? "an" : "a"} ${roleName(r)}`;
+
+/** Two letters from a name (or the start of an email), for the avatar. */
+export const initials = (name: string, email = "") => {
+  const words = (name || email.split("@")[0] || "?").split(/[\s._-]+/).filter(Boolean);
+  return ((words[0]?.[0] ?? "?") + (words.length > 1 ? words[words.length - 1][0] : "")).toUpperCase();
+};
+
+export function Avatar({ name, email, size = 36, you = false }: { name: string; email?: string; size?: number; you?: boolean }) {
+  return (
+    <span className={`avatar${you ? " you" : ""}`} style={{ width: size, height: size, fontSize: Math.round(size * 0.38) }} aria-hidden="true">
+      {initials(name, email)}
+    </span>
+  );
+}
+
 /** What the console shows to someone who may not see a page. */
-export function AdminsOnly() {
+export function AdminsOnly({ settings = false }: { settings?: boolean }) {
   return (
     <div className="empty" role="status">
-      <h2>Admins only</h2>
-      <p>This page is for administrators. Ask an admin if you need a change here.</p>
+      <h2>{settings ? "Admins and managers only" : "Admins only"}</h2>
+      <p>{settings ? "Settings are for admins and managers." : "This page is for administrators."} Ask an admin if you need a change here.</p>
     </div>
   );
 }

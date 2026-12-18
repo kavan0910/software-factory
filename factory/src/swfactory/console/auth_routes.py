@@ -71,6 +71,12 @@ def install(app: FastAPI, con, *, public_url: str | None) -> None:
         )
     app.state.setup_token = setup_token
 
+    def can_do_for(user: dict | None, n_users: int) -> dict:
+        if user is not None:
+            return auth.can_do(user["role"])
+        everything = n_users == 0 and not public_url  # open local mode: no accounts yet, one person on one laptop
+        return {"write": everything, "admin": everything, "settings": everything}
+
     def me_body(user: dict | None) -> dict:
         n = auth.user_count(con)
         return {
@@ -78,10 +84,7 @@ def install(app: FastAPI, con, *, public_url: str | None) -> None:
             "setup_needed": n == 0,
             "setup_token_needed": bool(setup_token) and n == 0,
             "user": user,
-            "can": {
-                "write": user is None and n == 0 and not public_url or (user is not None and user["role"] != "viewer"),
-                "admin": user is None and n == 0 and not public_url or (user is not None and user["role"] == "admin"),
-            },
+            "can": can_do_for(user, n),
         }
 
     def current(request: Request) -> dict | None:

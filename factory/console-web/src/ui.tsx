@@ -5,13 +5,13 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
    from their last value, and the charts. */
 
 const ICONS = {
-  home: "M4 11l8-7 8 7M6 10v10h12V10",
-  line: "M3 12h4l3-7 4 14 3-7h4",
-  runs: "M4 6h16M4 12h16M4 18h10",
-  dashboard: "M4 20V10M10 20V4M16 20v-7M22 20H2",
-  scorers: "M5 13l4 4L19 7",
-  benchmarks: "M4 20l5-6 4 3 7-9M20 8V4h-4",
-  definition: "M8 4H5v16h3M16 4h3v16h-3M10 9h4M10 15h4",
+  home: "M3 10.5 12 3l9 7.5M5 9v11h5v-6h4v6h5V9",
+  line: "M5 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM19 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM7 12h3M14 12h3",
+  runs: "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",
+  dashboard: "M4 4h7v9H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 15h7v5H4z",
+  scorers: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12.5l2.7 2.7L16 9.8",
+  benchmarks: "M22 7l-8.5 8.5-5-5L2 17M16 7h6v6",
+  definition: "M8 6 3 12l5 6M16 6l5 6-5 6M14 4l-4 16",
   plus: "M12 5v14M5 12h14",
   pause: "M9 5v14M15 5v14",
   play: "M7 5l12 7-12 7z",
@@ -29,8 +29,12 @@ const ICONS = {
   doc: "M7 3h7l5 5v13H7zM14 3v5h5",
   arrow: "M5 12h14M13 6l6 6-6 6",
   menu: "M4 6h16M4 12h16M4 18h16",
-  users: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c1-3.6 3.6-5.5 6.5-5.5s5.5 1.9 6.5 5.5M16 4.3a3.5 3.5 0 0 1 0 6.4M18 14.8c1.8.7 3.1 2.4 3.5 5.2",
-  key: "M14 10a4 4 0 1 1-3.5 2.1L4 18.5V21h2.5v-2H9v-2h2l1.9-1.9M15.5 8.5h.01",
+  users: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2.5 20.5C3.1 17.1 5.7 15 9 15s5.9 2.1 6.5 5.5M16 3.4a4 4 0 0 1 0 7.2M18.5 15.2c1.8.8 2.8 2.5 3 5.3",
+  key: "M21 2l-2 2M11.4 11.6a5.5 5.5 0 1 1-7.8 7.8 5.5 5.5 0 0 1 7.8-7.8zM11.4 11.6 15.5 7.5M15.5 7.5l3 3L22 7l-3-3M15.5 7.5 19 4",
+  chevron: "M6 9l6 6 6-6",
+  logout: "M10 4H5.5A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20H10M15 8l4 4-4 4M19 12H9",
+  settings: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z",
+  book: "M12 6.5C10.5 5 8 4.5 3 4.5v13c5 0 7.5.5 9 2 1.5-1.5 4-2 9-2v-13c-5 0-7.5.5-9 2zM12 6.5v13",
 } as const;
 export type IconName = keyof typeof ICONS;
 
@@ -307,4 +311,14 @@ export function Markdown({ text }: { text: string }) {
     }
   }
   return <div className="md">{out}</div>;
+}
+
+/** An on/off switch. A button with role=switch, so it works with the keyboard and reads right to a screen reader. */
+export function Switch({ checked, onChange, disabled, label, describedBy }: { checked: boolean; onChange: (on: boolean) => void; disabled?: boolean; label: string; describedBy?: string }) {
+  return (
+    <button type="button" role="switch" aria-checked={checked} aria-label={label} aria-describedby={describedBy} disabled={disabled}
+      className="switch" onClick={() => onChange(!checked)}>
+      <span className="knob" />
+    </button>
+  );
 }

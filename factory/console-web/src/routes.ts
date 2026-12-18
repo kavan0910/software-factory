@@ -1,16 +1,16 @@
 export type Page = "blueprint" | "runs" | "dashboard" | "scorers" | "benchmarks" | "knowledge" | "definition" | "settings" | "users";
 export type Route = { view: "overview" } | { view: "console"; page: Page; ticket?: string; join?: boolean; setup?: boolean };
 
-export const PAGES: { id: Page; name: string; icon: "line" | "runs" | "dashboard" | "scorers" | "benchmarks" | "doc" | "definition" | "key" | "users" }[] = [
+export const PAGES: { id: Page; name: string; icon: "line" | "runs" | "dashboard" | "scorers" | "benchmarks" | "doc" | "definition" | "settings" | "book" | "users" }[] = [
   { id: "blueprint", name: "The line", icon: "line" },
   { id: "runs", name: "Runs", icon: "runs" },
   { id: "dashboard", name: "Dashboard", icon: "dashboard" },
   { id: "scorers", name: "Scorers", icon: "scorers" },
   { id: "benchmarks", name: "Benchmarks", icon: "benchmarks" },
-  { id: "knowledge", name: "Knowledge", icon: "doc" },
+  { id: "knowledge", name: "Knowledge", icon: "book" },
   { id: "definition", name: "Definition", icon: "definition" },
   { id: "users", name: "Users", icon: "users" },
-  { id: "settings", name: "Settings", icon: "key" },
+  { id: "settings", name: "Settings", icon: "settings" },
 ];
 
 /** The overview lives at /, where a #fragment is a section; the console lives at /console/, where it is a page. */

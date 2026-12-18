@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { del, post, useLive } from "../api";
 import { useAuth } from "../auth";
-import { Icon, Skeleton } from "../ui";
+import { Logo } from "../logos";
+import { Icon, Skeleton, Switch } from "../ui";
 import { Integrations } from "./Integrations";
 
 type Provider = { id: string; name: string; prefix: string; where: string; models: string; hint: string | null };
@@ -16,10 +17,21 @@ export function Settings({ version, toast }: { version?: string; toast: (m: stri
   const [tab, setTab] = useState<"model" | "integrations">("model");
   const { me } = useAuth();
   return (
-    <div className="stack" style={{ maxWidth: 720 }}>
-      <div className="seg" role="group" aria-label="Settings section" style={{ justifySelf: "start" }}>
-        <button type="button" aria-pressed={tab === "model"} onClick={() => setTab("model")}>Model access</button>
-        <button type="button" aria-pressed={tab === "integrations"} onClick={() => setTab("integrations")}>Integrations</button>
+    <div className="stack settings">
+      <section className="head">
+        <div>
+          <p className="page">Settings</p>
+          <h1>{tab === "model" ? "Model access" : "Integrations"}</h1>
+          <p className="lede">
+            {tab === "model"
+              ? "Choose what the agents run on. Bring your own key, or leave it off and the factory runs on its free scripted model."
+              : "Connect the tools the factory reads tickets from and reports to. Secrets are kept in this computer's keychain."}
+          </p>
+        </div>
+      </section>
+      <div className="tabs" role="tablist" aria-label="Settings section">
+        <button type="button" role="tab" aria-selected={tab === "model"} onClick={() => setTab("model")}>Model access</button>
+        <button type="button" role="tab" aria-selected={tab === "integrations"} onClick={() => setTab("integrations")}>Integrations</button>
       </div>
       {me && !me.auth_required && (
         <section className="card" aria-labelledby="acct-h">
@@ -77,84 +89,76 @@ function ModelAccess({ version, toast }: { version?: string; toast: (m: string) 
   const remove = () => run(() => del(`/api/byo/${provider}`), `Removed your ${p.name} key from this computer`);
 
   return (
-    <>
-      <section className="card">
-        <h2 style={{ marginTop: 0 }}>Use my own API key</h2>
-        <p className="faint" style={{ marginTop: 0 }}>
-          Software Factory ships without a key. Add yours and every agent runs on it: your account, your spend. Leave it off and the
-          factory runs on its scripted model, which costs nothing.
-        </p>
+    <div className="set-grid">
+      <section className="card byo" aria-labelledby="byo-h">
+        <div className="byo-top">
+          <div>
+            <h2 id="byo-h" style={{ margin: 0 }}>Run agents on my own key</h2>
+            <p id="byo-help" className="faint" style={{ margin: "6px 0 0" }}>
+              {data.enabled
+                ? `Every agent runs on your ${p.name} key: your account, your spend.`
+                : hasKey ? "Off: the factory runs on its scripted model, which costs nothing." : "Off: save a key below to turn this on."}
+            </p>
+          </div>
+          <span className="switch-wrap">
+            <span className={`state ${data.enabled ? "on" : ""}`}>{data.enabled ? "On" : "Off"}</span>
+            <Switch checked={data.enabled} disabled={busy || (!data.enabled && !hasKey)} onChange={toggle} label="Use my own API key" describedBy="byo-help" />
+          </span>
+        </div>
 
-        <label className="row" style={{ gap: 10, alignItems: "center", margin: "14px 0" }}>
-          <input
-            type="checkbox"
-            role="switch"
-            checked={data.enabled}
-            disabled={busy || (!data.enabled && !hasKey)}
-            onChange={(e) => toggle(e.target.checked)}
-            aria-describedby="byo-help"
-          />
-          <b>{data.enabled ? "On: agents use your key" : "Off: scripted model"}</b>
-        </label>
-        {!data.enabled && !hasKey && <p id="byo-help" className="faint" style={{ marginTop: -6 }}>Save a key below to turn this on.</p>}
-
-        <div className="seg" role="group" aria-label="Provider" style={{ marginBottom: 12 }}>
+        <div className="providers" role="radiogroup" aria-label="Provider">
           {data.providers.map((x) => (
-            <button key={x.id} type="button" aria-pressed={x.id === provider} onClick={() => { setProvider(x.id); setProblem(null); setKey(""); }}>
-              {x.name}
-              {x.hint ? <Icon name="check" size={13} /> : null}
+            <button key={x.id} type="button" role="radio" aria-checked={x.id === provider} className="provider"
+              onClick={() => { setProvider(x.id); setProblem(null); setKey(""); }}>
+              <Logo id={x.id} size={40} />
+              <span className="ptext">
+                <b>{x.name}</b>
+                <span className={x.hint ? "has" : ""}>{x.hint ? <><Icon name="check" size={13} />Key saved, ending …{x.hint}</> : "No key yet"}</span>
+              </span>
             </button>
           ))}
         </div>
-        <p className="faint" style={{ marginTop: 0 }}>
+        <p className="faint" style={{ margin: "14px 0 0" }}>
           {p.models}. Get a key at <b>{p.where}</b>.
         </p>
 
-        {hasKey && (
-          <p className="row" style={{ gap: 8, alignItems: "center" }}>
-            <Icon name="key" size={15} />
-            <span>
-              A key ending <code>…{p.hint}</code> is stored on this computer.
-            </span>
-            <button className="btn small" onClick={remove} disabled={busy}>Remove</button>
-          </p>
-        )}
-
-        <form
-          onSubmit={(e) => { e.preventDefault(); if (key.trim()) save(); }}
-          className="row"
-          style={{ gap: 8, flexWrap: "wrap" }}
-        >
+        <form onSubmit={(e) => { e.preventDefault(); if (key.trim()) save(); }} className="keyform">
           <input
             type="password"
             value={key}
             onChange={(e) => setKey(e.target.value)}
-            placeholder={hasKey ? "Paste a new key to replace it" : `${p.prefix}…`}
+            placeholder={hasKey ? "Paste a new key to replace it" : p.prefix + "…"}
             autoComplete="off"
             spellCheck={false}
-            aria-label={`${p.name} API key`}
-            style={{ flex: "1 1 280px", minWidth: 0 }}
+            aria-label={p.name + " API key"}
           />
           <button className="btn primary" type="submit" disabled={busy || !key.trim()}>
             <Icon name="check" size={16} />
             {hasKey ? "Replace and use" : "Save and use"}
           </button>
+          {hasKey && <button type="button" className="btn quiet-danger" onClick={remove} disabled={busy}>Remove key</button>}
         </form>
         {problem && <p role="alert" className="stopped" style={{ marginTop: 10 }}>{problem}</p>}
       </section>
 
-      <section className="card">
-        <h3 style={{ marginTop: 0 }}>Where your key goes</h3>
-        <ul className="faint" style={{ margin: 0, paddingLeft: 18 }}>
-          <li>Into this computer's keychain (macOS Keychain, Windows Credential Locker, or the Linux Secret Service). Not into the repo, the database, the run records or the logs.</li>
-          <li>The console only ever shows its last four characters. Nothing can read it back out through the page.</li>
-          <li>Calls go from this machine straight to {p.name.split(" ")[0]}. Nobody else sees the key or the traffic.</li>
-          <li>
-            A budget cap still protects you: a ticket stops at <b>${data.budget.ticket}</b>
-            {data.budget.daily ? <>, and the whole line pauses at <b>${data.budget.daily}</b> a day</> : null}. Change both in <code>factory.yaml</code> (<code>budget_usd</code>).
-          </li>
-        </ul>
-      </section>
-    </>
+      <aside className="stack" aria-label="About your key">
+        <section className="card">
+          <h2>Where your key goes</h2>
+          <ul className="goes">
+            <li><Icon name="key" size={16} /><span>Into this computer's keychain (macOS Keychain, Windows Credential Locker or the Linux Secret Service). Not the repo, the database, the run records or the logs.</span></li>
+            <li><Icon name="check" size={16} /><span>The console shows only its last four characters. Nothing can read it back through the page.</span></li>
+            <li><Icon name="arrow" size={16} /><span>Calls go from this machine straight to {p.name.split(" ")[0]}. Nobody else sees the key or the traffic.</span></li>
+          </ul>
+        </section>
+        <section className="card">
+          <h2>Spending limits<small>factory.yaml · budget_usd</small></h2>
+          <dl className="limits">
+            <div><dt>Per ticket</dt><dd>${data.budget.ticket}</dd></div>
+            <div><dt>Per day</dt><dd>{data.budget.daily ? "$" + data.budget.daily : "none"}</dd></div>
+          </dl>
+          <p className="faint" style={{ margin: "12px 0 0" }}>A ticket stops at its limit{data.budget.daily ? ", and the whole line pauses at the daily one" : ""}, key or no key.</p>
+        </section>
+      </aside>
+    </div>
   );
 }

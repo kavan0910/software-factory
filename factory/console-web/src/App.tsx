@@ -98,7 +98,7 @@ export default function App({ page, ticket, state, error, theme, setTheme }: Pro
         {page === "knowledge" && <Knowledge version={v} toast={setToast} />}
         {page === "definition" && <Definition />}
         {page === "users" && (user && can.admin ? <Users toast={setToast} /> : <AdminsOnly />)}
-        {page === "settings" && (can.admin ? <Settings version={v} toast={setToast} /> : <AdminsOnly />)}
+        {page === "settings" && (can.settings ? <Settings version={v} toast={setToast} /> : <AdminsOnly settings />)}
       </main>
       <StartDialog dialog={startRef} onStarted={(msg, key) => { setToast(msg); if (key) go("blueprint"); }} />
       {toast && (

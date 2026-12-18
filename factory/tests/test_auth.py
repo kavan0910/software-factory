@@ -132,13 +132,76 @@ def test_limiter_blocks_then_recovers():
 
 
 def test_authorize_matrix():
-    admin, op, viewer = ({"role": r} for r in ("admin", "operator", "viewer"))
+    admin, manager, op, viewer = ({"role": r} for r in ("admin", "manager", "operator", "viewer"))
     assert auth.authorize(None, "GET", "/api/tickets") == (401, "sign in")
     assert auth.authorize(viewer, "GET", "/api/tickets") is None
     assert auth.authorize(viewer, "POST", "/api/tickets")[0] == 403
-    assert auth.authorize(op, "POST", "/api/tickets") is None
-    for path in ("/api/users", "/api/invites", "/api/byo", "/api/integrations/jira"):
-        assert auth.authorize(op, "GET", path)[0] == 403 and auth.authorize(admin, "POST", path) is None
+    for who in (op, manager, admin):
+        assert auth.authorize(who, "POST", "/api/tickets") is None
+    # accounts and invites: admin only, reads included
+    for path in ("/api/users", "/api/users/abc", "/api/invites"):
+        for who in (manager, op, viewer):
+            assert auth.authorize(who, "GET", path)[0] == 403 and auth.authorize(who, "POST", path)[0] == 403
+        assert auth.authorize(admin, "POST", path) is None
+    # API keys and integrations: admin or manager, reads included
+    for path in ("/api/byo", "/api/integrations/jira"):
+        for who in (admin, manager):
+            assert auth.authorize(who, "GET", path) is None and auth.authorize(who, "PUT", path) is None
+        for who in (op, viewer):
+            assert auth.authorize(who, "GET", path)[0] == 403
+    assert auth.can_do("manager") == {"write": True, "admin": False, "settings": True}
+    assert auth.can_do("operator") == {"write": True, "admin": False, "settings": False}
+    assert auth.can_do("viewer") == {"write": False, "admin": False, "settings": False}
+
+
+def test_a_database_from_before_the_manager_role_is_migrated_without_losing_anything(tmp_path):
+    import sqlite3
+
+    con = sqlite3.connect(tmp_path / "old.db", isolation_level=None)
+    con.row_factory = sqlite3.Row
+    con.executescript(
+        """
+        CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+          password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('admin','operator','viewer')),
+          disabled_at REAL, created_at REAL NOT NULL, last_login REAL);
+        CREATE TABLE sessions (token_hash TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at REAL NOT NULL);
+        CREATE TABLE invites (id TEXT PRIMARY KEY, code_hash TEXT NOT NULL UNIQUE, hint TEXT NOT NULL,
+          role TEXT NOT NULL CHECK (role IN ('admin','operator','viewer')),
+          created_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, created_at REAL NOT NULL,
+          expires_at REAL NOT NULL, used_at REAL,
+          used_by TEXT REFERENCES users(id) ON DELETE SET NULL, revoked_at REAL);
+        """
+    )
+    con.execute("PRAGMA foreign_keys = ON")
+    pw = auth.hash_password(PW)
+    con.execute("INSERT INTO users VALUES ('u1','a@example.com','A',?, 'admin', NULL, 1, NULL)", (pw,))
+    con.execute("INSERT INTO users VALUES ('u2','o@example.com','O',?, 'operator', NULL, 2, 5)", (pw,))
+    con.execute("INSERT INTO sessions VALUES ('t1','u2', 9e12)")
+    con.execute(
+        "INSERT INTO invites (id, code_hash, hint, role, created_by, created_at, expires_at) "
+        "VALUES ('i1','h','ab','viewer','u1',1,2)"
+    )
+    before = {
+        t: [tuple(r) for r in con.execute(f"SELECT * FROM {t} ORDER BY 1")] for t in ("users", "sessions", "invites")
+    }
+    with pytest.raises(sqlite3.IntegrityError):
+        con.execute("INSERT INTO users VALUES ('u3','m@example.com','M',?, 'manager', NULL, 3, NULL)", (pw,))
+
+    auth.ensure(con)
+    auth.ensure(con)  # idempotent
+    after = {
+        t: [tuple(r) for r in con.execute(f"SELECT * FROM {t} ORDER BY 1")] for t in ("users", "sessions", "invites")
+    }
+    assert after == before
+    assert (
+        con.execute("PRAGMA foreign_key_check").fetchall() == []
+        and con.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    )
+    assert auth.create_user(con, "m@example.com", "M", PW, "manager")["role"] == "manager"
+    assert auth.create_invite(con, "u1", "manager", 10)["role"] == "manager"
+    con.execute("DELETE FROM users WHERE id = 'u2'")  # cascades still work after the rebuild
+    assert con.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 0
 
 
 # ------------------------------------------------------------------------------------------------- over HTTP
@@ -255,3 +318,40 @@ def test_cli_creates_an_admin_with_a_generated_password(factory_root, capsys):
     con = db.connect(f.path(f.spec.paths.state_db))
     assert auth.authenticate(con, "me@example.com", pw)["role"] == "admin"
     assert main(["--root", str(factory_root), "admin", "create", "--email", "me@example.com"]) == 1  # already exists
+
+
+def test_manager_runs_settings_but_cannot_touch_accounts(factory_root):
+    admin = _client(factory_root)
+    admin.post("/api/auth/setup", json={"email": "a@example.com", "name": "A", "password": PW}, headers=H)
+    r = admin.post(
+        "/api/users", json={"email": "m@example.com", "name": "Mo", "password": PW, "role": "manager"}, headers=H
+    )
+    assert r.status_code == 200 and r.json()["user"]["role"] == "manager"
+    mgr = _client(factory_root)
+    me = mgr.post("/api/auth/login", json={"email": "m@example.com", "password": PW}, headers=H).json()
+    assert me["can"] == {"write": True, "admin": False, "settings": True}
+    # settings: yes
+    assert mgr.get("/api/byo").status_code == 200 and mgr.get("/api/integrations").status_code == 200
+    assert mgr.post("/api/byo", json={"enabled": False}, headers=H).status_code == 200
+    # the factory: yes
+    assert mgr.get("/api/state").status_code == 200 and mgr.post("/api/line/pause", headers=H).status_code == 200
+    # people: no, reads included
+    assert mgr.get("/api/users").status_code == 403 and mgr.get("/api/invites").status_code == 403
+    assert (
+        mgr.post("/api/users", json={"email": "x@example.com", "password": PW, "role": "admin"}, headers=H).status_code
+        == 403
+    )
+    assert mgr.post("/api/invites", json={"role": "admin", "minutes": 10}, headers=H).status_code == 403
+    uid = admin.get("/api/users").json()["users"][0]["id"]
+    assert mgr.patch(f"/api/users/{uid}", json={"role": "viewer"}, headers=H).status_code == 403
+    assert mgr.delete(f"/api/users/{uid}", headers=H).status_code == 403
+    # an operator keeps no settings access
+    admin.post(
+        "/api/users", json={"email": "o@example.com", "name": "O", "password": PW, "role": "operator"}, headers=H
+    )
+    op = _client(factory_root)
+    assert (
+        op.post("/api/auth/login", json={"email": "o@example.com", "password": PW}, headers=H).json()["can"]["settings"]
+        is False
+    )
+    assert op.get("/api/byo").status_code == 403
