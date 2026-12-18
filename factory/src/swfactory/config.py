@@ -668,6 +668,16 @@ def load_factory(root: str | Path = ".") -> Factory:
     if any(sc.kind != "code" for sc in scorers.values()) and "scorer" not in agents:
         problems.append("agents: judged scorers need agents/scorer.yaml")
     _check_hooks(spec, bp, problems)
+    # A clone lives in a folder named after the last part of the address, so two repos ending the same way would share
+    # one clone and trample each other's branches.
+    seen_dirs: dict[str, str] = {}
+    for rname, r in spec.repos.items():
+        folder = r.url.rstrip("/").split("/")[-1].removesuffix(".git")
+        if folder in seen_dirs:
+            problems.append(
+                f"repos '{seen_dirs[folder]}' and '{rname}' both end in '{folder}': they would share one clone"
+            )
+        seen_dirs.setdefault(folder, rname)
     charters: dict[str, CharterSpec] = {}
     for f in sorted((root / spec.charters_dir).glob("*.yaml")):
         ch = _load(f, CharterSpec, problems)

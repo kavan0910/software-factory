@@ -39,6 +39,10 @@ class TechReview(Out):
     size: Literal["S", "M", "L", "XL"]
     oversized: bool = False
     reason: str = ""
+    spans_repos: bool = Field(
+        default=False,
+        description="True when the change needs more than one of the project's repos (only when `repos` is given).",
+    )
     sensitive: bool = False
     modules: list[str] = Field(default=[], max_length=8, description="Repo paths the ticket will likely touch.")
     migration_note: str = Field(
@@ -231,6 +235,11 @@ class MissionChild(Out):
     milestone: str = Field(pattern=ID)
     interface: str = Field(
         default="", max_length=300, description="The public names this child adds, e.g. calc.mul(a, b) -> number."
+    )
+    repo: str = Field(
+        default="",
+        max_length=60,
+        description="The project repo this child changes (one of `repos`); empty means the project's first repo.",
     )
 
 
