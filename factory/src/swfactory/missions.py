@@ -21,7 +21,7 @@ from . import db, projects
 from . import sealed as S
 from . import verify as V
 from .profile import load_profile_at
-from .schemas import MissionPlan, SealedScenarios
+from .schemas import MissionPlan
 from .workspace import _git
 
 LANDED = ("merged", "monitor", "done")
@@ -270,10 +270,10 @@ class MissionHandlers:
             for m in plan.milestones:
                 self._milestone_sealed(t.key, m.id, {"status": "not-configured"})
         else:
-            qa: SealedScenarios = self.agent(
+            head = _git(path, "rev-parse", "HEAD").strip()
+            scenarios, setup = self.qa_scenarios(
                 t,
-                "qa",
-                "seal",
+                profile,
                 {
                     "ticket": self.ticket_input(t),
                     "mission": plan.summary,
@@ -288,13 +288,17 @@ class MissionHandlers:
                         }
                         for i, m in enumerate(plan.milestones, 1)
                     ],
+                    "fixtures": self.base_files(t, path, profile.fixtures(), base=head),
                     "sealed_dir": profile.sealed.dir,
                     "run_with": profile.sealed.command,
                 },
+                len(plan.milestones),
+                None,
             )
             run = {"dir": profile.sealed.dir, "command": profile.sealed.command}
             for i, m in enumerate(plan.milestones, 1):
-                mine = [s for s in qa.scenarios if s.criterion == i]
+                # A broken setup proves nothing: the same as having no check (enter_mission escalates).
+                mine = [s for s in scenarios if s.criterion == i] if setup != "failed" else []
                 if not mine:
                     self._milestone_sealed(t.key, m.id, {"status": "none"})
                     continue
@@ -328,8 +332,9 @@ class MissionHandlers:
             self.post(
                 t,
                 "mission-unsealed",
-                f"Escalated: QA wrote no end-to-end check for milestone(s) {', '.join(missing)}, so they could close "
-                "without proof. Revise the mission so each milestone has a goal a test can check, then resume.",
+                f"Escalated: QA wrote no end-to-end check for milestone(s) {', '.join(missing)}, or none that runs, so "
+                "they could close without proof. Revise the mission so each milestone has a goal a "
+                "test can check, then resume.",
                 mention=True,
             )
             return self.transition(t, "escalated", why=f"no sealed scenarios for {', '.join(missing)}")

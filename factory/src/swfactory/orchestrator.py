@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 from . import artifacts as A
-from . import brevity, clarify, db, projects, rag, scoring, trust
+from . import brevity, clarify, db, projects, rag, retry, scoring, trust
 from . import hooks as H
 from .build import BuildHandlers
 from .charters import CharterHandlers
@@ -79,6 +79,7 @@ class TicketFlags(TypedDict, total=False):
     clarify_reason: str
     clarify_triggers: list[str]
     draft: bool
+    error: Any
     evidence: list[dict]
     failed_checks: list
     first_review_at: float
@@ -126,6 +127,7 @@ class TicketFlags(TypedDict, total=False):
     scored_merged: bool
     sealed: Any
     sensitive: Any
+    show_full: list[str]
     spec_feedback: str
     spec_version: int
     tests_added: list[str]
@@ -316,7 +318,10 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         advanced = 0
         for _ in range(MAX_STEPS_PER_TICK):
             self.alive()
-            before = self.ticket(key).state
+            t = self.ticket(key)
+            before, error = t.state, t.flags.get("error")
+            if retry.must_wait(error, before, self.clock()):
+                break  # the last tries failed: wait for the next one, or for a person
             try:
                 self.step(key)
             except OverBudget as e:
@@ -334,7 +339,10 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
                     state=before,
                     error=f"{type(e).__name__}: {e}",
                 )
+                self.step_failed(key, e)
                 break
+            if error:  # it worked this time
+                retry.clear(self.con, key)
             if self.ticket(key).state == before:
                 break
             advanced += 1
@@ -342,6 +350,16 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
             if delay:
                 time.sleep(delay)
         return advanced
+
+    def step_failed(self, key: str, e: Exception) -> None:
+        """Record why the ticket did not move and when it is tried again; after too many tries, hold it and say so."""
+        t = self.ticket(key)
+        error = retry.after(t.flags.get("error"), t.state, e, self.clock())
+        self.set_flags(t, error=error)
+        if error["held"]:
+            db.event(self.con, key, "error_held", self.clock(), state=t.state, tries=error["count"])
+            if self.notify:
+                self.notify(f"Factory: {key} needs a person", f"{t.title}: {error['message'][:160]}")
 
     def intake(self) -> list[str]:
         spec = self.f.spec.tracker
@@ -456,7 +474,9 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         return Ticket(self.con.execute("SELECT * FROM tickets WHERE key = ?", (key,)).fetchone())
 
     def set_flags(self, t: Ticket, **changes) -> None:
-        flags = t.flags
+        """Change these flags and no others. Always from the flags as stored now: `t` may have been read before another
+        helper wrote some (the pinned profile, `installed`), and writing its copy back would silently undo them."""
+        flags = self.ticket(t.key).flags
         for k, v in changes.items():
             if v is None:
                 flags.pop(k, None)
@@ -1369,6 +1389,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
     def resume(self, key: str, here: bool = False) -> str:
         """here=True resumes an escalated ticket where it stopped (plan, implement or verify) with fresh rework loops,
         instead of starting again from clarify."""
+        retry.clear(self.con, key)
         t = self.ticket(key)
         with contextlib.suppress(HookBlocked):  # a hook may hold the move; the block is recorded and shown
             origin = t.flags.get("blocked_from")

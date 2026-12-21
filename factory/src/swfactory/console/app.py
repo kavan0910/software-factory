@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .. import bench, benchviz, credentials, db, projects, rag
+from .. import bench, benchviz, credentials, db, projects, rag, retry
 from .. import metrics as M
 from ..config import Factory, load_factory
 from ..hooks import runs as hook_runs
@@ -232,6 +232,11 @@ def create_app(
 
     # ------------------------------------------------------------------ live state
 
+    def needs_person(r) -> bool:
+        """At a gate, or held after repeated errors until someone presses Retry."""
+        error = json.loads(r["flags_json"] or "{}").get("error")
+        return f.blueprint.states[r["state"]].human or retry.is_held(error, r["state"])
+
     @app.get("/api/state")
     def state(request: Request):
         """A cheap poll target: `version` changes whenever anything happens."""
@@ -249,8 +254,8 @@ def create_app(
             "byo": credentials.provider_enabled(con),
             "waiting": [
                 r["key"]
-                for r in con.execute("SELECT key, state FROM tickets ORDER BY updated_at DESC")
-                if f.blueprint.states[r["state"]].human
+                for r in con.execute("SELECT key, state, flags_json FROM tickets ORDER BY updated_at DESC")
+                if needs_person(r)
                 and not f.blueprint.states[r["state"]].terminal
                 and (keys is None or r["key"] in keys)
             ],
@@ -283,7 +288,8 @@ def create_app(
                     "your_role": access.role(r["project"]),
                     "repos": projects.ticket_repo_names(con, r["key"]) or [r["repo"]],
                     "state": r["state"],
-                    "human": f.blueprint.states[r["state"]].human,
+                    "human": needs_person(r),
+                    "held": retry.is_held(flags.get("error"), r["state"]),
                     "terminal": f.blueprint.states[r["state"]].terminal,
                     "creator": r["creator"],
                     "source": flags.get("source", "tracker"),
@@ -781,6 +787,16 @@ def create_app(
         db.event(con, None, "byo_key", time.time(), enabled=body.enabled, provider=body.provider or "")
         ops.wake()
         return byo_view()
+
+    @app.post("/api/byo/{provider}/test")
+    def byo_test(provider: str):
+        """Does the stored key work, for the models the agents use? Free: it lists models, it calls none."""
+        used = {a.model for a in f.agents.values()}
+        tiers = f.spec.harness.gemini if provider == "gemini" else f.spec.models
+        try:
+            return credentials.test_key(provider, sorted({m.id for t, m in tiers.items() if t in used}))
+        except credentials.KeyProblem as e:
+            raise HTTPException(400, str(e)) from None
 
     @app.delete("/api/byo/{provider}")
     def byo_forget(provider: str):

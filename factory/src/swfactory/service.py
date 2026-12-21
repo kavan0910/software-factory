@@ -15,7 +15,7 @@ import json
 import time
 from pathlib import Path
 
-from . import db, guardrails, rag
+from . import db, guardrails, rag, retry
 from . import metrics as M
 from .config import Factory
 from .tracker import LocalTracker, make_tracker
@@ -168,7 +168,10 @@ class Operator:
             "title": t["title"],
             "state": t["state"],
             "paused": bool(t["paused"]),
-            "waiting_on": "a person" if self.f.blueprint.states[t["state"]].human else "the factory",
+            "waiting_on": "a person"
+            if self.f.blueprint.states[t["state"]].human or retry.is_held(flags.get("error"), t["state"])
+            else "the factory",
+            "error": flags.get("error") if (flags.get("error") or {}).get("state") == t["state"] else None,
             "cost_usd": round(db.spent_usd(self.con, key), 4),
             "pr": (flags.get("pr") or {}).get("url"),
             "recent": [f"{r['from_state'] or '·'} -> {r['to_state']} ({r['why']})" for r in trans][::-1],
@@ -368,6 +371,7 @@ class Operator:
         if key:
             self._ticket(key)
             self.con.execute("UPDATE tickets SET paused = 0 WHERE key = ?", (key,))
+            retry.clear(self.con, key)  # a ticket held after repeated errors tries again
             db.event(self.con, key, "resumed", self.clock())
         else:
             db.set_control(self.con, "paused", "0")

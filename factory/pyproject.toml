@@ -7,6 +7,7 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "claude-agent-sdk>=0.2.201",
     "fastapi>=0.168.0",
     "httpx>=0.29.0",
     "keyring>=25.7.0",

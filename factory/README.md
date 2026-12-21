@@ -94,6 +94,13 @@ uv run pytest                             # 240 tests
   budget and stops the ticket at $30 (`over-budget`).
 - **Resumable.** All state is in SQLite and every comment is posted idempotently, so a crash, sleep or restart
   picks up where it left off without double-posting.
+- **Errors wait, then ask.** A step that fails is tried again at once, then after 1, 5 and 30 minutes. After five
+  failures in a row the ticket is held with the reason shown, until Retry on its page or `factory resume KEY`. No
+  network or no working key never holds a ticket: it is tried every five minutes.
+- **Hidden tests are proven first.** QA sends a setup check with its sealed scenarios. It must pass on the code as it
+  is today; if it doesn't, QA gets the output and one more try, and the Dev is never judged by a test that can't run.
+- **Nothing is cut in silence.** A file the Dev sees only part of is named in `partial_files`, and writing it whole is
+  refused until it has been shown in full. Security reads a long diff in parts.
 - **Real model calls are opt-in.** `harness.default: fake` runs a scripted model priced at real rates. The Gemini
   harness (`gemini`: each Claude tier mapped to a Gemini model under `harness.gemini`, key in Keychain
   `factory/gemini`), the Agent SDK and `claude -p` refuse to run until `harness.allow_real_calls: true`. Full setup:

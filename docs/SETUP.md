@@ -196,7 +196,7 @@ harness:
 |---|---|---|
 | `fake` | Scripted outputs from `fixtures/fake/`, priced at real rates. No spend, deterministic, only knows the demo tickets. | nothing |
 | `gemini` | Google Gemini over REST. Each Claude tier maps to a Gemini model under `harness.gemini` (opus → `gemini-3.1-pro-preview`, sonnet → `gemini-3.8-flash`, haiku → `gemini-3.1-flash-lite`). | `factory/gemini` key |
-| `sdk` | Claude Agent SDK. | `uv add claude-agent-sdk` and the `factory/anthropic` key |
+| `sdk` | Claude Agent SDK. | The `factory/anthropic` key (`uv sync` installs the SDK) |
 | `claude-cli` | Claude Code headless (`claude -p`) on your own Claude login. | Claude Code installed and logged in |
 
 To go live:

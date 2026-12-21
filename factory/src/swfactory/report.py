@@ -32,6 +32,20 @@ def agent_rows(con: sqlite3.Connection, ticket: str) -> list[dict]:
     ]
 
 
+SEALED_NOT_RUN = {
+    "none": "not run: QA wrote none",
+    "not-configured": "not run: this repo's profile has no `sealed:` section",
+    "unusable": "**not run: their own setup fails on the code before this change, so check the criteria by hand**",
+}
+
+
+def sealed_line(sealed: dict) -> str:
+    if sealed.get("status") == "ran":
+        ok = sealed["passed"] == sealed["total"]
+        return f"{'pass' if ok else 'FAIL'}: {sealed['passed']} of {sealed['total']}"
+    return SEALED_NOT_RUN.get(sealed.get("status", ""), f"not run ({sealed.get('status', 'unknown')})")
+
+
 def build(
     con: sqlite3.Connection,
     ticket: dict,
@@ -56,6 +70,7 @@ def build(
         "suites": verify.get("suites", []),
         "perf": verify.get("perf"),
         "security": verify.get("security"),
+        "sealed": verify.get("sealed"),
         "rework_loops": rework_loops,
         "draft": pr_draft,
         "plan": plan,
@@ -81,9 +96,16 @@ def build(
     perf = verify.get("perf")
     if perf:
         lines.append(f"| perf (p95 vs main) | {'pass' if perf['ok'] else 'FAIL'}: {perf['note']} | |")
+    if verify.get("sealed"):
+        lines.append(f"| hidden acceptance tests | {sealed_line(verify['sealed'])} | |")
     sec = verify.get("security") or {}
     if sec:
         lines.append(f"| security review | {sec.get('verdict', '?')} ({len(sec.get('findings', []))} findings) | |")
+        if sec.get("unreviewed_chars"):
+            lines.append(
+                f"| **not covered by the security review** | the last {sec['unreviewed_chars']:,} characters of a very "
+                "long diff | |"
+            )
     lines += [
         "",
         f"Rework loops: {rework_loops}",

@@ -28,6 +28,8 @@ type Mission = {
   children: { id: string; title: string; milestone: string; depends_on: string[]; ticket: string | null; repo?: string; state: string | null; status: string }[];
 };
 
+type StepError = { state: string; kind: string; message: string; count: number; at: number; retry_at: number | null; held: boolean };
+
 type HookBlock = { from: string; to: string; hooks: string[]; reason: string; at: number };
 
 /** What the person does at each gate, in one plain sentence (the gate's own description is in its tooltip). */
@@ -210,6 +212,7 @@ function TicketDetail({ ticketKey, version, toast, now }: { ticketKey: string; v
       )}
 
       {acts(d) && d.flags.hook_block && d.flags.hook_block.from === d.state && <HookHold d={d} block={d.flags.hook_block} toast={toast} reload={reload} />}
+      {d.flags.error && d.flags.error.state === d.state && <StepProblem d={d} error={d.flags.error} toast={toast} reload={reload} now={now} />}
       {acts(d) && <Actions d={d} waits={waits} toast={toast} reload={reload} />}
       {d.mission ? <MissionPanel m={d.mission} /> : d.flags.mission_plan?.milestones ? <MissionPanel m={planned(d.flags.mission_plan)} /> : null}
 
@@ -300,10 +303,11 @@ function MissionPanel({ m }: { m: Mission }) {
   );
 }
 
-function sealedLine(s: { status: string; count?: number; criteria?: number[] }, run?: { status: string; passed?: number; total?: number }) {
+function sealedLine(s: { status: string; setup?: string; count?: number; criteria?: number[] }, run?: { status: string; passed?: number; total?: number }) {
   if (s.status === "not-configured") return "Not set up for this repo (no sealed command in its profile)";
   if (s.status === "none") return "QA wrote none";
-  const covered = `${s.count} sealed before the Dev started, covering criteria ${(s.criteria ?? []).join(", ")}`;
+  if (s.status === "unusable") return "Not used: their own setup failed on today's code, twice. Check the criteria by hand";
+  const covered = `${s.count} sealed before the Dev started, covering criteria ${(s.criteria ?? []).join(", ")}${s.setup === "ok" ? ", setup proven on main" : ""}`;
   if (!run || run.status !== "ran") return covered;
   return `${covered}. Last verify: ${run.passed} of ${run.total} passed`;
 }
@@ -325,6 +329,26 @@ function useAct(toast: (m: string) => void, reload: () => void) {
     }
   };
   return { busy, act };
+}
+
+/** The last step failed: what went wrong, and whether the factory is still trying or waits for a person. */
+function StepProblem({ d, error, toast, reload, now }: { d: Detail; error: StepError; toast: (m: string) => void; reload: () => void; now?: number }) {
+  const { busy, act } = useAct(toast, reload);
+  const mins = error.retry_at ? Math.ceil((error.retry_at - (now ?? Date.now() / 1000)) / 60) : 0;
+  const next = error.held
+    ? `It failed ${error.count} times in a row, so the factory stopped trying. Fix the cause, then retry.`
+    : `Tried ${error.count === 1 ? "once" : `${error.count} times`}. The factory tries again ${mins > 1 ? `in ${mins} minutes` : "in under a minute"}.`;
+  return (
+    <div className="banner inline" role="status">
+      <span><b>{error.held ? "Stopped" : "Having trouble"} at {label(error.state)}.</b> {error.message} <span className="muted">{next}</span></span>
+      {acts(d) && (
+        <div className="row">
+          <button className={`btn small${error.held ? " primary" : ""}`} disabled={busy}
+            onClick={() => act(() => post(`/api/tickets/${d.key}/resume`, {}), `${d.key} tries again now`)}>Retry now</button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function HookHold({ d, block, toast, reload }: { d: Detail; block: HookBlock; toast: (m: string) => void; reload: () => void }) {

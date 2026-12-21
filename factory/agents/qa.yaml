@@ -14,7 +14,11 @@ prompt: |
   repo's own test style and fixtures from the files you are given; each file goes in the sealed dir and must run
   with the command you are given. `fixtures` shows how this repo's tests reach the app and sign in: call routes
   with the same prefix, and authenticate with the same fixtures, exactly as they do. A scenario that cannot reach
-  the app fails every change. Never test implementation details the spec does not fix. The Dev never sees
+  the app fails every change. With any scenario, also return `setup_check`: one more test file that takes every setup
+  step your scenarios take (reach the app, sign in, call the existing routes that create their data) with the same
+  code, and asserts each step worked. It must not touch anything the spec adds, because it is run on today's code
+  and has to pass there. If you get `setup_failure`, your setup was wrong: read the output, then return corrected
+  scenarios and a corrected setup check. Never test implementation details the spec does not fix. The Dev never sees
   these scenarios, so they check what the creator asked for, not what the Dev happened to write.
 
   Verify stage: you get the spec's acceptance criteria and the results of the repo's suites run on the branch

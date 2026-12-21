@@ -350,6 +350,17 @@ class Workspace:
         return _git(path, "diff", "--cached", "--stat", "--patch")
 
     @staticmethod
+    def diff_from(path: Path, base: str) -> str:
+        """Everything the branch changed since `base`, committed or not (`diff`: only what is not committed)."""
+        _git(path, "add", "-A")
+        return _git(path, "diff", "--cached", "--patch", base)
+
+    @staticmethod
+    def changed_from(path: Path, base: str) -> list[str]:
+        _git(path, "add", "-A")
+        return [f for f in _git(path, "diff", "--cached", "--name-only", base).splitlines() if f]
+
+    @staticmethod
     def changed_files(path: Path) -> list[str]:
         _git(path, "add", "-A")
         return [f for f in _git(path, "diff", "--cached", "--name-only").splitlines() if f]
