@@ -517,6 +517,8 @@ class BuildHandlers:
         diff = Workspace.diff(path)
         changed = Workspace.changed_files(path)
         (self.run_dir(t) / "diff.patch").write_text(diff)  # what the scorers read (Redundant Tests, Scope Creep)
+        base = self.ticket(t.key).flags["profile_base"]
+        (self.run_dir(t) / "changes.patch").write_text(Workspace.diff_from(path, base))  # what people read
         out = V.VerifyOutcome()
 
         if self.f.spec.verify.e2e and profile.commands.e2e:

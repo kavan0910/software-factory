@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .. import bench, benchviz, credentials, db, projects, rag, retry
+from .. import bench, benchviz, changes, credentials, db, projects, rag, retry
 from .. import metrics as M
 from ..config import Factory, load_factory
 from ..hooks import runs as hook_runs
@@ -435,6 +435,11 @@ def create_app(
     @app.get("/api/tickets/{key}/artifact")
     def artifact(key: str, path: str):
         return {"path": path, "text": _text(_guard(ticket_dir(key), path))}
+
+    @app.get("/api/tickets/{key}/changes")
+    def ticket_changes(key: str):
+        """The code change as files and numbered lines, for the Changes tab. {files: []} before the first verify."""
+        return changes.parse(changes.patch_of(ticket_dir(key)) or "")
 
     # ------------------------------------------------------------------ the line
 

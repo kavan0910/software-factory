@@ -25,6 +25,7 @@ factory mcp                                       the MCP server over stdio (see
 factory redteam run [--plant P] [--no-file] | verify FINDING | status   red team on an isolated staging replica
 factory mission KEY [--recheck | --refile CHILD]  a mission's milestones and children; re-run checks or refile a child
 factory charter [list] | beat NAME | pause NAME | resume NAME   charter managers (standing goals on a heartbeat)
+factory ready [REPO...]                            is a repo ready for the factory, and what is missing
 factory sentry add "TITLE" [--culprit C] | list    the local Sentry stand-in (no Sentry project yet)
 factory demo init | seed | merge KEY | rehearse [--runs 2]   the isolated demo instance (FACTORY_INSTANCE)
 factory recipe [list] | run NAME | retire NAME | enable NAME   automation recipes (the chore lane)
@@ -587,6 +588,28 @@ def cmd_guard(args) -> int:
     return 0
 
 
+def cmd_ready(args) -> int:
+    """Check whether repos are ready for the factory (reads the default branch, runs nothing in it)."""
+    from . import projects, readiness
+
+    f, con = _setup(args)
+    projects.apply_repos(f, con)
+    unknown = [r for r in args.repo if r not in f.spec.repos]
+    if unknown:
+        sys.exit(f"no repo called {', '.join(unknown)}; the factory knows {', '.join(f.spec.repos) or 'none'}")
+    worst = 0
+    for name in args.repo or f.spec.repos:
+        r = readiness.run(f, con, name)
+        word = {"ready": "ready", "gaps": "ready, with gaps", "blocked": "NOT READY", "unknown": "unknown"}[r["level"]]
+        print(f"{name}: {word} ({r['passed']} of {r['total']})" if r["total"] else f"{name}: {r['error']}")
+        for i in r["items"]:
+            print(f"  [{'x' if i['ok'] else ' '}] {i['title']}" + ("" if i["ok"] else f": {i['why']} {i['fix']}"))
+        if r["suggested_profile"]:
+            print(f"\nA starting .factory/profile.yaml (check it before you commit it):\n\n{r['suggested_profile']}")
+        worst = max(worst, r["level"] in ("blocked", "unknown"))
+    return worst
+
+
 def cmd_hooks(args) -> int:
     ops = _ops(args)
     if args.hcmd == "retry":
@@ -1015,6 +1038,9 @@ def main(argv: list[str] | None = None) -> int:
     gd = sub.add_parser("guard", help="show what the input guardrail would send a model for this text ('-': stdin)")
     gd.add_argument("text")
     gd.set_defaults(fn=cmd_guard)
+    rd = sub.add_parser("ready", help="is a repo ready for the factory? (exit 1: tickets on it would fail)")
+    rd.add_argument("repo", nargs="*", help="repo names; none: every repo")
+    rd.set_defaults(fn=cmd_ready)
     rp = sub.add_parser("report")
     rp.add_argument("key")
     rp.set_defaults(fn=cmd_report)

@@ -581,6 +581,7 @@ def delete_repo(con: sqlite3.Connection, name: str) -> None:
         if con.execute(f"SELECT 1 FROM {table} WHERE {col} = ?", (name,)).fetchone():
             raise ProjectError(f"'{name}' is still used by {what}: disconnect it first", 409)
     con.execute("DELETE FROM extra_repos WHERE name = ?", (name,))
+    con.execute("DELETE FROM control WHERE key = ?", (f"readiness:{name}",))
 
 
 def apply_repos(f: Factory, con: sqlite3.Connection) -> None:

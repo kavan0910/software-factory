@@ -3,6 +3,7 @@ import { ago, clock, get, label, post, tidy, useLive, usd, type TicketRow } from
 import type { Go } from "../App";
 import { useAuth } from "../auth";
 import { useRef } from "react";
+import { Changes } from "./Changes";
 import { Icon, Markdown, MiniLine, Plate, Skeleton, Waits, type LineShape } from "../ui";
 
 type Detail = {
@@ -155,7 +156,7 @@ export function StateChip({ state, human, terminal, paused }: { state: string; h
   );
 }
 
-const TABS = ["Timeline", "Thread", "Agents", "Artifacts", "Scores", "Predictions"] as const;
+const TABS = ["Timeline", "Thread", "Changes", "Agents", "Artifacts", "Scores", "Predictions"] as const;
 
 function TicketDetail({ ticketKey, version, toast, now }: { ticketKey: string; version?: string; toast: (m: string) => void; now?: number }) {
   const { data: d, error, reload } = useLive<Detail>(`/api/tickets/${encodeURIComponent(ticketKey)}`, version);
@@ -174,6 +175,7 @@ function TicketDetail({ ticketKey, version, toast, now }: { ticketKey: string; v
   const waits = d.human && !terminal;
   const passed = d.scores.filter((s) => s.passed).length;
   const count: Partial<Record<(typeof TABS)[number], string>> = {
+    Changes: d.flags.changed?.length ? String(d.flags.verify?.changed_files?.length || d.flags.changed.length) : undefined,
     Thread: String(d.comments.length), Agents: String(d.runs.length),
     Scores: d.scores.length ? `${passed}/${d.scores.length}` : undefined, Predictions: d.predictions.length ? String(d.predictions.length) : undefined,
   };
@@ -226,6 +228,7 @@ function TicketDetail({ ticketKey, version, toast, now }: { ticketKey: string; v
       <div role="tabpanel" id="tabpanel" aria-labelledby={`tab-${tab}`}>
         {tab === "Timeline" && <Timeline d={d} now={now} />}
         {tab === "Thread" && <Thread d={d} />}
+        {tab === "Changes" && <Changes ticketKey={d.key} version={version} prUrl={pr?.url.startsWith("http") ? pr.url : undefined} checked={{ spec: d.spec, verify: d.flags.verify }} />}
         {tab === "Agents" && <Agents d={d} />}
         {tab === "Artifacts" && <Artifacts d={d} />}
         {tab === "Scores" && <ScoresTab d={d} />}
@@ -340,7 +343,7 @@ function StepProblem({ d, error, toast, reload, now }: { d: Detail; error: StepE
     : `Tried ${error.count === 1 ? "once" : `${error.count} times`}. The factory tries again ${mins > 1 ? `in ${mins} minutes` : "in under a minute"}.`;
   return (
     <div className="banner inline" role="status">
-      <span><b>{error.held ? "Stopped" : "Having trouble"} at {label(error.state)}.</b> {error.message} <span className="muted">{next}</span></span>
+      <span><b>{error.held ? "Stopped" : "Having trouble"} at {label(error.state)}.</b> {error.message}<br /><span className="muted">{next}</span></span>
       {acts(d) && (
         <div className="row">
           <button className={`btn small${error.held ? " primary" : ""}`} disabled={busy}

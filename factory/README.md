@@ -99,6 +99,10 @@ uv run pytest                             # 240 tests
   network or no working key never holds a ticket: it is tried every five minutes.
 - **Hidden tests are proven first.** QA sends a setup check with its sealed scenarios. It must pass on the code as it
   is today; if it doesn't, QA gets the output and one more try, and the Dev is never judged by a test that can't run.
+- **The change, beside its checks.** A ticket's Changes tab shows every file the branch changed next to the acceptance
+  criteria, the check results and the security notes.
+- **Is a repo ready?** `factory ready [REPO]`, or the project's page, reads the default branch (it runs nothing there)
+  and lists what is missing, why it matters and how to fix it. A repo with no profile gets a starting one to edit.
 - **Nothing is cut in silence.** A file the Dev sees only part of is named in `partial_files`, and writing it whole is
   refused until it has been shown in full. Security reads a long diff in parts.
 - **Real model calls are opt-in.** `harness.default: fake` runs a scripted model priced at real rates. The Gemini

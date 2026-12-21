@@ -175,6 +175,8 @@ function ProjectPage({ id, go, toast, version }: { id: string; go: (page: "proje
         )}
       </section>
 
+      {data.repos.length > 0 && <Readiness project={data} mayAct={can.admin || data.role === "manager" || data.role === "operator"} toast={toast} version={version} />}
+
       <section className="card flush" aria-labelledby="people-h">
         <h2 id="people-h" className="ph">People<small>{plural(data.members.length, "person", "people")}</small></h2>
         {data.members.length === 0 ? (
@@ -230,6 +232,92 @@ function ProjectPage({ id, go, toast, version }: { id: string; go: (page: "proje
       <EditProject dialog={editRef} project={data} admin={can.admin} onSaved={() => { toast("Saved"); reload(); }} />
       {can.admin && <ChooseRepos dialog={reposRef} project={data} all={repos.data ?? []} onSaved={() => { toast("Repositories updated"); reload(); }} />}
     </div>
+  );
+}
+
+type Ready = {
+  repo: string; at: number; error: string | null; level: "ready" | "gaps" | "blocked" | "unknown"; passed: number; total: number;
+  items: { id: string; ok: boolean; title: string; why: string; fix: string; blocks: boolean; ticket: string }[];
+  suggested_profile: string | null;
+};
+const LEVEL: Record<Ready["level"], { word: string; chip: string; says: string }> = {
+  ready: { word: "Ready", chip: "pass", says: "Everything the factory looks for is in place." },
+  gaps: { word: "Has gaps", chip: "quiet", says: "Tickets run here, with a weaker safety net until these are fixed." },
+  blocked: { word: "Not ready", chip: "fail", says: "Tickets on this repo would fail until the first items are fixed." },
+  unknown: { word: "Can't read it", chip: "fail", says: "" },
+};
+
+/** Text with `names` in backticks, as code. */
+const Ticks = ({ text }: { text: string }) => <>{text.split("`").map((x, i) => (i % 2 ? <code key={i}>{x}</code> : x))}</>;
+
+/** What each repo still needs before tickets on it go well. A check reads the default branch; it never runs its code. */
+function Readiness({ project, mayAct, toast, version }: { project: Detail; mayAct: boolean; toast: (m: string) => void; version?: string }) {
+  const url = `/api/projects/${encodeURIComponent(project.id)}/readiness`;
+  const { data, reload } = useLive<{ repo: string; result: Ready | null }[]>(url, version);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [filed, setFiled] = useState<Record<string, string>>({});
+  const attempt = async (work: () => Promise<void>) => {
+    setBusy(true);
+    setProblem(null);
+    try { await work(); } catch (e) { setProblem(say(e)); } finally { setBusy(false); }
+  };
+  const check = () => attempt(async () => { await post(url, {}); reload(); });
+  const file = (repo: string, i: Ready["items"][number]) => attempt(async () => {
+    const t = await post<{ key: string }>("/api/tickets", { project: project.id, title: i.ticket, description: `${i.fix} ${i.why}\n\nFound by the readiness check on ${repo}.` });
+    setFiled((f) => ({ ...f, [`${repo}:${i.id}`]: t.key }));
+    toast(`${t.key} is on the line`);
+  });
+  const later = (r: Ready) => r.items.filter((i) => !i.ok && !i.blocks).length;
+  const gaps = (repo: string, items: Ready["items"]) => (
+    <ul>
+      {items.map((i) => {
+        const made = filed[`${repo}:${i.id}`];
+        return (
+          <li key={i.id}>
+            <Icon name="x" size={14} />
+            <span><b>{i.title}{i.blocks && <span className="chip fail">needed</span>}</b><span className="muted"><Ticks text={`${i.why} ${i.fix}`} /></span></span>
+            {/* a new ticket always starts on the project's first repo, so only its gaps can be filed */}
+            {mayAct && i.ticket && repo === project.repos[0] && (made
+              ? <a href={`#/runs/${made}`}>{made}</a>
+              : <button className="btn small" disabled={busy} onClick={() => file(repo, i)}>File a ticket</button>)}
+          </li>
+        );
+      })}
+    </ul>
+  );
+  return (
+    <section className="card flush" aria-labelledby="ready-h">
+      <h2 id="ready-h" className="ph">Ready for the factory?
+        {mayAct && <button className="btn small" style={{ marginLeft: "auto" }} disabled={busy} onClick={check}>{busy ? "Checking…" : data?.some((x) => x.result) ? "Check again" : "Check the repos"}</button>}
+      </h2>
+      {problem && <p role="alert" className="error" style={{ margin: 0, padding: "12px 20px" }}>{problem}</p>}
+      {data && !data.some((x) => x.result) && <p className="quiet-note">Not checked yet. A check reads each repo's default branch and lists what is missing. It runs nothing in the repo.</p>}
+      <ul className="plist ready">
+        {data?.some((x) => x.result) && data.map(({ repo, result: r }) => !r ? (
+          <li key={repo}><span className="grow"><b>{repo}</b></span><span className="chip quiet">Not checked yet</span></li>
+        ) : (
+          <li key={repo}>
+            <details open={r.level !== "ready"}>
+              <summary><b>{repo}</b><span className={`chip ${LEVEL[r.level].chip}`}>{LEVEL[r.level].word}</span>{r.total > 0 && <span className="faint">{r.passed} of {r.total}</span>}</summary>
+              <p className="muted">{r.error ?? LEVEL[r.level].says}</p>
+              {gaps(repo, r.items.filter((i) => !i.ok && (r.level !== "blocked" || i.blocks)))}
+              {r.suggested_profile && (
+                <div className="suggest">
+                  <p><b>A starting profile</b> <span className="muted">Save it as .factory/profile.yaml, run each command yourself once, then commit it.</span></p>
+                  <pre className="block" tabIndex={0} aria-label="Suggested profile">{r.suggested_profile}</pre>
+                  <button className="btn small" onClick={() => navigator.clipboard.writeText(r.suggested_profile!).then(() => toast("Copied"), () => toast("Your browser did not allow copying: select the text instead"))}>Copy</button>
+                </div>
+              )}
+              {r.level === "blocked" && later(r) > 0 && (
+                <details className="later"><summary>{plural(later(r), "smaller gap")} to look at after that</summary>{gaps(repo, r.items.filter((i) => !i.ok && !i.blocks))}</details>
+              )}
+              {r.items.some((i) => i.ok) && <p className="faint">In place: {r.items.filter((i) => i.ok).map((i) => i.title.toLowerCase()).join(", ")}.</p>}
+            </details>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

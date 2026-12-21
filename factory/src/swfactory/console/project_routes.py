@@ -3,12 +3,13 @@ the finer points the URL alone cannot say (a project manager may rename a projec
 
 from __future__ import annotations
 
+import threading
 import time
 
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel
 
-from .. import db, projects
+from .. import db, projects, readiness
 from ..config import Factory
 
 
@@ -125,6 +126,28 @@ def register(app: FastAPI, *, con, f: Factory, wake=lambda: None) -> None:
             fail(e)
         audit(request, "project_repos_set", project=id, repos=body.repos)
         return view(request, id)
+
+    # ------------------------------------------------------------------ are its repos ready?
+
+    checking = threading.Lock()  # one check at a time: each fetches from the git host
+
+    @app.get("/api/projects/{id}/readiness")
+    def readiness_last(id: str):
+        """The last check of each repo in the project, or null for one never checked. Reads nothing from the host."""
+        return [{"repo": r, "result": readiness.last(con, r)} for r in projects.project_repo_names(con, id)]
+
+    @app.post("/api/projects/{id}/readiness")
+    def readiness_check(id: str, request: Request):
+        projects.apply_repos(f, con)
+        repos = [r for r in projects.project_repo_names(con, id) if r in f.spec.repos]
+        if not checking.acquire(blocking=False):
+            raise HTTPException(409, "a check is already running: try again in a moment")
+        try:
+            out = [{"repo": r, "result": readiness.run(f, con, r)} for r in repos]
+        finally:
+            checking.release()
+        audit(request, "repos_checked", project=id, repos=repos)
+        return out
 
     # ------------------------------------------------------------------ members
 
