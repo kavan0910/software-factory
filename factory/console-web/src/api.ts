@@ -27,7 +27,7 @@ export type TicketRow = {
   repos: string[];
   your_role: string | null;
   state: string;
-  human: boolean;
+  human: boolean; held?: boolean;
   terminal: boolean;
   creator: string;
   source: string;

@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from swfactory import db
+from swfactory import alerts, db
 from swfactory.config import load_factory
 from swfactory.githost import FakeGitHost
 from swfactory.harness.fake import FakeHarness
@@ -18,6 +18,14 @@ from swfactory.workspace import Workspace
 
 ROOT = Path(__file__).resolve().parents[1]
 HOUR = 3600.0
+
+
+@pytest.fixture(autouse=True)
+def quiet_desktop(monkeypatch):
+    """No test shows a real macOS notification."""
+    monkeypatch.setattr(alerts, "notify_macos", lambda title, message: None)
+    yield
+    alerts._POOL.submit(lambda: None).result()  # the last alert is out before the stand-ins go away
 
 
 class Clock:
@@ -153,7 +161,7 @@ class Line:
             self.tracker,
             self.harness,
             clock=self.clock,
-            notify=lambda title, msg: self.notes.append((title, msg)),
+            notify=lambda title, msg, **_: self.notes.append((title, msg)),
             workspace=self.workspace,
             runner=self.runner,
             githost=self.githost,

@@ -150,6 +150,51 @@ def set_enabled(con: sqlite3.Connection, enabled: bool, provider: str | None = N
     if enabled and not db.get_control(con, f"byo_hint_{chosen}"):
         raise KeyProblem(f"paste a {PROVIDERS[chosen].name} key first: none is stored")
     db.set_control(con, "byo_enabled", "1" if enabled else "")
+    if enabled:
+        from . import retry  # imports the harness package, which imports this module
+
+        retry.clear_model_access(con)  # tickets that were waiting for a working key
+
+
+def test_key(provider: str, models: list[str], client=None) -> dict:
+    """Ask the provider whether the stored key works, by listing the models it may use: no model is called, so it is
+    free. {ok, detail}; the detail never contains the key."""
+    import httpx
+
+    if provider not in PROVIDERS:
+        raise KeyProblem(f"unknown provider {provider!r}")
+    name = PROVIDERS[provider].name
+    key = read_key(provider)
+    if not key:
+        raise KeyProblem(f"no {name} key is stored: paste one first")
+    if provider == "anthropic":
+        url = "https://api.anthropic.com/v1/models"
+        headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
+        params: dict = {"limit": 1000}
+    else:
+        url = "https://generativelanguage.googleapis.com/v1beta/models"
+        headers, params = {"x-goog-api-key": key}, {"pageSize": 1000}
+    own = client is None
+    client = client or httpx.Client(timeout=15)
+    try:
+        r = client.get(url, headers=headers, params=params)
+    except httpx.HTTPError as e:
+        return {"ok": False, "detail": f"Couldn't reach {name} ({type(e).__name__}). Check this computer's connection."}
+    finally:
+        if own:
+            client.close()
+    if r.status_code in (400, 401, 403):
+        return {"ok": False, "detail": f"{name} refused this key. It may be wrong, expired or deleted."}
+    if r.status_code != 200:
+        return {"ok": False, "detail": f"{name} answered {r.status_code}. Try again in a minute."}
+    body = r.json()
+    ids = {
+        str(m.get("id") or m.get("name", "")).removeprefix("models/") for m in body.get("data", body.get("models", []))
+    }
+    missing = [m for m in models if m not in ids]
+    if missing:
+        return {"ok": False, "detail": f"The key works, but it can't use {', '.join(missing)} (set in factory.yaml)."}
+    return {"ok": True, "detail": f"{name} accepted the key, and it can use every model the agents need."}
 
 
 def read_key(provider: str) -> str | None:

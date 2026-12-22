@@ -179,7 +179,7 @@ export function Blueprint({ version, go, now, live, paused, start }: { version?:
               <div className="k">Waiting on a person</div>
               <div className="s">longest: {waiting[0].key}, {since(waiting[0].updated_at, now)}</div>
               <a className="btn small person" href={`#/runs/${encodeURIComponent(waiting[0].key)}`}>
-                <Waits size={14} />Answer {waiting[0].key}<Icon name="arrow" size={14} />
+                <Waits size={14} />{waiting[0].held ? "Look at" : "Answer"} {waiting[0].key}<Icon name="arrow" size={14} />
               </a>
             </div>
           ) : null}

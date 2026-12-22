@@ -218,10 +218,22 @@ class SealedScenario(Out):
     content: str = Field(min_length=1, max_length=8000)
 
 
+class SetupCheck(Out):
+    """A test file that proves the scenarios' setup works on the code as it is today, before anything is built."""
+
+    name: str = Field(pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}$", description="File name, e.g. test_sealed_setup.py")
+    content: str = Field(min_length=1, max_length=8000)
+
+
 class SealedScenarios(Out):
     """QA, seal stage: acceptance scenarios written from the approved spec before the Dev starts (R6.4)."""
 
     scenarios: list[SealedScenario] = Field(default=[], max_length=8)
+    setup_check: SetupCheck | None = Field(
+        default=None,
+        description="Required with any scenario: every setup step the scenarios take (reach the app, sign in, call the "
+        "existing routes that create their data), each asserted, and nothing the spec adds. It must pass today.",
+    )
 
 
 ID = r"^[A-Za-z][A-Za-z0-9_-]{0,15}$"

@@ -7,6 +7,7 @@ and the cross-file checks behind `factory validate`.
 
 from __future__ import annotations
 
+import re
 from collections import deque
 from pathlib import Path
 from typing import Literal
@@ -110,18 +111,76 @@ class JiraSpec(Strict):
     token_keychain: str = "factory/jira"
 
 
+class GitHubIssuesSpec(Strict):
+    repos: dict[str, str] = {}  # tracker prefix -> owner/repo: with PAY: acme/payments-api, issue #12 is PAY-12
+    label: str = "factory"  # an open issue with this label is a ticket
+    login: str = ""  # so is one assigned to this account; empty: only the label counts
+    token_keychain: str = "factory/github-issues"  # account `token`; without one, the gh CLI's sign-in is used
+
+    @staticmethod
+    def parse_repos(text: str) -> dict[str, str]:
+        """'PAY=acme/payments-api, WEB=acme/web' -> {prefix: repo}. The settings page keeps the mapping as one line."""
+        pairs = [p.strip() for p in text.split(",") if p.strip()]
+        out: dict[str, str] = {}
+        for p in pairs:
+            prefix, eq, repo = (x.strip() for x in p.partition("="))
+            if not eq:
+                raise ValueError(f"'{p}' should look like PAY=owner/repo")
+            if prefix in out:
+                raise ValueError(f"the prefix {prefix} is used twice")
+            out[prefix] = repo
+        return out
+
+    @field_validator("repos")
+    @classmethod
+    def _repos_ok(cls, v: dict[str, str]) -> dict[str, str]:
+        for prefix, repo in v.items():
+            if not re.fullmatch(r"[A-Z][A-Z0-9]{1,9}", prefix):
+                raise ValueError(
+                    f"'{prefix}' is not a prefix: 2 to 10 capital letters or digits, starting with a letter"
+                )
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}", repo):
+                raise ValueError(f"'{repo}' is not a GitHub repo: write it as owner/repo")
+        if len({r.lower() for r in v.values()}) != len(v):
+            raise ValueError("a repo can have only one prefix")
+        return v
+
+    @field_validator("label")
+    @classmethod
+    def _label_ok(cls, v: str) -> str:
+        if not re.fullmatch(r"[^,\x00-\x1f\x7f]{1,50}", v) or v != v.strip() or v.lower().startswith("factory:"):
+            raise ValueError("a label is up to 50 characters, without commas, and not one of the `factory: ` statuses")
+        return v
+
+    @field_validator("login")
+    @classmethod
+    def _login_ok(cls, v: str) -> str:
+        if v and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,38}", v):
+            raise ValueError(f"'{v}' is not a GitHub login")
+        return v
+
+
 class TrackerSpec(Strict):
-    kind: Literal["local", "jira"] = "local"
+    kind: Literal["local", "jira", "github"] = "local"
     poll_minutes: float = 3
     bot: str
     projects: list[str]
     issue_types: list[str]
     jira: JiraSpec = JiraSpec()
+    github: GitHubIssuesSpec = GitHubIssuesSpec()
 
     @model_validator(mode="after")
     def _jira_needs_site(self) -> TrackerSpec:
         if self.kind == "jira" and not (self.jira.site and self.jira.email):
             raise ValueError("tracker.kind is jira but tracker.jira.site / email are empty")
+        return self
+
+    @model_validator(mode="after")
+    def _github_needs_repos(self) -> TrackerSpec:
+        if self.kind == "github" and not self.github.repos:
+            raise ValueError("tracker.kind is github but tracker.github.repos is empty")
+        if self.kind == "github" and set(self.projects) != set(self.github.repos):
+            raise ValueError("tracker.projects must list the same prefixes as tracker.github.repos")
         return self
 
 

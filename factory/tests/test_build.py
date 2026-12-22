@@ -212,7 +212,7 @@ def test_context_files_use_the_plan_and_the_index(build_line):
     plan = Plan.model_validate(
         {"subtasks": [{"id": "S1", "title": "t", "owner": "dev", "files": [".factory/profile.yaml"]}], "size": "S"}
     )
-    patterns, files = context_files(path, plan, "add a subtract helper")
+    patterns, files, _ = context_files(path, plan, "add a subtract helper")
     assert "plain-functions" in patterns
     assert list(files) == [".factory/profile.yaml", "calc/__init__.py", "tests/test_calc.py"]
 

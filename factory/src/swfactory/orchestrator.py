@@ -17,15 +17,16 @@ import os
 import re
 import socket
 import sqlite3
-import subprocess
 import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypedDict
 
+import httpx
+
+from . import alerts, brevity, clarify, db, projects, rag, retry, scoring, trust
 from . import artifacts as A
-from . import brevity, clarify, db, projects, rag, scoring, trust
 from . import hooks as H
 from .build import BuildHandlers
 from .charters import CharterHandlers
@@ -39,12 +40,13 @@ from .recipes import RecipeHandlers
 from .release import ReleaseHandlers
 from .runner import DockerRunner, LocalRunner, Runner
 from .schemas import Plan, Questions, Retro, Spec, TechReview
-from .tracker.base import STATUS_FOR_STATE, Comment, Tracker
+from .tracker.base import STATUS_FOR_STATE, Comment, Tracker, TrackerUnavailable
 from .workspace import Workspace, branch_for
 
 HANDOFF_DIR = ".factory-handoff"
 
 HUMAN_WAIT_STATES = ("awaiting-creator", "awaiting-approval", "awaiting-plan-approval", "awaiting-mission-approval")
+EDITABLE_STATES = ("intake", "clarify", "awaiting-creator", "spec", "awaiting-approval")  # before the spec is approved
 CLAIM_TTL_S = 1800  # a worker's claim on a ticket; a crashed worker's claim lapses after this
 MAX_STEPS_PER_TICK = 8
 
@@ -79,6 +81,7 @@ class TicketFlags(TypedDict, total=False):
     clarify_reason: str
     clarify_triggers: list[str]
     draft: bool
+    error: Any
     evidence: list[dict]
     failed_checks: list
     first_review_at: float
@@ -126,6 +129,7 @@ class TicketFlags(TypedDict, total=False):
     scored_merged: bool
     sealed: Any
     sensitive: Any
+    show_full: list[str]
     spec_feedback: str
     spec_version: int
     tests_added: list[str]
@@ -148,11 +152,6 @@ class Ticket:
         return json.loads(self.row["flags_json"] or "{}")
 
 
-def notify_macos(title: str, message: str) -> None:  # pragma: no cover - side effect
-    script = f"display notification {json.dumps(message)} with title {json.dumps(title)}"
-    subprocess.run(["osascript", "-e", script], capture_output=True, timeout=5, check=False)
-
-
 class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandlers, RecipeHandlers):
     def __init__(
         self,
@@ -161,7 +160,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         tracker: Tracker,
         harness: Harness,
         clock=time.time,
-        notify=None,
+        notify=None,  # alerts.Alerts, or any callable(title, message, kind=, ticket=)
         workspace: Workspace | None = None,
         runner: Runner | None = None,
         githost: GitHost | None = None,
@@ -181,6 +180,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         # Builds another Orchestrator (own DB connection and tracker) for a worker thread; set by the CLI for a
         # file-backed runner. Without it the line stays serial whatever `concurrency` says.
         self.spawn = None
+        self._intake_said: dict[str, str] = {}  # what intake last reported per issue or repo, so it is said once
 
     # ------------------------------------------------------------------ loop
 
@@ -247,7 +247,14 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
     def _tick(self) -> dict:
         self._comments, self._metrics = {}, None  # per-tick caches (PERF-1)
         delay = float(db.get_control(self.con, "step_delay", "0") or 0)  # demo pacing; 0 in normal runs
-        new = self.intake()
+        try:
+            new = self.intake()
+        except (TrackerUnavailable, ConnectionError, TimeoutError, httpx.HTTPError) as e:
+            # The runner must outlive a tracker that is down: new issues wait, and tickets already on the line go on,
+            # each backing off itself. Only our own error's text is kept (another could quote a request).
+            why = str(e) if isinstance(e, TrackerUnavailable) else type(e).__name__
+            self._intake_note("tracker_unavailable", {"": why})
+            new = []
         try:
             self.charters_tick()  # standing goals on their heartbeat; the tickets they file are picked up next intake
             self.recipes_tick()  # chores on their schedule (the chore lane)
@@ -316,7 +323,10 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         advanced = 0
         for _ in range(MAX_STEPS_PER_TICK):
             self.alive()
-            before = self.ticket(key).state
+            t = self.ticket(key)
+            before, error = t.state, t.flags.get("error")
+            if retry.must_wait(error, before, self.clock()):
+                break  # the last tries failed: wait for the next one, or for a person
             try:
                 self.step(key)
             except OverBudget as e:
@@ -334,14 +344,54 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
                     state=before,
                     error=f"{type(e).__name__}: {e}",
                 )
+                self.step_failed(key, e)
                 break
+            if error:  # it worked this time
+                retry.clear(self.con, key)
             if self.ticket(key).state == before:
+                self.alert_if_waiting(key)
                 break
             advanced += 1
             self.alive()
             if delay:
                 time.sleep(delay)
         return advanced
+
+    def alert_if_waiting(self, key: str) -> None:
+        """Say once per arrival that a ticket waits for a person. Asked only after the gate's own handler ran and left
+        the ticket there, so a gate that lets it through (a pre-approved child, a chore, a plan trusted at L2) is
+        silent. The arrival is claimed before the alert goes out: a crash can lose one, never repeat one."""
+        t = self.ticket(key)
+        ask = alerts.ASKS.get(t.state)
+        if not self.notify or not ask or t.state in self.held_states() or t.flags.get("hook_block"):
+            return  # held by the operator or by a hook: an answer would not move it (a hook sends its own alert)
+        arrival = self.con.execute("SELECT MAX(id) FROM transitions WHERE ticket = ?", (key,)).fetchone()[0]
+        claimed = self.con.execute(
+            "INSERT OR IGNORE INTO posted (idem_key, ticket, comment_id, at) VALUES (?, ?, NULL, ?)",
+            (f"{key}:alert:{arrival}", key, self.clock()),
+        )
+        if not claimed.rowcount:
+            return
+        if t.state == "awaiting-plan-approval" and t.flags.get("plan_gate") == "veto":
+            ask = f"starts building in {self.f.spec.trust.veto_window_h:g}h unless you object to the plan"
+        self.notify(f"Factory: {key} {ask}", t.title, kind=alerts.GATE, ticket=key)
+
+    def step_failed(self, key: str, e: Exception) -> None:
+        """Record why the ticket did not move and when it is tried again; after too many tries, hold it and say so."""
+        t = self.ticket(key)
+        error = retry.after(t.flags.get("error"), t.state, e, self.clock())
+        self.set_flags(t, error=error)
+        if error["held"]:
+            db.event(self.con, key, "error_held", self.clock(), state=t.state, tries=error["count"])
+            if self.notify:
+                self.notify(f"Factory: {key} needs a person", f"{t.title}: {error['message']}", ticket=key)
+
+    def _intake_note(self, kind: str, said: dict[str, str]) -> None:
+        """Record why intake left something out: once while the reason stays the same, not on every poll."""
+        for what, why in said.items():
+            if self._intake_said.get(what) != why:
+                db.event(self.con, None, kind, self.clock(), what=what, why=why)
+        self._intake_said = dict(said)
 
     def intake(self) -> list[str]:
         spec = self.f.spec.tracker
@@ -350,20 +400,27 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         keys = list(dict.fromkeys([*spec.projects, *projects.all_tracker_keys(self.con)]))
         for issue in self.tracker.search_assigned(keys, spec.issue_types):
             now = self.clock()
-            if self.con.execute("SELECT 1 FROM tickets WHERE key = ?", (issue.key,)).fetchone():
-                self.con.execute(
-                    "UPDATE tickets SET title = ?, description = ?, updated_at = ? WHERE key = ?",
-                    (issue.title, issue.description, now, issue.key),
-                )
+            known = self.con.execute("SELECT state FROM tickets WHERE key = ?", (issue.key,)).fetchone()
+            if known:
+                # Once the spec is approved, agents work from that. A later edit of the ticket would reach
+                # them without anyone having approved it, so the text they see stays as it was.
+                if known["state"] in EDITABLE_STATES:
+                    self.con.execute(
+                        "UPDATE tickets SET title = ?, description = ? WHERE key = ?",
+                        (issue.title, issue.description, issue.key),
+                    )
+                self.con.execute("UPDATE tickets SET updated_at = ? WHERE key = ?", (now, issue.key))
                 continue
             project = projects.project_for_key(self.con, issue.key)  # by the key's prefix; None: admins only
             repo = projects.primary_repo(self.con, project, self.f.spec.repos)
+            latest = getattr(self.tracker, "latest_comment_id", None)
+            read_from = latest(issue.key) if latest else None  # GitHub: the talk before the label is not a reply
             wanted = db.get_control(self.con, f"repo:{issue.key}")  # a mission child: the repo the Lead named
             if wanted:
                 repo = projects.child_repo(self.con, project, wanted, self.f.spec.repos)
             self.con.execute(
                 "INSERT INTO tickets (key, repo, title, description, creator, issue_type, state, state_since,"
-                " created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " created_at, updated_at, last_comment_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     issue.key,
                     repo,
@@ -375,6 +432,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
                     now,
                     now,
                     now,
+                    read_from,
                 ),
             )
             projects.assign_ticket(self.con, issue.key, project, repo)
@@ -417,6 +475,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
             self.con.execute("UPDATE tickets SET flags_json = ? WHERE key = ?", (json.dumps(flags), issue.key))
             db.event(self.con, issue.key, "intake", now, title=issue.title)
             new.append(issue.key)
+        self._intake_note("intake_skipped", getattr(self.tracker, "skipped", {}))
         return new
 
     def step(self, key: str) -> None:
@@ -456,7 +515,9 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         return Ticket(self.con.execute("SELECT * FROM tickets WHERE key = ?", (key,)).fetchone())
 
     def set_flags(self, t: Ticket, **changes) -> None:
-        flags = t.flags
+        """Change these flags and no others. Always from the flags as stored now: `t` may have been read before another
+        helper wrote some (the pinned profile, `installed`), and writing its copy back would silently undo them."""
+        flags = self.ticket(t.key).flags
         for k, v in changes.items():
             if v is None:
                 flags.pop(k, None)
@@ -509,7 +570,8 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
             except Exception as e:  # a missing tracker status must not stop the line
                 db.event(self.con, t.key, "status_failed", now, status=status, error=str(e))
         if to in ("blocked", "escalated", "over-budget") and self.notify:
-            self.notify(f"Factory: {t.key} {to}", t.title)
+            reason = why.removeprefix(f"{t.key}: ")  # for over-budget: what it has spent, and the limit
+            self.notify(f"Factory: {t.key} {to}", f"{t.title} · {reason}" if reason else t.title, ticket=t.key)
 
     # ------------------------------------------------------------------ hooks (Phase 8, R6.7)
 
@@ -585,7 +647,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
             mention=False,
         )
         if self.notify:
-            self.notify(f"Factory: {t.key} held by a hook", out.reason()[:200])
+            self.notify(f"Factory: {t.key} held by a hook", out.reason(), ticket=t.key)
         raise HookBlocked(f"{t.key}: {src} -> {to} blocked by {', '.join(names)}: {out.reason()}")
 
     def retry_hooks(self, key: str, by: str = "operator") -> str:
@@ -642,15 +704,22 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         return cache[k]
 
     def approval_ok(self, t: Ticket, c, command: str) -> bool:
-        """Only the ticket's creator or a listed approver may approve (SEC-3). Anyone else's approval is recorded,
-        answered once, and otherwise ignored."""
-        if c.author == t.creator or c.author in self.f.spec.repos[t.repo].approvers:
+        """Only the ticket's creator or a listed approver may approve (SEC-3). Where the tracker knows who can write to
+        the repo (GitHub Issues), that decides instead: the creator of an issue on a public repo can be a stranger.
+        Anyone else's approval is recorded, answered once, and otherwise ignored."""
+        listed = c.author == t.creator or c.author in self.f.spec.repos[t.repo].approvers
+        if listed if c.writer is None else c.writer:
             return True
+        who = (
+            "only the ticket's creator or a listed approver"
+            if c.writer is None
+            else "only someone who can write to the repo"
+        )
         db.event(self.con, t.key, "approval_refused", self.clock(), command=command, author=c.author)
         self.post(
             t,
             f"refused:{command}:{c.id}",
-            f"/{command} from {c.author} was not applied: only the ticket's creator or a listed approver can approve.",
+            f"/{command} from {c.author} was not applied: {who} can approve.",
             mention=False,
         )
         return False
@@ -670,7 +739,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         """New comments by people (not the factory's own posts) since the last one handled."""
         ours = {r["comment_id"] for r in self.con.execute("SELECT comment_id FROM posted WHERE ticket = ?", (t.key,))}
         new = self.comments_since(t)
-        people = [c for c in new if c.id not in ours]
+        people = [c for c in new if c.id not in ours and not c.own]
         if consume and new:
             self.con.execute("UPDATE tickets SET last_comment_id = ? WHERE key = ?", (new[-1].id, t.key))
             if people:
@@ -691,14 +760,16 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
             self.con.execute("UPDATE tickets SET reminded_at = ? WHERE key = ?", (self.clock(), t.key))
 
     def handle_commands(self, t: Ticket) -> None:
-        """/trust, /ask-me and /no-questions work in any state; /approve and /approve-plan are read by their state."""
+        """/trust, /ask-me and /no-questions work in any state; /approve and /approve-plan are read by their state.
+        On a public repo the creator can be a stranger: they may answer questions on their own ticket, but not approve
+        it or loosen the checks on it (/trust, /tpm-note)."""
         rows = self.comments_since(t)
         for c in rows:
             cmd = brevity.command(c.body)
             idem = f"{t.key}:cmd:{c.id}"
-            if not cmd or self.con.execute("SELECT 1 FROM posted WHERE idem_key = ?", (idem,)).fetchone():
+            if not cmd or c.own or self.con.execute("SELECT 1 FROM posted WHERE idem_key = ?", (idem,)).fetchone():
                 continue
-            if cmd.startswith("trust ") and c.author == t.creator:
+            if cmd.startswith("trust ") and c.author == t.creator and c.writer is not False:
                 refusal = trust.override(
                     self.con, t.creator, t.repo, cmd.split()[1], self.clock(), self.f.spec.trust, by=c.author
                 )
@@ -706,7 +777,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
             elif cmd in ("ask-me", "no-questions"):
                 self.set_flags(t, clarify_override=cmd)
                 t = self.ticket(t.key)
-            elif cmd == "tpm-note" and c.author != self.f.spec.tracker.bot:
+            elif cmd == "tpm-note" and c.author != self.f.spec.tracker.bot and c.writer is not False:
                 m = re.search(r"^\s*/tpm-note\s+(.+)$", c.body, re.I | re.M)
                 if not m:
                     continue
@@ -1369,6 +1440,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
     def resume(self, key: str, here: bool = False) -> str:
         """here=True resumes an escalated ticket where it stopped (plan, implement or verify) with fresh rework loops,
         instead of starting again from clarify."""
+        retry.clear(self.con, key)
         t = self.ticket(key)
         with contextlib.suppress(HookBlocked):  # a hook may hold the move; the block is recorded and shown
             origin = t.flags.get("blocked_from")

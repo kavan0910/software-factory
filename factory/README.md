@@ -73,7 +73,7 @@ uv run pytest                             # 240 tests
 | `benchmarks/` | cases, variants and suites ([README](benchmarks/README.md)) |
 | `automations/ runners/` | declared for Phase 11 |
 | `sandbox/` | per-ticket Docker sandbox and egress allowlist proxy |
-| `src/swfactory/` | the engine: `config`, `db`, `orchestrator` (Phase 1 handlers), `build` (Phase 2 handlers), `workspace`, `runner`, `verify`, `report`, `githost`, `profile`, `brevity`, `trust`, `schemas`, `scoring`, `metrics`, `lessons`, `clarify`, `improver`, `bench`, `benchviz`, `tracker/`, `harness/`, `cli` |
+| `src/swfactory/` | the engine: `config`, `db`, `orchestrator` (Phase 1 handlers), `build` (Phase 2 handlers), `workspace`, `runner`, `verify`, `report`, `githost`, `profile`, `brevity`, `trust`, `schemas`, `scoring`, `metrics`, `lessons`, `clarify`, `alerts`, `integrations`, `improver`, `bench`, `benchviz`, `tracker/`, `harness/`, `cli` |
 | `fixtures/fake/` | scripted model outputs for known demo tickets (the fake model can't write code) |
 
 ## How the pieces behave
@@ -94,12 +94,30 @@ uv run pytest                             # 240 tests
   budget and stops the ticket at $30 (`over-budget`).
 - **Resumable.** All state is in SQLite and every comment is posted idempotently, so a crash, sleep or restart
   picks up where it left off without double-posting.
+- **Errors wait, then ask.** A step that fails is tried again at once, then after 1, 5 and 30 minutes. After five
+  failures in a row the ticket is held with the reason shown, until Retry on its page or `factory resume KEY`. No
+  network or no working key never holds a ticket: it is tried every five minutes.
+- **A person is told once.** When a ticket stops at a gate (answers, spec, plan, mission) or needs help, an alert goes
+  to macOS and, if it is set up under Settings > Integrations, to Slack with a link to the ticket. A gate the ticket
+  passes on its own is silent. Sending happens off the line (`alerts.py`): a failure is an `alert_failed` event, no more.
+- **Hidden tests are proven first.** QA sends a setup check with its sealed scenarios. It must pass on the code as it
+  is today; if it doesn't, QA gets the output and one more try, and the Dev is never judged by a test that can't run.
+- **The change, beside its checks.** A ticket's Changes tab shows every file the branch changed next to the acceptance
+  criteria, the check results and the security notes.
+- **Is a repo ready?** `factory ready [REPO]`, or the project's page, reads the default branch (it runs nothing there)
+  and lists what is missing, why it matters and how to fix it. A repo with no profile gets a starting one to edit.
+- **Nothing is cut in silence.** A file the Dev sees only part of is named in `partial_files`, and writing it whole is
+  refused until it has been shown in full. Security reads a long diff in parts.
 - **Real model calls are opt-in.** `harness.default: fake` runs a scripted model priced at real rates. The Gemini
   harness (`gemini`: each Claude tier mapped to a Gemini model under `harness.gemini`, key in Keychain
   `factory/gemini`), the Agent SDK and `claude -p` refuse to run until `harness.allow_real_calls: true`. Full setup:
   [`../docs/SETUP.md`](../docs/SETUP.md).
 - **Going live on Jira.** Set `tracker.kind: jira`, fill `tracker.jira.site` and `email`, and store the bot's token:
   `security add-generic-password -s factory/jira -a <bot email> -w`.
+- **Or on GitHub Issues.** Settings → Integrations → GitHub Issues maps each repo to a prefix (`PAY=acme/payments-api`
+  makes issue #12 the ticket PAY-12). Someone with write access adds the label `factory` and the issue becomes a
+  ticket; only its author and people with write access are heard. **On a public repo the factory's questions, spec and
+  cost comments are public.** Details: [`../docs/SETUP.md`](../docs/SETUP.md#github-issues).
 
 ## Phase 2 in one paragraph
 

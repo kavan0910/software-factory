@@ -144,7 +144,7 @@ def campaign(line, staging, plants=("idor-tasks",), **kw):
         line.tracker,
         staging,
         list(plants),
-        notify=lambda t, m: line.notes.append((t, m)),
+        notify=lambda t, m, **_: line.notes.append((t, m)),
         **kw,
     )
 

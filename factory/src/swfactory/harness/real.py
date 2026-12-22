@@ -1,8 +1,7 @@
 """Real harnesses behind the same interface. Both refuse to run unless factory.yaml sets harness.allow_real_calls,
-so nothing spends money by accident. Neither has been exercised live yet (the POC runs on FakeHarness until real
-calls are approved).
+so nothing spends money by accident.
 
-- SdkHarness: Claude Agent SDK (`pip install claude-agent-sdk`), API key from Keychain service factory/anthropic.
+- SdkHarness: Claude Agent SDK, API key from Keychain service factory/anthropic.
 - ClaudeCliHarness: Claude Code headless (`claude -p --output-format json`) on the operator's login.
 
 Both ask for a single JSON object matching the output schema and parse it from the reply; the run_agent wrapper
@@ -15,6 +14,7 @@ import asyncio
 import json
 import re
 import subprocess
+import tempfile
 import time
 
 from ..config import AgentSpec, ModelSpec
@@ -28,6 +28,15 @@ def task_prompt(call: AgentCall) -> str:
         f"Inputs (JSON):\n{json.dumps(call.inputs, default=str)}\n\n"
         f"Reply with ONE JSON object that matches this JSON Schema, and nothing else:\n{schema}"
     )
+
+
+def parse_reply(text: str) -> dict:
+    """The reply's JSON, or a marker that fails the schema check: that gets one retry, and the call's cost is still
+    recorded and counted against the budget (raising here would lose it)."""
+    try:
+        return parse_json_object(text)
+    except ValueError:
+        return {"_unparseable": text[:4000]}
 
 
 def parse_json_object(text: str) -> dict:
@@ -66,17 +75,23 @@ class SdkHarness:
                 f"no Anthropic API key: add yours in the console's Settings, or in Keychain service {self.service!r}"
             )
         try:
-            from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, query  # type: ignore
+            from claude_agent_sdk import ClaudeAgentOptions, ResultError, ResultMessage, query
         except ImportError as e:  # pragma: no cover
-            raise RealCallsDisabled("claude-agent-sdk is not installed (uv add claude-agent-sdk)") from e
+            raise RealCallsDisabled("claude-agent-sdk is not installed: run `uv sync`") from e
 
         async def go() -> tuple[str, dict, float, list[dict]]:
             opts = ClaudeAgentOptions(
                 system_prompt=system_prompt,
                 model=model.id,
                 max_turns=1,
-                allowed_tools=[],
+                # The agent answers once, in JSON; commands run in the sandbox, never here. `allowed_tools=[]` would
+                # only skip approvals: `tools=[]` is what takes the host's Bash and file tools away. No settings,
+                # CLAUDE.md, hooks or MCP servers of the person running the factory are loaded either.
+                tools=[],
+                setting_sources=[],
+                strict_mcp_config=True,
                 max_budget_usd=self.max_call_usd,
+                cwd=tempfile.gettempdir(),
                 env={"ANTHROPIC_API_KEY": key},
             )
             text, usage, cost, transcript = "", {}, 0.0, []
@@ -89,7 +104,13 @@ class SdkHarness:
             return text, usage, cost, transcript
 
         t0 = time.time()
-        text, u, cost, transcript = asyncio.run(go())
+        try:
+            text, u, cost, transcript = asyncio.run(go())
+        except ResultError as e:
+            why = str(e.result or e)[:300]
+            if e.api_error_status in (401, 403) or "credit balance" in why.lower():
+                raise RealCallsDisabled(f"Anthropic refused the call ({why}): check the key in Settings") from None
+            raise RuntimeError(f"Claude {model.id} failed: {why}") from None
         usage = Usage(
             model=model.id,
             tokens_in=u.get("input_tokens", 0),
@@ -98,7 +119,7 @@ class SdkHarness:
             duration_s=round(time.time() - t0, 2),
         )
         usage.cost_usd = cost or price(model, usage.tokens_in, usage.tokens_out, usage.tokens_cached)
-        return RawResult(output=parse_json_object(text), usage=usage, transcript=transcript)
+        return RawResult(output=parse_reply(text), usage=usage, transcript=transcript)
 
 
 class ClaudeCliHarness:
@@ -149,7 +170,7 @@ class ClaudeCliHarness:
             {"role": "user", "content": cmd[2]},
             {"role": "assistant", "content": res.get("result", "")},
         ]
-        return RawResult(output=parse_json_object(res.get("result", "")), usage=usage, transcript=transcript)
+        return RawResult(output=parse_reply(res.get("result", "")), usage=usage, transcript=transcript)
 
 
 class GeminiHarness:

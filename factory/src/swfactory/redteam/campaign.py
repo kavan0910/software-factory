@@ -420,8 +420,15 @@ def _handle(
         "ticket": None,
         "duplicate_of": dup["id"] if dup else None,
     }
-    if file and verified and not dup and (still_on_control is not True):
-        f = ctx.factory
+    f = ctx.factory
+    worth_filing = file and verified and not dup and (still_on_control is not True)
+    public = getattr(tracker, "public", None)
+    if worth_filing and public and public(f.spec.tracker.projects[0]):
+        # A working exploit must not be posted where everyone can read it.
+        finding["not_filed"] = "the issue repo is public: report this one privately"
+        if notify:
+            notify(f"Red team: {tri.severity}, not filed", f"{tri.title}: {finding['not_filed']}")
+    elif worth_filing:
         exercise = bool(plants)
         body = _bug_body(cid, tri, atk, out, plants, verified, still_on_control)
         issue = tracker.create(
@@ -437,7 +444,8 @@ def _handle(
         finding["ticket"] = issue.key
         db.event(con, issue.key, "redteam_filed", time.time(), campaign=cid, finding=fid, severity=tri.severity)
         if notify:
-            notify(f"Red team: {tri.severity} {issue.key}", tri.title)
+            # a drill's bug is filed but never taken in, so there is no ticket page to link to
+            notify(f"Red team: {tri.severity} {issue.key}", tri.title, ticket=None if exercise else issue.key)
     return finding
 
 

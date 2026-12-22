@@ -15,9 +15,19 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+from dataclasses import dataclass
 from pathlib import Path
 
 MANIFEST = "manifest.json"
+
+
+@dataclass(frozen=True)
+class Scenario:
+    """A file to seal that belongs to no criterion (QA's setup check)."""
+
+    name: str
+    content: str
+    criterion: int = 0
 
 
 def _sha(text: str) -> str:

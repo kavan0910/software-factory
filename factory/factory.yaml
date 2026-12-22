@@ -10,8 +10,9 @@ skills_dir: skills
 scorers_dir: scorers
 
 # Where tickets come from. `local` is the built-in stand-in tracker (same tickets, comments, statuses and commands
-# as Jira) until a Jira site is available; switch `kind` to `jira` and fill `jira:` to go live. Only the
-# orchestrator ever talks to the tracker; agents never do.
+# as Jira) until a Jira site is available; switch `kind` to `jira` and fill `jira:` to go live, or to `github` and
+# fill `github:` to take tickets from GitHub Issues (docs/SETUP.md, "GitHub Issues"). Only the orchestrator ever
+# talks to the tracker; agents never do.
 tracker:
   kind: local
   poll_minutes: 3
@@ -22,6 +23,10 @@ tracker:
     site: ""                       # e.g. https://your-site.atlassian.net
     email: ""                      # the Factory Bot account
     token_keychain: factory/jira   # macOS Keychain service holding the API token
+  github:
+    repos: {}                      # prefix -> repo, e.g. PAY: acme/payments-api makes issue #12 the ticket PAY-12
+    label: factory                 # an open issue with this label is a ticket
+    login: ""                      # optional: so is one assigned to this GitHub account
 
 # How agents call a model. `fake` = scripted, deterministic, no spend (the default until real calls are approved).
 # `sdk` = Claude Agent SDK (needs an API key in Keychain under factory/anthropic). `claude-cli` = Claude Code

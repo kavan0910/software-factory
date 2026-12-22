@@ -13,11 +13,14 @@ import json
 import posixpath
 import re
 import shlex
+import shutil
+from collections.abc import Iterable
 from fnmatch import fnmatch
 from pathlib import Path
+from typing import NamedTuple
 
+from . import alerts, clarify, db, trust
 from . import artifacts as A
-from . import clarify, db, trust
 from . import report as reports
 from . import sealed as S
 from . import verify as V
@@ -27,18 +30,44 @@ from .workspace import SensitivePathError, Workspace, WorkspaceError, _git, bran
 
 MAX_FILE_CHARS = 12_000
 MAX_CONTEXT_CHARS = 60_000
-MAX_DIFF_CHARS = 30_000
+MAX_FULL_FILE_CHARS = 100_000  # a file the Dev tried to rewrite without having seen all of it
+MAX_PATTERN_CHARS = 4_000
+MAX_DIFF_CHARS = 30_000  # per call; Security reads a longer diff in several parts
+MAX_DIFF_PARTS = 8
 
 
 def _words(text: str) -> set[str]:
     return {w for w in re.findall(r"[a-z]{3,}", text.lower())}
 
 
-def context_files(worktree: Path, plan: Plan, text: str, max_topics: int = 3) -> tuple[str, dict[str, str]]:
-    """Patterns + the files a Dev needs: from the plan, then the agent-ready topics that best match the ticket."""
+class Context(NamedTuple):
+    patterns: str
+    files: dict[str, str]
+    partial: dict[str, str]  # path -> what is missing from it. Nothing is ever cut without being listed here.
+
+
+def _clip(text: str, limit: int) -> tuple[str, str]:
+    """(the text, '') when it fits, else (its start up to the last whole line, what was cut)."""
+    if len(text) <= limit:
+        return text, ""
+    shown = text[: text.rfind("\n", 0, limit) + 1] or text[:limit]
+    return shown, f"cut: only the first {len(shown):,} of {len(text):,} characters are shown"
+
+
+def context_files(
+    worktree: Path, plan: Plan, text: str, max_topics: int = 3, first: Iterable[str] = (), full: Iterable[str] = ()
+) -> Context:
+    """Patterns + the files a Dev needs: `first` (what the branch already changed, on a rework), then the plan's, then
+    the agent-ready topics that best match the ticket. Files in `full` are shown whole."""
     idx = worktree / ".factory" / "index"
-    patterns = (idx / "patterns.toon").read_text()[:4000] if (idx / "patterns.toon").exists() else ""
-    wanted: list[str] = [f for s in plan.subtasks for f in s.files]
+    full = set(full)
+    partial: dict[str, str] = {}
+    patterns = ""
+    if (idx / "patterns.toon").exists():
+        patterns, cut = _clip((idx / "patterns.toon").read_text(), MAX_PATTERN_CHARS)
+        if cut:
+            partial[".factory/index/patterns.toon"] = cut
+    wanted: list[str] = [*full, *first, *(f for s in plan.subtasks for f in s.files)]
     if (idx / "INDEX.toon").exists():
         words = _words(text)
         scored = []
@@ -54,11 +83,50 @@ def context_files(worktree: Path, plan: Plan, text: str, max_topics: int = 3) ->
     total = 0
     for rel in dict.fromkeys(wanted):
         p = worktree / rel
-        if p.is_file() and total < MAX_CONTEXT_CHARS:
-            body = p.read_text(errors="replace")[:MAX_FILE_CHARS]
-            files[rel] = body
-            total += len(body)
-    return patterns, files
+        if not p.is_file():
+            continue
+        body = p.read_text(errors="replace")
+        if total >= MAX_CONTEXT_CHARS:
+            partial[rel] = f"not shown: no room left ({len(body):,} characters)"
+            continue
+        files[rel], cut = _clip(body, MAX_FULL_FILE_CHARS if rel in full else MAX_FILE_CHARS)
+        if cut:
+            partial[rel] = cut
+        total += len(files[rel])
+    return Context(patterns, files, partial)
+
+
+def unseen_rewrites(worktree: Path, edits, ctx: Context) -> list[str]:
+    """Existing files the Dev would replace whole without having been shown all of them: the part it did not see would
+    be deleted without anyone noticing."""
+    seen = {rel.casefold() for rel in ctx.files if rel not in ctx.partial}
+    out = []
+    for e in edits:
+        rel = Workspace.normalize(e.path)
+        if e.action == "write" and (worktree / rel).is_file() and rel.casefold() not in seen:
+            out.append(rel)
+    return list(dict.fromkeys(out))
+
+
+def split_diff(diff: str, limit: int = MAX_DIFF_CHARS) -> list[str]:
+    """The diff in parts of at most `limit` characters, broken between files where possible. A file too big for one
+    part is broken at a line, and its header is repeated so each part still names the file."""
+    parts: list[str] = []
+    cur = ""
+    for section in re.split(r"(?m)^(?=diff --git )", diff):
+        header = section.split("\n@@", 1)[0][:1000] if section.startswith("diff --git ") else ""
+        while len(section) > limit:
+            if cur:
+                parts.append(cur)
+                cur = ""
+            cut = section.rfind("\n", len(header) + 20, limit) + 1 or limit
+            parts.append(section[:cut])
+            section = f"{header}\n(continued)\n{section[cut:]}" if header else section[cut:]
+        if len(cur) + len(section) > limit:
+            parts.append(cur)
+            cur = ""
+        cur += section
+    return [*parts, cur] if cur or not parts else parts
 
 
 def _in_scope(path: str, scope: str) -> bool:
@@ -132,13 +200,14 @@ class BuildHandlers:
         d.mkdir(parents=True, exist_ok=True)
         return d
 
-    def base_files(self, t, path: Path, rels: list[str]) -> dict[str, str]:
+    def base_files(self, t, path: Path, rels: list[str], base: str | None = None) -> dict[str, str]:
         """Files as the ticket's base commit has them (reviewed code, not what an agent has since edited)."""
-        base = self.ticket(t.key).flags["profile_base"]  # re-read: ensure_workspace pins it after `t` was loaded
+        base = base or self.ticket(t.key).flags["profile_base"]  # re-read: ensure_workspace pins it after `t` loads
         out = {}
         for rel in rels:
             try:
-                out[rel] = _git(path, "show", f"{base}:{rel}")[:MAX_FILE_CHARS]
+                text, cut = _clip(_git(path, "show", f"{base}:{rel}"), MAX_FILE_CHARS)
+                out[rel] = f"{text}\n({cut})" if cut else text
             except Exception:  # a profile that names a file the branch does not have: QA goes without it
                 db.event(self.con, t.key, "fixture_missing", self.clock(), file=rel)
         return out
@@ -179,26 +248,24 @@ class BuildHandlers:
             self.set_flags(t, sealed={"status": "not-configured", "spec_sha": S.spec_sha(t.spec_json), "at": now})
             db.event(self.con, t.key, "sealed", now, status="not-configured")
             return
-        patterns, files = context_files(path, plan, f"{t.title} {t.description} {json.dumps(spec)}")
-        qa: SealedScenarios = self.agent(
-            t,
-            "qa",
-            "seal",
-            {
-                "ticket": self.ticket_input(t),
-                "spec": spec,
-                "patterns": patterns,
-                "files": files,
-                "fixtures": self.base_files(t, path, profile.fixtures()),
-                "sealed_dir": profile.sealed.dir,
-                "run_with": profile.sealed.command,
-            },
-        )
-        n = len(spec["criteria"])
-        kept = [s for s in qa.scenarios if 1 <= s.criterion <= n]
-        if not kept:
-            self.set_flags(t, sealed={"status": "none", "spec_sha": S.spec_sha(t.spec_json), "at": now})
-            db.event(self.con, t.key, "sealed", now, status="none")
+        ctx = context_files(path, plan, f"{t.title} {t.description} {json.dumps(spec)}")
+        inputs = {
+            "ticket": self.ticket_input(t),
+            "spec": spec,
+            "patterns": ctx.patterns,
+            "files": ctx.files,
+            "fixtures": self.base_files(t, path, profile.fixtures()),
+            "sealed_dir": profile.sealed.dir,
+            "run_with": profile.sealed.command,
+        }
+        if ctx.partial:
+            inputs["partial_files"] = ctx.partial
+        untouched = not Workspace.changed_from(path, self.ticket(t.key).flags["profile_base"])
+        kept, setup = self.qa_scenarios(t, profile, inputs, len(spec["criteria"]), path if untouched else None)
+        if not kept or setup == "failed":
+            status = "unusable" if setup == "failed" else "none"
+            self.set_flags(t, sealed={"status": status, "spec_sha": S.spec_sha(t.spec_json), "at": now})
+            db.event(self.con, t.key, "sealed", now, status=status)
             return
         run = {"dir": profile.sealed.dir, "command": profile.sealed.command}
         manifest = S.seal(self.sealed_store(t), kept, now, run)
@@ -207,6 +274,7 @@ class BuildHandlers:
             t,
             sealed={
                 "status": "sealed",
+                "setup": setup,
                 "digest": manifest["digest"],
                 "count": len(manifest["files"]),
                 "criteria": covered,
@@ -221,10 +289,67 @@ class BuildHandlers:
             "sealed",
             now,
             status="sealed",
+            setup=setup,
             digest=manifest["digest"],
             count=len(manifest["files"]),
             criteria=covered,
         )
+
+    def qa_scenarios(self, t, profile: RepoProfile, inputs: dict, n: int, clean: Path | None) -> tuple[list, str]:
+        """QA's scenarios for criteria 1..n, and whether their setup works on the code as it is today: "ok",
+        "not-checked" (QA sent no check) or "failed". A scenario that can't sign in or calls a route that does not
+        exist fails whatever the Dev builds, so a broken setup goes back to QA once, with the output, and never
+        becomes the Dev's problem. `clean` is a prepared checkout with no changes; None checks on a fresh main."""
+
+        def ask(extra: dict) -> tuple[SealedScenarios, list]:
+            qa: SealedScenarios = self.agent(t, "qa", "seal", {**inputs, **extra})
+            return qa, [s for s in qa.scenarios if 1 <= s.criterion <= n]
+
+        qa, kept = ask({})
+        if not kept:
+            return [], "none"
+        if qa.setup_check is None:
+            return kept, "not-checked"
+        problem = self.setup_problem(t, profile, qa.setup_check, 1, clean)
+        if not problem:
+            return kept, "ok"
+        qa, kept = ask({"setup_failure": {"output_tail": problem, "you_wrote": qa.model_dump()}})
+        if not kept:
+            return [], "failed"
+        if qa.setup_check is None:
+            problem = "QA sent no setup check with its second try."
+        else:
+            problem = self.setup_problem(t, profile, qa.setup_check, 2, clean)
+        return kept, "failed" if problem else "ok"
+
+    def setup_problem(self, t, profile: RepoProfile, check, attempt: int, clean: Path | None) -> str:
+        """Run QA's setup check once. '' when it passes, else the end of its output (never shown to the Dev)."""
+        timeout = self.f.spec.runner.timeout_s
+        store = self.run_dir(t) / f"sealed-setup-{attempt}"
+        shutil.rmtree(store, ignore_errors=True)  # a retried step writes it again
+        run = {"dir": profile.sealed.dir, "command": profile.sealed.command}
+        manifest = S.seal(store, [S.Scenario(check.name, check.content)], self.clock(), run)
+        key, where = t.key, clean
+        if where is None:
+            repo = self.repo_spec(t)
+            key = f"{t.key}-main"
+            where = self.workspace.base_checkout(repo.url, repo.default_branch, name=key)
+            self.runner.prepare(key, where)
+        try:
+            if clean is None:
+                bad = [r for r in V.install(self.runner, key, profile, timeout) if not r.result.ok]
+                if bad:  # the environment, not the check: retried like any other failed install
+                    raise RuntimeError(f"install failed on main: {bad[0].name}: {bad[0].result.tail(20)}")
+            rel = manifest["run"]["dir"]
+            cmd = manifest["run"]["command"].replace("{path}", f"{rel}/{check.name}").replace("{name}", check.name)
+            with S.Staged(where, rel, store, manifest):
+                r = self.runner.run(key, cmd.replace("{dir}", rel), timeout)
+        finally:
+            if clean is None:
+                self.runner.release(key)
+        (store / "result.json").write_text(json.dumps({"exit_code": r.exit_code, "tail": r.tail(60)}, indent=2))
+        db.event(self.con, t.key, "sealed_setup", self.clock(), attempt=attempt, ok=r.ok)
+        return "" if r.ok else (r.tail(60) or f"exit code {r.exit_code}, no output")
 
     def run_sealed(self, t, path: Path, profile: RepoProfile, loop: int) -> dict:
         """Run the sealed scenarios on the branch. Returns pass/fail per scenario and criterion, never content."""
@@ -286,20 +411,34 @@ class BuildHandlers:
         if seal.get("spec_sha") != S.spec_sha(t.spec_json):  # before the Dev starts; again only if the spec changed
             self.seal_scenarios(t, path, profile, plan, spec)
             t = self.ticket(t.key)
-        patterns, files = context_files(path, plan, f"{t.title} {t.description} {json.dumps(spec)}")
+        base = self.ticket(t.key).flags["profile_base"]
+        mine = Workspace.changed_from(path, base)  # what this ticket has changed so far: empty on the first try
+        ctx = context_files(
+            path,
+            plan,
+            f"{t.title} {t.description} {json.dumps(spec)}",
+            first=mine,
+            full=t.flags.get("show_full") or [],
+        )
         inputs = {
             "ticket": self.ticket_input(t),
             "spec": spec,
             "subtasks": [s.model_dump() for s in plan.subtasks if s.owner == "dev"],
             "pattern_breaks": [b.model_dump() for b in plan.pattern_breaks],
-            "patterns": patterns,
-            "files": files,
+            "patterns": ctx.patterns,
+            "files": ctx.files,
             "loop": t.flags.get("rework", 0),
             "sensitive_paths": profile.sensitive_paths,
             "may_edit_sensitive": plan.touches_sensitive,
         }
         if t.flags.get("evidence"):
             inputs["failing_evidence"] = t.flags["evidence"]  # only what failed, never the whole reports
+        if ctx.partial:
+            inputs["partial_files"] = ctx.partial
+        if mine:  # a rework: its own work so far, so it can fix a file it created and not undo what already passes
+            inputs["your_diff"], cut = _clip(Workspace.diff_from(path, base), MAX_DIFF_CHARS)
+            if cut:
+                inputs["your_diff_note"] = cut
         recipe = self.f.recipes.get(t.flags.get("chore") or "")
         if recipe and not recipe.agent and not t.flags.get("evidence") and not t.flags.get("recipe_applied"):
             # The chore lane: the recipe's own commands make the change (deterministic), not the Dev.
@@ -324,6 +463,15 @@ class BuildHandlers:
             reserved = _reserved(t, profile)
             # Every rule (path shape, reserved folders, sensitive globs) is checked before any hook or write (SEC-2).
             Workspace.check(path, change.edits, profile.sensitive_paths, plan.touches_sensitive, reserved)
+            unseen = unseen_rewrites(path, change.edits, ctx)
+            if unseen:
+                self.set_flags(t, show_full=sorted(set(t.flags.get("show_full") or []) | set(unseen)))
+                t = self.ticket(t.key)
+                raise WorkspaceError(
+                    f"{', '.join(unseen)}: you were not shown the whole file, so writing it whole would delete the "
+                    "part you did not see. It is in `files` now: change it with `replace` or `append`, or write it "
+                    "again from the full text."
+                )
             self.edit_hooks(t, path, change.edits, "dev")
             changed = Workspace.apply(
                 path, change.edits, profile.sensitive_paths, allow_sensitive=plan.touches_sensitive, reserved=reserved
@@ -358,6 +506,7 @@ class BuildHandlers:
             tests_added=change.tests_added,
             changed=sorted(set(t.flags.get("changed", [])) | set(changed)),
             evidence=None,
+            show_full=None,
         )
         self.transition(self.ticket(t.key), "verify", why=f"{len(changed)} files changed")
 
@@ -368,6 +517,8 @@ class BuildHandlers:
         diff = Workspace.diff(path)
         changed = Workspace.changed_files(path)
         (self.run_dir(t) / "diff.patch").write_text(diff)  # what the scorers read (Redundant Tests, Scope Creep)
+        base = self.ticket(t.key).flags["profile_base"]
+        (self.run_dir(t) / "changes.patch").write_text(Workspace.diff_from(path, base))  # what people read
         out = V.VerifyOutcome()
 
         if self.f.spec.verify.e2e and profile.commands.e2e:
@@ -405,15 +556,13 @@ class BuildHandlers:
         qa: QAReport = self.agent(
             t, "qa", "verify", {"criteria": spec["criteria"], "suites": suites, "changed_files": changed}
         )
-        sec: SecurityReport = self.agent(
-            t, "security", "verify", {"diff": diff[:MAX_DIFF_CHARS], "changed_files": changed}
-        )
+        sec, unreviewed = self.security_review(t, diff, changed)
         summary = {
             "suites": [{k: s[k] for k in ("name", "ok", "seconds")} for s in suites],
             "criteria": [c.model_dump() for c in qa.criteria],
             "missing_tests": qa.missing_tests,
             "perf": out.perf.__dict__ if out.perf else None,
-            "security": sec.model_dump(),
+            "security": {**sec.model_dump(), **({"unreviewed_chars": unreviewed} if unreviewed else {})},
             "changed_files": changed,
             "sealed": {k: sealed[k] for k in ("status", "passed", "total", "results", "problem") if k in sealed},
         }
@@ -458,6 +607,24 @@ class BuildHandlers:
         if evidence:
             return self.rework(self.ticket(t.key), evidence, why=f"{len(evidence)} failing checks")
         self.transition(self.ticket(t.key), "report", "verify_passed", why="all checks passed")
+
+    def security_review(self, t, diff: str, changed: list[str]) -> tuple[SecurityReport, int]:
+        """Security reads the whole diff, in parts when it is long, and the findings are put together. Returns the
+        report and how many characters nobody read (over MAX_DIFF_PARTS parts), which the PR report states."""
+        parts = split_diff(diff)
+        read = parts[:MAX_DIFF_PARTS]
+        reports_ = []
+        for i, part in enumerate(read, 1):
+            inputs = {"diff": part, "changed_files": changed}
+            if len(parts) > 1:
+                inputs["part"] = f"{i} of {len(parts)}"
+            reports_.append(self.agent(t, "security", "verify", inputs))
+        unreviewed = sum(len(p) for p in parts[MAX_DIFF_PARTS:])
+        if unreviewed:
+            db.event(self.con, t.key, "diff_not_fully_reviewed", self.clock(), chars=unreviewed)
+        verdict = "fail" if any(r.verdict == "fail" for r in reports_) else "pass"
+        findings = [f for r in reports_ for f in r.findings]  # all of them: the schema's limit is per model reply
+        return SecurityReport.model_construct(verdict=verdict, findings=findings), unreviewed
 
     def perf_vs_main(self, t, path: Path, profile: RepoProfile) -> V.PerfResult:
         """Serialised across workers (SCL-1): two perf runs at once on one machine would each look slower and fail
@@ -558,6 +725,10 @@ class BuildHandlers:
             return self.transition(t, "escalated", why="empty change at PR time")
         branch = Workspace.push(path, t.key)
         body = (self.run_dir(t) / "report.md").read_text()
+        closing_line = getattr(self.tracker, "closing_line", None)  # GitHub Issues: the merge closes the issue
+        closing = closing_line(t.key) if closing_line else ""
+        if closing:
+            body = f"{body.rstrip()}\n\n{closing}\n"
         pr = self.githost.open_pr(repo.url, branch, repo.default_branch, f"[{t.key}] {t.title}", body, draft)
         self.set_flags(
             t,
@@ -587,7 +758,7 @@ class BuildHandlers:
         self.transition(self.ticket(t.key), "awaiting-review", why=f"PR #{pr.number}{' (draft)' if draft else ''}")
         self.score_safely(self.ticket(t.key))  # online evals on the finished build (Fig 7)
         if self.notify and not draft:
-            self.notify(f"Factory: {t.key} PR ready", f"{t.title} · {pr.url}")
+            self.notify(f"Factory: {t.key} PR ready", f"{t.title} · {pr.url}", kind=alerts.PR, ticket=t.key)
         if draft:
             self.transition(self.ticket(t.key), "escalated", why="verification failed after the rework limit")
 
@@ -606,7 +777,7 @@ class BuildHandlers:
         new, ignored = [], []
         for c in asks:  # the comment becomes the Dev's instructions: only the creator or a writer may ask
             who = c.get("author") or ""
-            as_creator = self.f.spec.identities.get(who) == t.creator  # a GitHub login is never a tracker id
+            as_creator = self.f.spec.identities.get(who) == t.creator  # matched only through this map
             ok = as_creator or (who and self.githost.can_write(self.repo_spec(t).url, who))
             (new if ok else ignored).append(c)
         if ignored:

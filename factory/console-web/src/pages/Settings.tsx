@@ -53,6 +53,7 @@ function ModelAccess({ version, toast }: { version?: string; toast: (m: string) 
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [tested, setTested] = useState<{ provider: string; ok: boolean; detail: string } | null>(null);
 
   useEffect(() => {
     if (data) setProvider(data.provider);
@@ -86,6 +87,17 @@ function ModelAccess({ version, toast }: { version?: string; toast: (m: string) 
     );
   const save = () =>
     run(() => post("/api/byo", { enabled: true, provider, key }), `Saved. Agents now run on your ${p.name} key`);
+  const test = async () => {
+    setBusy(true);
+    setTested(null);
+    try {
+      setTested({ provider, ...(await post<{ ok: boolean; detail: string }>(`/api/byo/${provider}/test`, {})) });
+    } catch (e) {
+      setTested({ provider, ok: false, detail: say(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
   const remove = () => run(() => del(`/api/byo/${provider}`), `Removed your ${p.name} key from this computer`);
 
   return (
@@ -136,8 +148,14 @@ function ModelAccess({ version, toast }: { version?: string; toast: (m: string) 
             <Icon name="check" size={16} />
             {hasKey ? "Replace and use" : "Save and use"}
           </button>
+          {hasKey && <button type="button" className="btn" onClick={test} disabled={busy}>Test key</button>}
           {hasKey && <button type="button" className="btn quiet-danger" onClick={remove} disabled={busy}>Remove key</button>}
         </form>
+        {tested && tested.provider === provider && (
+          <p role="status" className={tested.ok ? "ok-note" : "stopped"} style={{ marginTop: 10 }}>
+            {tested.ok && <Icon name="check" size={14} />} {tested.detail}
+          </p>
+        )}
         {problem && <p role="alert" className="stopped" style={{ marginTop: 10 }}>{problem}</p>}
       </section>
 
