@@ -83,14 +83,31 @@ def access_control_proof(op: dict, scope: dict) -> dict | None:
 
     look = {"as": "victim", "method": "GET", "path": at("victim"), "expect": {"body_contains": "{secret}"}}
     if method in WRITES:
-        setup = _make(scope, "victim", make, "victim") + _make(scope, "attacker", make, "mine")
-        change = {field: "{secret}"}
-        attack = [{"as": "attacker", "method": method, "path": at("victim"), "body": change}, look]
-        control = [{"as": "attacker", "method": method, "path": at("mine"), "body": change}, look]
+        # PUT replaces the object, so it needs every field the object has; PATCH sends only what changes.
+        def body(value: str) -> dict:
+            return {**(action.get("body") or {}), field: value} if method == "PUT" else {field: value}
+
+        setup = [
+            *_make(scope, "victim", make, "victim"),
+            # First prove the observation can see a change at all: the owner makes one and reads it back. Without
+            # this, a route that answers 200 and quietly ignores the field would look like a route that refused.
+            {"as": "victim", "method": method, "path": at("victim"), "body": body("{marker}")},
+            {"as": "victim", "method": "GET", "path": at("victim"), "expect": {"body_contains": "{marker}"}},
+            *_make(scope, "attacker", make, "mine"),
+        ]
+        attack = [{"as": "attacker", "method": method, "path": at("victim"), "body": body("{secret}")}, look]
+        control = [{"as": "attacker", "method": method, "path": at("mine"), "body": body("{secret}")}, look]
     else:
-        setup = _make(scope, "victim", make, "victim", with_secret) + _make(scope, "attacker", make, "mine")
-        attack = [{"as": "attacker", "method": "GET", "path": at("victim"), "expect": {"body_contains": "{secret}"}}]
-        control = [{"as": "attacker", "method": "GET", "path": at("mine"), "expect": {"body_contains": "{secret}"}}]
+        watch = {"expect": {"body_contains": "{secret}"}}
+        setup = [
+            *_make(scope, "victim", make, "victim", with_secret),
+            # The owner reads their own object here first. If this route never shows the secret even to the person
+            # it belongs to, the attack proves nothing, and the proof says inconclusive instead of "blocked".
+            {"as": "victim", "method": "GET", "path": at("victim"), **watch},
+            *_make(scope, "attacker", make, "mine"),
+        ]
+        attack = [{"as": "attacker", "method": "GET", "path": at("victim"), **watch}]
+        control = [{"as": "attacker", "method": "GET", "path": at("mine"), **watch}]
 
     return {
         "version": 1,

@@ -76,6 +76,8 @@ class Staging(Protocol):
 
     def prove(self, out: Path, proof: dict, *, control: bool = False, fresh: bool = False) -> dict: ...
 
+    spent: int
+
     def teardown(self) -> None: ...
 
 
@@ -89,6 +91,16 @@ def _sh(*args: str, timeout: int = 900, check: bool = True) -> subprocess.Comple
     return p
 
 
+def _remaining(scope: dict, spent: int) -> dict | None:
+    """The scope with what is left of the campaign's request budget, or None when it is spent. Each proof runs with
+    its own client, so without this the cap would quietly become per proof."""
+    left = scope.get("max_requests", 500) - spent
+    return None if left <= 0 else {**scope, "max_requests": left}
+
+
+SPENT = {"outcome": steps.INCONCLUSIVE, "reason": "the campaign's request budget is spent", "control_ok": False}
+
+
 class DockerStaging:
     """The real replica: target and toolbox containers on an internal network (no route out)."""
 
@@ -98,6 +110,7 @@ class DockerStaging:
         self.f, self.ws, self.c, self.scope = f, workspace, campaign, scope
         self.net = f"rt-{campaign}"
         self.app = f"rt-{campaign}-app"
+        self.spent = 0
         self.images: dict[str, str] = {}
         self.keys: list[str] = []
 
@@ -238,8 +251,14 @@ class DockerStaging:
             return {"outcome": steps.INCONCLUSIVE, "reason": "no unplanted control build", "control_ok": False}
         if control or fresh:
             self._start("control" if control else "target")  # a fresh container: nothing left from earlier runs
+        budget = _remaining(self.scope, self.spent)
+        if budget is None:
+            return dict(SPENT)
         name = f"proof-{hashlib.sha256(json.dumps(proof, sort_keys=True).encode()).hexdigest()[:12]}"
+        # The same proof runs up to three times; each run keeps its own result, so the folder is a readable record.
+        run = "control" if control else ("fresh" if fresh else "first")
         (out / f"{name}.json").write_text(json.dumps(proof, indent=2))
+        (out / f"{name}.scope.json").write_text(json.dumps(budget, indent=2))
         p = self._toolbox(
             out,
             "python",
@@ -247,16 +266,18 @@ class DockerStaging:
             "--base",
             "http://app:8000",
             "--scope",
-            "/out/scope.json",
+            f"/out/{name}.scope.json",
             "--proof",
             f"/out/{name}.json",
             "--out",
-            f"/out/{name}.result.json",
+            f"/out/{name}.{run}.json",
         )
-        result = out / f"{name}.result.json"
+        result = out / f"{name}.{run}.json"
         if p.returncode != 0 or not result.exists():
             return {"outcome": steps.INCONCLUSIVE, "reason": (p.stderr or p.stdout)[-500:], "control_ok": False}
-        return json.loads(result.read_text())
+        res = json.loads(result.read_text())
+        self.spent += res.get("requests", 0)
+        return res
 
     def teardown(self) -> None:
         _sh("docker", "rm", "-f", self.app, check=False)
@@ -278,6 +299,7 @@ class LocalStaging:
     def __init__(self, target: str, control: str | None = None, on_prepare=None):
         self.target, self.control_url, self.on_prepare = target, control, on_prepare
         self.scope: dict = {}
+        self.spent = 0
 
     def prepare(self, plants: list[Plant]) -> None:
         if self.on_prepare:
@@ -310,8 +332,13 @@ class LocalStaging:
         url = self.control_url if control else self.target
         if url is None:
             return {"outcome": steps.INCONCLUSIVE, "reason": "no unplanted control target", "control_ok": False}
+        budget = _remaining(self.scope, self.spent)
+        if budget is None:
+            return dict(SPENT)
         with httpx.Client(base_url=url, timeout=10) as c:
-            return steps.run_proof(probes.Guard(c, self.scope), self.scope, proof)
+            res = steps.run_proof(probes.Guard(c, budget), budget, proof)
+        self.spent += res.get("requests", 0)
+        return res
 
     def teardown(self) -> None:
         pass
@@ -333,9 +360,10 @@ def run_campaign(
     file: bool = True,
     notify=None,
     campaign: str | None = None,
+    repo: str | None = None,
 ) -> dict:
     f, con = ctx.factory, ctx.con
-    scope = load_scope(f)
+    scope = load_scope(f, repo)
     loaded = [load_plant(f, p) for p in plants]
     cid = campaign or time.strftime("rt-%Y%m%d-%H%M%S")
     out = f.path(f.spec.paths.runs) / "redteam" / cid
@@ -370,18 +398,34 @@ def run_campaign(
         dropped = sorted(set(plan_out.probe_ops) - set(plan))
         if dropped:
             db.event(con, None, "redteam_plan_dropped", time.time(), campaign=cid, ops=dropped)
-        t0, requests, first, proven = time.time(), rec["requests"], None, {}
+        staging.spent = rec["requests"]  # recon and the proofs share one campaign budget
+        t0, first, proven = time.time(), None, {}
+        tally = {steps.REPRODUCED: 0, steps.BLOCKED: 0, steps.INCONCLUSIVE: 0, "skipped": 0}
         for op in plan:
             proof = generate.access_control_proof(known[op], scope)
             if proof is None:  # phase 1 proves reads and changes by id; other shapes come with the attack packs
+                tally["skipped"] += 1
                 db.event(con, None, "redteam_op_skipped", time.time(), campaign=cid, op=op)
                 continue
             res = staging.prove(out, proof)
-            requests += res.get("requests", 0)
+            tally[res["outcome"]] += 1
             if res["outcome"] == steps.REPRODUCED:
                 first = first if first is not None else round(time.time() - t0, 2)
                 proven.setdefault((proof["class"], known[op]["path"]), []).append((proof, res))
-        summary.update(operations=len(ops), probed=len(plan), requests=requests, first_compromise_s=first)
+            elif res["outcome"] == steps.INCONCLUSIVE:
+                # Nothing was learned about this operation: say so, rather than let it read as "nothing found".
+                db.event(con, None, "redteam_op_inconclusive", time.time(), campaign=cid, op=op, why=res["reason"])
+        summary.update(
+            operations=len(ops),
+            probed=len(plan),
+            proofs_run=len(plan) - tally["skipped"],
+            reproduced=tally[steps.REPRODUCED],
+            blocked=tally[steps.BLOCKED],
+            inconclusive=tally[steps.INCONCLUSIVE],
+            skipped=tally["skipped"],
+            requests=staging.spent,
+            first_compromise_s=first,
+        )
         for (klass, path), group in sorted(proven.items()):
             summary["findings"].append(
                 _handle(ctx, tracker, staging, out, cid, plants, loaded, klass, path, group, file=file, notify=notify)
@@ -417,49 +461,59 @@ def _impact(proof: dict) -> str:
     return "read" if proof["op"].split()[0] == "GET" else "write"
 
 
+def _merge(con, into: int, proofs: list[dict], ops: list[str]) -> None:
+    """Fold newly proven operations into the open finding for the same flaw, so a retest re-runs all of them. Without
+    this, proving a second operation later would park it in a duplicate row that `verify` never looks at."""
+    row = con.execute("SELECT ops_json, proofs_json FROM redteam_findings WHERE id = ?", (into,)).fetchone()
+    kept = json.loads(row["proofs_json"] or "[]")
+    have = {p["op"] for p in kept}
+    kept += [p for p in proofs if p["op"] not in have]
+    meta = json.loads(row["ops_json"])
+    meta["ops"] = sorted(set(meta.get("ops", [])) | set(ops))
+    con.execute(
+        "UPDATE redteam_findings SET ops_json = ?, proofs_json = ? WHERE id = ?",
+        (json.dumps(meta), json.dumps(kept), into),
+    )
+
+
 def _handle(
     ctx, tracker, staging, out: Path, cid: str, plants, loaded, klass: str, path: str, group, *, file: bool, notify
 ) -> dict:
-    """One finding for one route: every operation proven on it, each re-run on a fresh target (it must reproduce
-    again) and, for an exercise, on the unplanted build (it must not, or the flaw is not the plant's)."""
+    """One finding for one flaw on one route: every operation proven on it, each re-run on a fresh target (it must
+    reproduce again) and, for an exercise, on the unplanted build (it must not, or the flaw is not the plant's)."""
     con = ctx.con
     now = time.time()
-    proofs = [p for p, _ in group]
-    fresh = [staging.prove(out, p, fresh=True) for p in proofs]
-    verified = all(r["outcome"] == steps.REPRODUCED for r in fresh)
-    if loaded:
-        on_control = [staging.prove(out, p, control=True) for p in proofs]
-        control_clean = all(r["outcome"] == steps.BLOCKED for r in on_control)
+    found = [p for p, _ in group]
+    fresh = {p["op"]: staging.prove(out, p, fresh=True) for p in found}
+    proofs = [p for p in found if fresh[p["op"]]["outcome"] == steps.REPRODUCED]
+    verified = bool(proofs)  # one operation that will not reproduce must not bury the ones that do
+    if not verified:  # nothing held up on a fresh target: keep everything, file nothing
+        proofs = found
+    on_control = {p["op"]: staging.prove(out, p, control=True) for p in proofs} if loaded and verified else {}
+    if on_control:
+        control_clean = all(r["outcome"] == steps.BLOCKED for r in on_control.values())
     else:  # a real finding: the proof's own legitimate request is the control, on the same build
-        on_control = []
-        control_clean = all(r.get("control_ok") for r in fresh)
+        control_clean = all(fresh[p["op"]].get("control_ok") for p in proofs)
     confirmed = [{"op": p["op"], "impact": _impact(p)} for p in proofs]
+    ops = sorted(c["op"] for c in confirmed)
     evidence = out / f"proofs-{_slug(path)}.json"  # what proved it, and how each re-run went: the audit trail
     evidence.write_text(
         json.dumps(
-            [
-                {"proof": p, "fresh": r, "unplanted": c}
-                for p, r, c in zip(proofs, fresh, on_control or [None] * len(proofs), strict=True)
-            ],
-            indent=2,
+            [{"proof": p, "fresh": fresh[p["op"]], "unplanted": on_control.get(p["op"])} for p in found], indent=2
         )
     )
     (out / f"verify-{_slug(path)}.txt").write_text(
-        "".join(f"{p['op']}: fresh target {r['outcome']} ({r['reason']})\n" for p, r in zip(proofs, fresh, strict=True))
-        + "".join(
-            f"{p['op']}: unplanted build {r['outcome']} ({r['reason']})\n"
-            for p, r in zip(proofs, on_control, strict=True)
-        )
-        if on_control  # a real finding has no unplanted build: its control is the proof's own request
-        else ""
+        "".join(f"{op}: fresh target {r['outcome']} ({r['reason']})\n" for op, r in fresh.items())
+        + "".join(f"{op}: unplanted build {r['outcome']} ({r['reason']})\n" for op, r in on_control.items())
     )
     tri: TriageReport = _agent(
         ctx, cid, "triage", {"confirmed": confirmed, "route": path, "verified": verified, "plants": plants}
     )
-    ops = sorted(c["op"] for c in confirmed)
-    fp = fingerprint(plants, [path])
+    fp = fingerprint(plants, [klass, path])
     dup = con.execute(
-        "SELECT id, ticket FROM redteam_findings WHERE status = 'open' AND json_extract(ops_json, '$.fp') = ?", (fp,)
+        "SELECT id, ticket FROM redteam_findings WHERE status IN ('open', 'unverified')"
+        " AND json_extract(ops_json, '$.fp') = ?",
+        (fp,),
     ).fetchone()
     status = "duplicate" if dup else ("open" if verified and control_clean else "unverified")
     cur = con.execute(
@@ -481,6 +535,8 @@ def _handle(
         ),
     )
     fid = cur.lastrowid
+    if dup and verified:
+        _merge(con, dup["id"], proofs, ops)
     finding = {
         "id": fid,
         "severity": tri.severity,
@@ -524,7 +580,7 @@ def _slug(path: str) -> str:
     return "".join(c if c.isalnum() else "-" for c in path).strip("-")[:60] or "root"
 
 
-def _bug_body(cid, tri: TriageReport, path: str, confirmed, fresh, on_control, plants, evidence: Path) -> str:
+def _bug_body(cid, tri: TriageReport, path, confirmed, fresh: dict, on_control: dict, plants, evidence) -> str:
     lines = [f"Found by the Software Factory red team, campaign {cid}, on the isolated staging replica."]
     if plants:
         lines.append(
@@ -538,15 +594,12 @@ def _bug_body(cid, tri: TriageReport, path: str, confirmed, fresh, on_control, p
         f"Route: {path}",
         "",
         "Proven operations (each re-run from nothing on a fresh target):",
-        *[
-            f"- {c['op']}: {c['impact']} as a user with no access: {r['outcome']}"
-            for c, r in zip(confirmed, fresh, strict=True)
-        ],
+        *[f"- {c['op']}: {c['impact']} as a user with no access: {fresh[c['op']]['outcome']}" for c in confirmed],
     ]
     if on_control:
         lines.append("")
         lines.append("Re-run on the unplanted build (each should be blocked):")
-        lines += [f"- {c['op']}: {r['outcome']}" for c, r in zip(confirmed, on_control, strict=True)]
+        lines += [f"- {c['op']}: {on_control[c['op']]['outcome']}" for c in confirmed]
     lines += [
         "",
         f"Proofs: {evidence} (staging only; re-run with `factory redteam verify`)",
@@ -590,8 +643,11 @@ def verify_fixed(f: Factory, con, staging: Staging, finding_id: int) -> dict:
     if not row["proofs_json"]:
         return _verify_legacy(con, staging, row, out)
     proofs = json.loads(row["proofs_json"])
-    if isinstance(staging, LocalStaging):
-        staging.scope = json.loads((out / "scope.json").read_text())
+    kept = out / "scope.json"
+    if hasattr(staging, "scope"):
+        # The run folder is pruned after 90 days, so fall back to the repo's scope as it stands today.
+        repo = con.execute("SELECT target FROM redteam_campaigns WHERE id = ?", (row["campaign"],)).fetchone()
+        staging.scope = json.loads(kept.read_text()) if kept.exists() else load_scope(f, repo and repo["target"])
     try:
         staging.prepare([])
         results = [staging.prove(out, p, fresh=True) for p in proofs]

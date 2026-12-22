@@ -78,13 +78,28 @@ def test_a_route_that_checks_ownership_is_never_a_false_positive(urls, ops):
 
 def test_prerequisites_are_made_by_the_same_person_in_order(ops):
     setup = proofs(ops)["GET /api/tasks/{task_id}"]["setup"]
-    assert [(s["as"], s["use"]) for s in setup] == [
+    assert [(s["as"], s.get("use") or s["method"]) for s in setup] == [
         ("victim", "project"),
         ("victim", "task"),
+        ("victim", "GET"),  # the owner reads their own task first: the observation has to work before it can fail
         ("attacker", "project"),
         ("attacker", "task"),
     ]
     assert setup[1]["body"] == {"title": "T", "description": "{secret}"}  # the title the task needs is kept
+    assert setup[2]["expect"] == {"body_contains": "{secret}"}
+
+
+def test_a_write_proof_first_proves_the_owner_can_see_a_change(ops):
+    setup = proofs(ops)["PATCH /api/tasks/{task_id}"]["setup"]
+    assert [(s["as"], s.get("use") or s["method"]) for s in setup] == [
+        ("victim", "project"),
+        ("victim", "task"),
+        ("victim", "PATCH"),  # the owner changes their own task
+        ("victim", "GET"),  # and reads the change back, so a 200 that ignores the field cannot read as "refused"
+        ("attacker", "project"),
+        ("attacker", "task"),
+    ]
+    assert setup[2]["body"] == {"description": "{marker}"} and setup[3]["expect"] == {"body_contains": "{marker}"}
 
 
 def test_an_op_the_scope_cannot_set_up_is_skipped_not_guessed():

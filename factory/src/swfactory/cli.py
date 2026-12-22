@@ -899,12 +899,19 @@ def cmd_redteam(args) -> int:
             )
         return 0
     cid = time.strftime("rt-%Y%m%d-%H%M%S")
-    staging = rt.DockerStaging(f, orch.workspace, cid, rt.load_scope(f))
+    staging = rt.DockerStaging(f, orch.workspace, cid, rt.load_scope(f, getattr(args, "repo", None)))
     if args.rcmd == "verify":
         print(json.dumps(rt.verify_fixed(f, con, staging, args.finding), indent=2))
         return 0
     res = rt.run_campaign(
-        orch.ctx, orch.tracker, staging, args.plant or [], file=not args.no_file, notify=orch.notify, campaign=cid
+        orch.ctx,
+        orch.tracker,
+        staging,
+        args.plant or [],
+        file=not args.no_file,
+        notify=orch.notify,
+        campaign=cid,
+        repo=args.repo,
     )
     print(json.dumps(res, indent=2, default=str))
     return 0
@@ -1054,6 +1061,7 @@ def main(argv: list[str] | None = None) -> int:
     rr = rtsub.add_parser("run")
     rr.add_argument("--plant", action="append", help="a planted vulnerability from security/plants/ (exercise)")
     rr.add_argument("--no-file", action="store_true", help="don't file bugs in the tracker")
+    rr.add_argument("--repo", help="attack this repo, with its own rules in security/scopes/<repo>.yaml")
     rtsub.add_parser("verify").add_argument("finding", type=int)
     rtsub.add_parser("status")
     rt.set_defaults(fn=cmd_redteam)

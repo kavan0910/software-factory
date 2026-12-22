@@ -6,6 +6,7 @@
 And a real finding (no planted build to compare with) gets a control: its proof's own legitimate request.
 """
 
+import json
 from typing import Annotated
 
 import pytest
@@ -17,7 +18,7 @@ from test_phase7 import campaign, serve
 from swfactory.redteam import campaign as rt
 
 
-def target(*, read_task=False, write_task=False, read_project=False) -> FastAPI:
+def target(*, read_task=False, write_task=False, read_project=False, hide_field=False, ignore_writes=False) -> FastAPI:
     """A pilot-like API where each flag opens one route to anyone signed in."""
     app, api, bearer = FastAPI(), APIRouter(prefix="/api"), HTTPBearer()
     tokens, projects, tasks = {}, {}, {}
@@ -78,14 +79,15 @@ def target(*, read_task=False, write_task=False, read_project=False) -> FastAPI:
 
     @api.get("/tasks/{task_id}")
     def get_task(task_id: int, uid: int = Depends(me)):
-        return task(task_id, uid, read_task)
+        t = task(task_id, uid, read_task)
+        return {k: v for k, v in t.items() if k != "description"} if hide_field else t
 
     @api.patch("/tasks/{task_id}")
     def patch_task(task_id: int, body: Patch, uid: int = Depends(me)):
         t = task(task_id, uid, write_task)
-        if body.description is not None:
+        if body.description is not None and not ignore_writes:
             t["description"] = body.description
-        return t
+        return {k: v for k, v in t.items() if k != "description"} if hide_field else t
 
     app.include_router(api)
     return app
@@ -97,7 +99,17 @@ def urls():
         "write_only": serve(target(write_task=True)),
         "two_routes": serve(target(read_task=True, read_project=True)),
         "both": serve(target(read_task=True, write_task=True)),
+        "read_only": serve(target(read_task=True)),
+        # wide open, but the answer never carries the field a proof watches
+        "hidden": serve(target(read_task=True, write_task=True, hide_field=True)),
+        # answers 200 to anyone's change and quietly drops it
+        "ignored": serve(target(write_task=True, ignore_writes=True)),
     }
+
+
+def whys(con, campaign=None) -> dict:
+    rows = con.execute("SELECT detail FROM events WHERE kind = 'redteam_op_inconclusive'")
+    return {json.loads(r[0])["op"]: json.loads(r[0])["why"] for r in rows}
 
 
 def test_a_write_only_flaw_is_proven_and_filed(line, urls):
@@ -128,3 +140,54 @@ def test_a_retest_that_cannot_run_is_inconclusive_and_never_fixed(line, urls):
 def test_a_scope_for_another_repo_is_refused(line):
     with pytest.raises(ValueError, match="no scope for"):
         rt.load_scope(line.f, "billing-service")
+
+
+@pytest.mark.parametrize(
+    ("which", "unwatchable"),
+    [
+        ("hidden", ["GET /api/tasks/{task_id}", "PATCH /api/tasks/{task_id}"]),
+        ("ignored", ["PATCH /api/tasks/{task_id}"]),
+    ],
+    ids=["answer-omits-the-field", "change-is-ignored"],
+)
+def test_an_open_route_the_proof_cannot_watch_is_inconclusive_never_blocked(line, urls, which, unwatchable):
+    """The task route is wide open, but nothing the proof can see changes. That is not evidence of a working guard,
+    so it must not read as blocked: the owner's own attempt fails first, and the proof says it learned nothing."""
+    res = campaign(line, rt.LocalStaging(urls[which]), plants=(), file=False)
+    assert res["findings"] == []  # wide open, but nothing was proven: silence here is honest, "blocked" would not be
+    why = whys(line.con)
+    assert sorted(op for op in why if op in unwatchable) == sorted(unwatchable)
+    assert all("setup step" in why[op] for op in unwatchable)
+
+
+def test_a_retest_cannot_call_a_flaw_fixed_once_the_field_disappears(line, urls):
+    """A real regression trap: the flaw is open, someone renames the field, and the old proof can no longer watch it.
+    The finding stays open."""
+    [f] = campaign(line, rt.LocalStaging(urls["both"]), plants=())["findings"]
+    out = rt.verify_fixed(line.f, line.con, rt.LocalStaging(urls["hidden"]), f["id"])
+    assert out["outcome"] == "inconclusive" and out["status"] == "open"
+
+
+def test_a_second_campaign_adds_its_new_operation_to_the_open_finding(line, urls):
+    """The route's read flaw is found first, its write flaw later. The later proof is merged into the open finding,
+    so a retest re-runs both; it used to sit in a duplicate row that verify never read."""
+    [first] = campaign(line, rt.LocalStaging(urls["read_only"]), plants=(), file=False)["findings"]
+    assert first["ops"] == ["GET /api/tasks/{task_id}"]
+    [second] = campaign(line, rt.LocalStaging(urls["both"]), plants=(), file=False)["findings"]
+    assert second["duplicate_of"] == first["id"]
+    row = line.con.execute("SELECT ops_json, proofs_json FROM redteam_findings WHERE id = ?", (first["id"],)).fetchone()
+    assert json.loads(row["ops_json"])["ops"] == ["GET /api/tasks/{task_id}", "PATCH /api/tasks/{task_id}"]
+    assert {p["op"] for p in json.loads(row["proofs_json"])} == set(json.loads(row["ops_json"])["ops"])
+    re_run = rt.verify_fixed(line.f, line.con, rt.LocalStaging(urls["both"]), first["id"])
+    assert [r["op"] for r in re_run["results"]] == json.loads(row["ops_json"])["ops"]  # the retest covers both
+
+
+def test_a_retest_still_runs_after_the_run_folder_is_pruned(line, urls):
+    """Runs are pruned after 90 days. The proofs live in the database, so a retest falls back to the repo's scope as
+    it stands today rather than failing because a file is gone."""
+    import shutil
+
+    [f] = campaign(line, rt.LocalStaging(urls["both"]), plants=(), file=False)["findings"]
+    shutil.rmtree(line.con.execute("SELECT chain_dir FROM redteam_findings WHERE id = ?", (f["id"],)).fetchone()[0])
+    out = rt.verify_fixed(line.f, line.con, rt.LocalStaging(urls["both"]), f["id"])
+    assert out["outcome"] == "reproduced" and out["status"] == "open"

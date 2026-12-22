@@ -4,7 +4,9 @@
 repo: pilot-tasktracker
 target_pattern: "^http://app:8000$"      # the staging service on the campaign's internal network, nothing else
 openapi: /openapi.json                    # the pilot serves its API under /api
-allowed_methods: [GET, POST, PATCH]       # no DELETE/PUT: probes never destroy data, even their own
+# PUT is allowed because a proof replaces an object it created itself. DELETE and logout stay out until phase 2
+# gives them a proof shape that can observe the result; the guard allows only what a proof actually needs.
+allowed_methods: [GET, POST, PATCH, PUT]
 forbidden_paths: ["/api/auth/logout"]
 max_requests: 400                         # per phase
 max_rps: 20
