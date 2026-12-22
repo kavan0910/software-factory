@@ -50,8 +50,11 @@ def security_checks_line(s: dict) -> str:
     """Stored proofs re-run on the change: counts only, since a pull request may be public."""
     if s.get("error"):
         return f"not run ({s['error']})"
-    total = s["own"] + s["standing"]
+    alike = s.get("similar_routes", 0)
+    total = s["own"] + s["standing"] + alike
     text = f"{'FAIL' if s['blocked_the_change'] else 'pass'}: {s['passed']} of {total} known flaws stay closed"
+    if alike:
+        text += f" ({alike} of them tried on similar routes)"
     if s["advice"]:
         text += f"; {s['advice']} still open but not blocking"
     if s["could_not_run"]:

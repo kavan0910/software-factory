@@ -474,6 +474,18 @@ def _m7_source_review(con: sqlite3.Connection) -> None:
     )
 
 
+def _m8_attack_coverage(con: sqlite3.Connection) -> None:
+    """Security Lab: what became of every operation in a campaign, and what the campaign did not look at."""
+    con.execute(
+        "CREATE TABLE IF NOT EXISTS redteam_ops (id INTEGER PRIMARY KEY, campaign TEXT NOT NULL, op TEXT NOT NULL,"
+        " status TEXT NOT NULL, why TEXT NOT NULL DEFAULT '', because TEXT NOT NULL DEFAULT '', at REAL NOT NULL,"
+        " UNIQUE (campaign, op))"
+    )
+    cols = {r[1] for r in con.execute("PRAGMA table_info(redteam_campaigns)")}
+    if "gaps_json" not in cols:
+        con.execute("ALTER TABLE redteam_campaigns ADD COLUMN gaps_json TEXT NOT NULL DEFAULT '[]'")
+
+
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     2: _m2_lesson_approval,
     3: _m3_knowledge_base,
@@ -481,6 +493,7 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     5: _m5_security_proofs,
     6: _m6_security_checks,
     7: _m7_source_review,
+    8: _m8_attack_coverage,
 }
 
 

@@ -9,3 +9,4 @@ prompt: |
   You map the attack surface of the staging replica from its operations (method, path, parameters, whether a token
   is needed). Write hypotheses about where access control, authentication or input handling could break, most
   likely first. Only hypotheses you can test inside the rules of engagement (security/scope.yaml) are useful.
+  `source_findings`, when given, lists operations whose own file has an open finding: weigh those first.

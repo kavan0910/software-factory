@@ -12,6 +12,9 @@
    probes them and records every confirmed step as a re-runnable script (the kill chain, runs/redteam/<id>/).
 4. Re-verify: the chain is replayed on a fresh container (it must still work), and on the control build (it must
    fail there, which proves the finding is the target's, not the probe's).
+   Every operation keeps a row (surface.py): proven, blocked, or why nobody knows. Routes the source declares and
+   the API description leaves out are listed too, and operations served by a file with an open source finding go
+   first. With --scanners, nuclei and ZAP also look at the running copy (dast.py).
 5. Triage and file: the triage agent writes severity, impact, CWE and fix; a verified finding becomes a bug in the
    tracker (Critical when the chain reads and writes another user's data), with a macOS notification. A campaign
    with a plant is an exercise: its bug is filed but not assigned to the Factory Bot (the real code is fine).
@@ -22,7 +25,9 @@ from __future__ import annotations
 import hashlib
 import json
 import subprocess
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -32,9 +37,9 @@ import yaml
 from .. import db
 from ..config import Factory
 from ..harness import HarnessContext, run_agent
-from ..schemas import Edit, ExploitPlan, ReconReport, TriageReport
+from ..schemas import Edit, ReconReport, TriageReport
 from ..workspace import Workspace
-from . import generate, probes, steps
+from . import dast, generate, probes, steps, surface
 
 PROBES = Path(probes.__file__)
 STEPS = Path(steps.__file__)
@@ -70,6 +75,10 @@ class Staging(Protocol):
 
     def prepare_main(self) -> None: ...
 
+    def source(self) -> Path | None: ...
+
+    def scanner(self, out: Path, name: str) -> str: ...
+
     def recon(self, out: Path) -> dict: ...
 
     def attack(self, out: Path, campaign: str, plan: list[str]) -> dict: ...
@@ -79,6 +88,7 @@ class Staging(Protocol):
     def prove(self, out: Path, proof: dict, *, control: bool = False, fresh: bool = False) -> dict: ...
 
     spent: int
+    workers: int
 
     def teardown(self) -> None: ...
 
@@ -93,11 +103,12 @@ def _sh(*args: str, timeout: int = 900, check: bool = True) -> subprocess.Comple
     return p
 
 
-def _remaining(scope: dict, spent: int) -> dict | None:
+def _remaining(scope: dict, spent: int, workers: int = 1) -> dict | None:
     """The scope with what is left of the campaign's request budget, or None when it is spent. Each proof runs with
-    its own client, so without this the cap would quietly become per proof."""
-    left = scope.get("max_requests", 500) - spent
-    return None if left <= 0 else {**scope, "max_requests": left}
+    its own client, so without this the cap would quietly become per proof. Proofs that run at once share what is
+    left, and the rate limit, between them."""
+    left = (scope.get("max_requests", 500) - spent) // workers
+    return None if left <= 0 else {**scope, "max_requests": left, "max_rps": scope.get("max_rps", 20) / workers}
 
 
 SPENT = {"outcome": steps.INCONCLUSIVE, "reason": "the campaign's request budget is spent", "control_ok": False}
@@ -109,11 +120,12 @@ class DockerStaging:
     TOOLBOX = "factory-redteam-toolbox:0.1"
 
     def __init__(self, f: Factory, workspace: Workspace, campaign: str, scope: dict, tree: Path | None = None):
+        self.target_path: Path | None = None
         self.tree = tree  # attack this working tree (a ticket's change) instead of a checkout of main
         self.f, self.ws, self.c, self.scope = f, workspace, campaign, scope
         self.net = f"rt-{campaign}"
         self.app = f"rt-{campaign}-app"
-        self.spent = 0
+        self.spent, self.workers, self.lock = 0, 1, threading.Lock()
         self.images: dict[str, str] = {}
         self.keys: list[str] = []
 
@@ -127,6 +139,8 @@ class DockerStaging:
             key = f"redteam-{self.c}-{label}"
             path = self.ws.checkout(key, repo.url, repo.default_branch, branch=f"redteam/{self.c}-{label}")
             self.keys.append(key)
+        if label == "target":
+            self.target_path = path
         for p in plants:
             Workspace.apply(path, p.edits, [], True)  # the plant lives only in this throwaway worktree
         tag = f"factory-redteam-app:{self.c}-{label}"
@@ -244,6 +258,12 @@ class DockerStaging:
         if p.returncode != 0:
             raise RuntimeError(f"probes failed: {(p.stderr or p.stdout)[-1500:]}")
 
+    def source(self) -> Path | None:
+        return self.target_path
+
+    def scanner(self, out: Path, name: str) -> str:
+        return dast.in_docker(_sh, self.net, out, self.scope, name)
+
     def recon(self, out: Path) -> dict:
         self._probe(out, "--phase", "recon")
         return json.loads((out / "recon.json").read_text())
@@ -263,7 +283,7 @@ class DockerStaging:
             return {"outcome": steps.INCONCLUSIVE, "reason": "no unplanted control build", "control_ok": False}
         if control or fresh:
             self._start("control" if control else "target")  # a fresh container: nothing left from earlier runs
-        budget = _remaining(self.scope, self.spent)
+        budget = _remaining(self.scope, self.spent, self.workers)
         if budget is None:
             return dict(SPENT)
         name = f"proof-{hashlib.sha256(json.dumps(proof, sort_keys=True).encode()).hexdigest()[:12]}"
@@ -288,7 +308,8 @@ class DockerStaging:
         if p.returncode != 0 or not result.exists():
             return {"outcome": steps.INCONCLUSIVE, "reason": (p.stderr or p.stdout)[-500:], "control_ok": False}
         res = json.loads(result.read_text())
-        self.spent += res.get("requests", 0)
+        with self.lock:
+            self.spent += res.get("requests", 0)
         return res
 
     def teardown(self) -> None:
@@ -311,7 +332,8 @@ class LocalStaging:
     def __init__(self, target: str, control: str | None = None, on_prepare=None):
         self.target, self.control_url, self.on_prepare = target, control, on_prepare
         self.scope: dict = {}
-        self.spent = 0
+        self.spent, self.workers, self.lock = 0, 1, threading.Lock()
+        self.tree: Path | None = None  # its source, when the caller has it
 
     def prepare(self, plants: list[Plant]) -> None:
         if self.on_prepare:
@@ -319,6 +341,12 @@ class LocalStaging:
 
     def prepare_main(self) -> None:
         pass  # the caller gave main's URL as `control`
+
+    def source(self) -> Path | None:
+        return self.tree
+
+    def scanner(self, out: Path, name: str) -> str:
+        raise RuntimeError("a target given as a URL is not scanned")
 
     def recon(self, out: Path) -> dict:
         import httpx
@@ -347,12 +375,13 @@ class LocalStaging:
         url = self.control_url if control else self.target
         if url is None:
             return {"outcome": steps.INCONCLUSIVE, "reason": "no unplanted control target", "control_ok": False}
-        budget = _remaining(self.scope, self.spent)
+        budget = _remaining(self.scope, self.spent, self.workers)
         if budget is None:
             return dict(SPENT)
         with httpx.Client(base_url=url, timeout=10) as c:
             res = steps.run_proof(probes.Guard(c, budget), budget, proof)
-        self.spent += res.get("requests", 0)
+        with self.lock:
+            self.spent += res.get("requests", 0)
         return res
 
     def teardown(self) -> None:
@@ -376,6 +405,7 @@ def run_campaign(
     notify=None,
     campaign: str | None = None,
     repo: str | None = None,
+    scanners: bool = False,
 ) -> dict:
     f, con = ctx.factory, ctx.con
     scope = load_scope(f, repo)
@@ -397,33 +427,42 @@ def run_campaign(
         staging.prepare(loaded)
         rec = staging.recon(out)
         ops = rec["operations"]
-        report: ReconReport = _agent(ctx, cid, "recon", {"operations": ops, "scope": _rules(scope)})
-        plan_out: ExploitPlan = _agent(
-            ctx,
-            cid,
-            "exploit",
-            {
-                "hypotheses": [h.model_dump() for h in report.hypotheses],
-                "allowed_methods": scope["allowed_methods"],
-                "scope": _rules(scope),
-            },
-        )
+        where, missing = _declared(staging, ops)
+        surface.start(con, cid, ops, missing, scope, time.time())
+        hints = surface.suspects(con, scope["repo"], where)
+        asked = {"operations": ops, "scope": _rules(scope)}
+        if hints:
+            asked["source_findings"] = hints
+        report: ReconReport = _agent(ctx, cid, "recon", asked)
+        attackers = f.spec.security.attackers
+        chosen = _plan(ctx, cid, [h.model_dump() for h in report.hypotheses], scope, attackers)
         known = {f"{o['method']} {o['path']}": o for o in ops}
-        plan = [op for op in plan_out.probe_ops if op in known and op.split()[0] in scope["allowed_methods"]]
-        dropped = sorted(set(plan_out.probe_ops) - set(plan))
+        # What the source findings point at is attacked first, whether or not an agent chose it.
+        wanted = list(dict.fromkeys([*hints, *chosen]))
+        plan = [op for op in wanted if op in known and op.split()[0] in scope["allowed_methods"]]
+        dropped = sorted(set(chosen) - set(plan))
         if dropped:
             db.event(con, None, "redteam_plan_dropped", time.time(), campaign=cid, ops=dropped)
         staging.spent = rec["requests"]  # recon and the proofs share one campaign budget
         t0, first, proven = time.time(), None, {}
         tally = {steps.REPRODUCED: 0, steps.BLOCKED: 0, steps.INCONCLUSIVE: 0, "skipped": 0}
+        proofs = {}
         for op in plan:
-            proof = generate.access_control_proof(known[op], scope)
-            if proof is None:  # phase 1 proves reads and changes by id; other shapes come with the attack packs
+            proofs[op] = generate.access_control_proof(known[op], scope)
+            because = "; ".join(hints.get(op, []))[:300]
+            if proofs[op] is None:  # phase 1 proves reads and changes by id; there is no proof for other shapes
                 tally["skipped"] += 1
                 db.event(con, None, "redteam_op_skipped", time.time(), campaign=cid, op=op)
-                continue
-            res = staging.prove(out, proof)
+                surface.note(con, cid, op, surface.SKIPPED, time.time(), "no proof exists for this shape", because)
+            else:
+                surface.note(con, cid, op, surface.QUEUED, time.time(), because=because)
+
+        def testing(op: str) -> None:
+            surface.note(con, cid, op, surface.TESTING, time.time())
+
+        for op, proof, res in _attack(staging, out, {k: p for k, p in proofs.items() if p}, attackers, testing):
             tally[res["outcome"]] += 1
+            surface.note(con, cid, op, res["outcome"], time.time(), res["reason"])
             if res["outcome"] == steps.REPRODUCED:
                 first = first if first is not None else round(time.time() - t0, 2)
                 proven.setdefault((proof["class"], known[op]["path"]), []).append((proof, res))
@@ -440,7 +479,13 @@ def run_campaign(
             skipped=tally["skipped"],
             requests=staging.spent,
             first_compromise_s=first,
+            undocumented=len(missing),
         )
+        gaps = [] if scanners else ["nuclei and ZAP were not run"]
+        if scanners and not plants:  # a drill's flaw is planted: what is found there says nothing about the repo
+            gaps = dast.run(con, scope["repo"], lambda name: staging.scanner(out, name), started)
+        summary["gaps"] = gaps
+        con.execute("UPDATE redteam_campaigns SET gaps_json = ? WHERE id = ?", (json.dumps(gaps), cid))
         for (klass, path), group in sorted(proven.items()):
             summary["findings"].append(
                 _handle(ctx, tracker, staging, out, cid, plants, loaded, klass, path, group, file=file, notify=notify)
@@ -461,6 +506,53 @@ def run_campaign(
     (out / "summary.json").write_text(json.dumps(summary, indent=2, default=str))
     db.event(con, None, "redteam_done", time.time(), campaign=cid, findings=len(summary["findings"]))
     return summary
+
+
+def _declared(staging: Staging, ops: list[dict]) -> tuple[dict[str, str], list[dict]]:
+    """Which file serves each operation, and the routes the API description leaves out. Nothing, without the source."""
+    tree = staging.source()
+    if tree is None:
+        return {}, []
+    files = subprocess.run(["git", "ls-files", "-z"], cwd=tree, check=True, capture_output=True, text=True).stdout
+    return surface.join(ops, surface.routes(tree, [n for n in files.split("\0") if n and (tree / n).is_file()]))
+
+
+def _plan(ctx: HarnessContext, cid: str, hypotheses: list[dict], scope: dict, attackers: int) -> list[str]:
+    """The operations to attack. Several attackers each plan a share of the same map, at the same time."""
+
+    def ask(c: HarnessContext, key: str, share: list[dict]) -> list[str]:
+        inputs = {"hypotheses": share, "allowed_methods": scope["allowed_methods"], "scope": _rules(scope)}
+        return _agent(c, key, "exploit", inputs).probe_ops
+
+    shares = [s for i in range(attackers) if (s := hypotheses[i::attackers])]
+    file = ctx.con.execute("PRAGMA database_list").fetchone()["file"]  # the campaign's own; "" when in memory
+    if len(shares) < 2 or not file:
+        return ask(ctx, cid, hypotheses)
+
+    def one(i: int, share: list[dict]) -> list[str]:
+        own = db.connect(file)  # a connection is not shared by threads
+        try:
+            return ask(HarnessContext(ctx.factory, own, ctx.harness, ctx.clock), f"{cid}-a{i + 1}", share)
+        finally:
+            own.close()
+
+    with ThreadPoolExecutor(len(shares)) as pool:
+        return [op for ops in pool.map(one, range(len(shares)), shares) for op in ops]
+
+
+def _attack(staging: Staging, out: Path, proofs: dict[str, dict], attackers: int, testing):
+    """Run every proof, `attackers` at a time, and yield (operation, proof, result). Each proof has its own accounts
+    and records, so they do not disturb each other; the database is only written by the caller's thread."""
+    todo = list(proofs.items())
+    with ThreadPoolExecutor(attackers) as pool:
+        for i in range(0, len(todo), attackers):
+            batch = todo[i : i + attackers]
+            for op, _ in batch:
+                testing(op)
+            staging.workers = len(batch)
+            results = list(pool.map(lambda x: staging.prove(out, x[1]), batch))
+            staging.workers = 1
+            yield from ((op, proof, res) for (op, proof), res in zip(batch, results, strict=True))
 
 
 def _rules(scope: dict) -> dict:
