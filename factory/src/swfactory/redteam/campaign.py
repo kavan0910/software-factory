@@ -37,6 +37,7 @@ import yaml
 from .. import db
 from ..config import Factory
 from ..harness import HarnessContext, run_agent
+from ..lessons import Lessons
 from ..schemas import Edit, ReconReport, TriageReport
 from ..workspace import Workspace
 from . import dast, generate, probes, steps, surface
@@ -773,6 +774,8 @@ def verify_fixed(f: Factory, con, staging: Staging, finding_id: int) -> dict:
             "UPDATE redteam_findings SET status = 'fixed', fixed_at = COALESCE(fixed_at, ?) WHERE id = ?",
             (now, finding_id),
         )
+        if row["status"] != "fixed":
+            _learn(f, con, row, now)
     else:
         outcome, status = "inconclusive", row["status"]
     db.event(con, row["ticket"], "redteam_verified", now, finding=finding_id, outcome=outcome)
@@ -786,6 +789,31 @@ def verify_fixed(f: Factory, con, staging: Staging, finding_id: int) -> dict:
             for p, r in zip(proofs, results, strict=True)
         ],
     }
+
+
+def _learn(f: Factory, con, row, now: float) -> None:
+    """A real flaw that was fixed becomes a lesson for the repo: pending, so a person decides whether it is served.
+    It names the kind of check that was missing, never how the flaw was proven."""
+    c = con.execute("SELECT target, plants FROM redteam_campaigns WHERE id = ?", (row["campaign"],)).fetchone()
+    if c is None or c["plants"]:
+        return
+    kind = _family_name(json.loads(row["ops_json"]).get("route", ""))
+    text = (
+        f"Every operation that takes the id of {kind} must check that the caller has access to that record, and test "
+        f"it with a user who has none. {row['cwe'] or 'This'} was found and fixed here once."
+    )
+    lid, created = Lessons(con, f.spec.lessons).add(
+        text, "implement", now, repo=c["target"], source_ticket=row["ticket"], why=f"security finding {row['id']}"
+    )
+    if created:
+        db.event(con, row["ticket"], "security_lesson", now, lesson=lid, finding=row["id"])
+
+
+def _family_name(route: str) -> str:
+    """/api/tasks/{task_id}/comments -> "a tasks record": what the id in a route names."""
+    parts = [p for p in route.split("/") if p]
+    named = [a for a, b in zip(parts, parts[1:], strict=False) if b.startswith("{")]
+    return f"a {named[-1]} record" if named else "a record"
 
 
 def _verify_legacy(con, staging: Staging, row, out: Path) -> dict:

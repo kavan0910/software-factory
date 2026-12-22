@@ -11,6 +11,7 @@ import sqlite3
 import time
 from pathlib import Path
 
+from .. import db
 from .base import Comment, Issue
 
 SCHEMA = """
@@ -43,9 +44,14 @@ class LocalTracker:
         path = Path(path)
         if str(path) != ":memory:":
             path.parent.mkdir(parents=True, exist_ok=True)
-        self.con = sqlite3.connect(str(path), isolation_level=None, check_same_thread=False)
-        self.con.row_factory = sqlite3.Row
-        self.con.execute("PRAGMA busy_timeout = 10000")
+
+        def open_() -> sqlite3.Connection:
+            con = sqlite3.connect(str(path), isolation_level=None, check_same_thread=False)
+            con.row_factory = sqlite3.Row
+            con.execute("PRAGMA busy_timeout = 10000")
+            return con
+
+        self.con = open_() if str(path) == ":memory:" else db.PerThread(open_)  # the console calls it from many threads
         self.con.executescript(SCHEMA)
         cols = {r[1] for r in self.con.execute("PRAGMA table_info(issues)")}
         if "created" not in cols:  # trackers made before Phase 3

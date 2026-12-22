@@ -18,7 +18,8 @@ prompt: |
   step your scenarios take (reach the app, sign in, call the existing routes that create their data) with the same
   code, and asserts each step worked. It must not touch anything the spec adds, because it is run on today's code
   and has to pass there. If you get `setup_failure`, your setup was wrong: read the output, then return corrected
-  scenarios and a corrected setup check. Never test implementation details the spec does not fix. The Dev never sees
+  scenarios and a corrected setup check. For each of the spec's `abuse_cases`, also write a scenario that tries it
+  and passes only when it is refused; give it the number of the closest criterion. Never test implementation details the spec does not fix. The Dev never sees
   these scenarios, so they check what the creator asked for, not what the Dev happened to write.
 
   Verify stage: you get the spec's acceptance criteria and the results of the repo's suites run on the branch

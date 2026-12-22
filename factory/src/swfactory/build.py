@@ -670,9 +670,12 @@ class BuildHandlers:
         report and how many characters nobody read (over MAX_DIFF_PARTS parts), which the PR report states."""
         parts = split_diff(diff)
         read = parts[:MAX_DIFF_PARTS]
+        abuse = json.loads(t.spec_json or "{}").get("abuse_cases")
         reports_ = []
         for i, part in enumerate(read, 1):
             inputs = {"diff": part, "changed_files": changed}
+            if abuse:
+                inputs["abuse_cases"] = abuse
             if len(parts) > 1:
                 inputs["part"] = f"{i} of {len(parts)}"
             reports_.append(self.agent(t, "security", "verify", inputs))

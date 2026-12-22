@@ -16,7 +16,7 @@ import json
 import time
 from pathlib import Path
 
-from . import db
+from . import db, security_view
 from . import metrics as M
 from .config import CharterSpec, ObjectiveSpec
 from .harness import run_agent
@@ -133,6 +133,13 @@ class CharterHandlers:
                 }
                 for i in issues[:10]
             ]
+        elif o.kind == "security":
+            res.update(security_view.goal(self.con, ch.repo, o.severity))
+            project = ch.scope.project or self.f.spec.tracker.projects[0]
+            public = getattr(self.tracker, "public", None)
+            if res["evidence"] and public and public(project):
+                res["evidence"] = []  # the flaws are not fixed yet: a public ticket would tell everyone
+                db.event(self.con, None, "charter_kept_private", self.clock(), charter=ch.name, open=res["value"])
         elif o.kind == "command":
             repo = self.f.spec.repos[ch.repo]
             name = f"charter-{ch.name}"
@@ -230,7 +237,8 @@ class CharterHandlers:
         ]
         wiki = (d / "wiki.md").read_text()[-3000:] if (d / "wiki.md").exists() else ""
         filed, dropped, cost = [], [], 0.0
-        unmet = {o["id"] for o in objectives if not o["met"]}
+        # A security goal with nothing left to file (every flaw has its ticket) needs no model call.
+        unmet = {o["id"] for o in objectives if not o["met"] and (o["evidence"] or o["kind"] != "security")}
         if unmet:  # nothing to do when every objective is met: no model call, no spend
             out, usage = run_agent(
                 self.ctx,
@@ -256,7 +264,8 @@ class CharterHandlers:
             filed, dropped = self._file(ch, actions, unmet, open_tickets)
             note = actions.wiki
         else:
-            note = "Every objective is met."
+            waiting = any(not o["met"] for o in objectives)
+            note = "Nothing new to file: open flaws have their tickets." if waiting else "Every objective is met."
         met = sum(o["met"] for o in objectives)
         self.con.execute(
             "UPDATE charters SET last_beat_at = ?, beats = beats + 1, objectives_json = ? WHERE name = ?",
@@ -343,6 +352,7 @@ class CharterHandlers:
                 (ch.name, issue.key, tk.objective, tk.signal, self.clock()),
             )
             db.set_control(self.con, f"source:{issue.key}", f"charter:{ch.name}")
+            security_view.filed_by_goal(self.con, tk.signal, issue.key)
             db.event(
                 self.con,
                 issue.key,

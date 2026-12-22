@@ -234,11 +234,13 @@ class HookSpec(Strict):
 
 class ObjectiveSpec(Strict):
     """A machine-checkable objective. sentry: unresolved issues matching `query` <= target. command: exits 0 in a
-    fresh checkout of the repo's main. metric: a dotted path in `factory metrics` compared with target by `op`."""
+    fresh checkout of the repo's main. security: open flaws of `severity` or worse <= target. metric: a dotted path in
+    `factory metrics` compared with target by `op`."""
 
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,39}$")
     desc: str
-    kind: Literal["sentry", "command", "metric"]
+    kind: Literal["sentry", "command", "metric", "security"]
+    severity: Literal["critical", "high", "medium", "low"] = "high"
     query: str = "is:unresolved"
     run: str = ""
     metric: str = ""
