@@ -146,6 +146,12 @@ class ClaudeCliHarness:
             "--tools",
             "",  # no built-in tools: the agent answers once with JSON; commands run in the sandbox, not here
             "--no-session-persistence",
+            # Nothing of the operator's own setup (CLAUDE.md, plugins, skills, MCP servers): it is not the agent's
+            # business, and it made every call about 15,000 tokens longer.
+            "--setting-sources",
+            "",
+            "--strict-mcp-config",
+            "--disable-slash-commands",
             "--max-budget-usd",
             f"{self.max_call_usd:g}",
         ]
