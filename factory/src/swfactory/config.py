@@ -484,6 +484,14 @@ class VerifySpec(Strict):
     perf: bool = True
 
 
+class SecuritySpec(Strict):
+    """Stored proofs of known flaws, re-run on every change (redteam/retest.py). `block`: the severities at which a
+    flaw the change brings back stops it; anything below is advice."""
+
+    enabled: bool = False
+    block: list[Literal["critical", "high", "medium", "low"]] = ["critical", "high"]
+
+
 class FactorySpec(Strict):
     name: str
     version: str
@@ -504,6 +512,7 @@ class FactorySpec(Strict):
     paths: PathsSpec
     runner: RunnerSpec = RunnerSpec()
     verify: VerifySpec = VerifySpec()
+    security: SecuritySpec = SecuritySpec()
     repos: dict[str, RepoSpec]
     # GitHub login -> tracker user id, so a PR comment can be matched to the ticket's creator (SEC-3). Without an
     # entry, only a writer on the repo may send `/factory fix this`.

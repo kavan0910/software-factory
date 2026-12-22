@@ -443,11 +443,22 @@ def _m5_security_proofs(con: sqlite3.Connection) -> None:
         con.execute("ALTER TABLE redteam_findings ADD COLUMN proofs_json TEXT")
 
 
+def _m6_security_checks(con: sqlite3.Connection) -> None:
+    """Security Lab: every time a stored proof was re-run on a ticket's change, and what was decided."""
+    con.execute(
+        "CREATE TABLE IF NOT EXISTS security_checks (id INTEGER PRIMARY KEY, ticket TEXT NOT NULL, repo TEXT NOT NULL,"
+        " finding INTEGER NOT NULL, op TEXT NOT NULL, kind TEXT NOT NULL, outcome TEXT NOT NULL, main_outcome TEXT,"
+        " verdict TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', at REAL NOT NULL)"
+    )
+    con.execute("CREATE INDEX IF NOT EXISTS security_checks_ticket ON security_checks (ticket)")
+
+
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     2: _m2_lesson_approval,
     3: _m3_knowledge_base,
     4: _m4_projects,
     5: _m5_security_proofs,
+    6: _m6_security_checks,
 }
 
 

@@ -127,6 +127,7 @@ class TicketFlags(TypedDict, total=False):
     rework: int
     rolled_back: bool
     scored_merged: bool
+    security_closed: bool  # this ticket's own finding is proven gone from main (or it has none)
     sealed: Any
     sensitive: Any
     show_full: list[str]
