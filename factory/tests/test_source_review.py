@@ -132,6 +132,35 @@ def test_a_reply_that_cannot_be_used_is_a_gap_and_clears_nothing(line, tree):
     assert len(sr.findings(line.con)) == 1  # nobody looked, so it is not gone
 
 
+def test_a_long_defence_is_cut_and_the_finding_is_still_judged(line, tree):
+    long = {("source-defend", "source-defend"): lambda c: {"case": "The route is public. " * 200}}
+    assert scan(line, tree, flaw(), script=long)["gaps"][0].startswith("gitleaks")  # no part was lost
+    [judged] = [c for c in line.harness.calls if c.role == "source-judge"]
+    assert len(judged.inputs["defence"]) == 2500
+    assert [f["status"] for f in sr.findings(line.con)] == ["open"]
+
+
+@pytest.mark.parametrize("role", ["source-defend", "source-judge"])
+def test_a_finding_nobody_could_judge_is_kept_for_a_person(line, tree, role):
+    res = scan(line, tree, flaw(), script={(role, role): lambda c: {"nonsense": 1}})
+    [f] = sr.findings(line.con)
+    assert f["status"] == "unsure" and "Not judged" in f["note"] and res["parts_read"] == res["parts"]
+
+
+def test_a_rerun_on_the_same_commit_reads_only_the_parts_that_failed(line, tree):
+    def broken(call):
+        return {"nonsense": 1} if call.inputs["part"].startswith("db.py ") else {"findings": []}
+
+    first = scan(line, tree, script={("source-review", "source-review"): broken})
+    assert first["parts_read"] == first["parts"] - 1
+    line.harness.calls.clear()
+    second = scan(line, tree)
+    assert second["scan"] == first["scan"] and second["parts_read"] == second["parts"]
+    assert [c.inputs["part"][:6] for c in line.harness.calls] == ["db.py "]
+    assert not any("not reviewed" in g for g in second["gaps"])
+    assert not scan(line, tree)["resumed"]  # nothing left over: a new scan
+
+
 REPORTS = {
     "gitleaks": [{"RuleID": "aws-key", "Description": "AWS key", "File": "/src/app.py",
                   "StartLine": 2, "Secret": "AKIAREAL"}],
