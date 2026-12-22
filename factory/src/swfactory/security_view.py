@@ -40,7 +40,8 @@ def view(f, con, now: float) -> dict:
 
 
 def attacks(con) -> list[dict]:
-    """Flaws proven by the red team. Drills are marked: their flaw was planted, and the repo never had it."""
+    """What the red team reported. `proven`: the attack worked again when repeated, and not on a build that should be
+    safe. Drills are marked: their flaw was planted, and the repo never had it."""
     out = []
     for r in con.execute(
         "SELECT f.*, c.plants, c.target FROM redteam_findings f JOIN redteam_campaigns c ON c.id = f.campaign"
@@ -48,7 +49,9 @@ def attacks(con) -> list[dict]:
     ):
         keep = ("id", "title", "severity", "cwe", "impact", "status", "ticket", "found_at", "fixed_at", "campaign")
         ops = json.loads(r["ops_json"]).get("ops", [])
-        out.append({**{k: r[k] for k in keep}, "repo": r["target"], "ops": ops, "drill": bool(r["plants"])})
+        proven = r["status"] in ("open", "regressed", "fixed")
+        about = {"repo": r["target"], "ops": ops, "drill": bool(r["plants"]), "proven": proven}
+        out.append({**{k: r[k] for k in keep}, **about})
     return out
 
 

@@ -10,7 +10,7 @@ type Repo = {
 };
 type Attack = {
   id: number; title: string; severity: Severity; cwe: string; impact: string; status: string; ticket: string | null;
-  found_at: number; fixed_at: number | null; repo: string; ops: string[]; drill: boolean;
+  found_at: number; fixed_at: number | null; repo: string; ops: string[]; drill: boolean; proven: boolean;
 };
 type Source = {
   id: number; repo: string; source: string; severity: Severity; cwe: string; title: string; file: string; line: number | null;
@@ -42,7 +42,8 @@ export function Security({ version, go, toast }: { version?: string; go: Go; toa
   if (error && !data) return <><PageHead title="Security" /><Failed what="the security findings" error={error} retry={reload} /></>;
   if (!data) return <><PageHead title="Security" /><div className="card" aria-busy="true"><Skeleton lines={6} /></div></>;
 
-  const proven = data.attacks.filter((a) => !a.drill && a.status !== "fixed");
+  const attacks = data.attacks.filter((a) => !a.drill && a.status !== "fixed");
+  const proven = attacks.filter((a) => a.proven), unproven = attacks.filter((a) => !a.proven);
   const open = proven.length + data.source.length;
   const waiting = data.scanning || data.scan_wanted;
   const scanned = data.repos.every((r) => r.status === "done" && !r.gaps?.length);
@@ -57,14 +58,14 @@ export function Security({ version, go, toast }: { version?: string; go: Go; toa
   };
   return (
     <>
-      <PageHead title={open ? count(open, "open finding") : scanned ? "No open findings" : data.repos.every((r) => r.status === "never scanned") ? "Not scanned yet" : "Nothing found in what was scanned"}
+      <PageHead title={open ? count(open, "open finding") : unproven.length ? "Nothing proven, but something to look at" : scanned ? "No open findings" : data.repos.every((r) => r.status === "never scanned") ? "Not scanned yet" : "Nothing found in what was scanned"}
         sub={data.scan_every_h ? `Scanned every ${data.scan_every_h} hours` : "Scanned when you ask"}>
         <button className="btn primary" disabled={waiting} onClick={ask}>{data.scanning ? "Scanning" : data.scan_wanted ? "Scan asked for" : "Scan now"}</button>
       </PageHead>
       <Tabs id="se" label="Security sections" value={tab} onChange={setTab} options={[
         { id: "open", label: "Findings", count: open || undefined }, { id: "checks", label: "Checks on changes", count: data.checks.length || undefined }, { id: "score", label: "Scoreboard" }]} />
       <TabPanel id="se" tab={tab}>
-        {tab === "open" && <Findings data={data} proven={proven} go={go} toast={toast} reload={reload} />}
+        {tab === "open" && <Findings data={data} proven={proven} unproven={unproven} go={go} toast={toast} reload={reload} />}
         {tab === "checks" && <Checks data={data} go={go} />}
         {tab === "score" && <Scoreboard b={data.scoreboard} />}
       </TabPanel>
@@ -72,7 +73,7 @@ export function Security({ version, go, toast }: { version?: string; go: Go; toa
   );
 }
 
-function Findings({ data, proven, go, toast, reload }: { data: Data; proven: Attack[]; go: Go; toast: Toast; reload: () => void }) {
+function Findings({ data, proven, unproven, go, toast, reload }: { data: Data; proven: Attack[]; unproven: Attack[]; go: Go; toast: Toast; reload: () => void }) {
   const [dismissing, setDismissing] = useState<Source | null>(null);
   const [busy, setBusy] = useState(false);
   const act = async (fn: () => Promise<string>) => {
@@ -89,21 +90,8 @@ function Findings({ data, proven, go, toast, reload }: { data: Data; proven: Att
   return (
     <div className="stack findings">
       <Coverage repos={data.repos} />
-      {proven.length > 0 && (
-        <section className="card">
-          <h2>Proven by attack</h2>
-          <ul className="rows">
-            {proven.map((a) => (
-              <li key={a.id}><More label={<><span className={`tag sev-${a.severity}`}>{cap(a.severity)}</span><b className="grow cut">{a.title}</b>{a.ticket && <Plate k={a.ticket} />}</>}>
-                <p>{a.impact}</p>
-                <ul className="plain">{a.ops.map((o) => <li key={o}><code>{o}</code></li>)}</ul>
-                <p className="faint">{a.repo}, found {ago(a.found_at)}{a.status === "regressed" ? ". It was fixed before and is back." : a.status === "unverified" ? ". It did not hold up when repeated." : ""}</p>
-                {a.ticket && <button className="btn small" onClick={() => go("runs", a.ticket!)}>Open {a.ticket}</button>}
-              </More></li>
-            ))}
-          </ul>
-        </section>
-      )}
+      <Attacks title="Proven by attack" rows={proven} go={go} />
+      <Attacks title="Reported, not proven" rows={unproven} go={go} />
       {data.source.length > 0 && (
         <section className="card">
           <h2>Found in the source</h2>
@@ -135,6 +123,25 @@ function Findings({ data, proven, go, toast, reload }: { data: Data; proven: Att
         </form>
       </Dialog>
     </div>
+  );
+}
+
+function Attacks({ title, rows, go }: { title: string; rows: Attack[]; go: Go }) {
+  if (!rows.length) return null;
+  return (
+    <section className="card">
+      <h2>{title}</h2>
+      <ul className="rows">
+        {rows.map((a) => (
+          <li key={a.id}><More label={<><span className={`tag${a.proven ? ` sev-${a.severity}` : ""}`}>{cap(a.severity)}</span><b className="grow cut">{a.title}</b>{a.ticket && <Plate k={a.ticket} />}</>}>
+            <p>{a.impact}</p>
+            <ul className="plain">{a.ops.map((o) => <li key={o}><code>{o}</code></li>)}</ul>
+            <p className="faint">{a.repo}, found {ago(a.found_at)}{a.status === "regressed" ? ". It was fixed before and is back." : a.proven ? "" : ". The attack did not hold up when it was checked again."}</p>
+            {a.ticket && <button className="btn small" onClick={() => go("runs", a.ticket!)}>Open {a.ticket}</button>}
+          </More></li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -181,7 +188,7 @@ function Scoreboard({ b }: { b: Board }) {
     <div className="stack">
       <dl className="fig-stats">
         <Stat label="Planted flaws caught" value={b.drills ? <>{pct(b.detection_rate)}<small>of {count(b.drills, "drill")}</small></> : "–"} />
-        <Stat label="Changes stopped" value={total ? <>{b.checks.block}<small>of {count(total, "check")}</small></> : "–"} />
+        <Stat label="Checks that stopped a change" value={total ? <>{b.checks.block}<small>of {count(total, "check")}</small></> : "–"} />
         <Stat label="Checks that could not run" value={total ? b.checks.infra : "–"} />
         <Stat label="Real flaws fixed" value={<>{b.real_flaws_fixed}{b.avg_days_to_fix !== null && <small>in {b.avg_days_to_fix} days on average</small>}</>} />
       </dl>
