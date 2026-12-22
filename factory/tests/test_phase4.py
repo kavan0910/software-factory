@@ -221,6 +221,9 @@ def test_claude_cli_harness_behind_the_same_interface(line, tmp_path):
     assert args[0] == "-p" and args[args.index("--model") + 1] == "claude-sonnet-5-5"
     assert args[args.index("--output-format") + 1] == "json" and args[args.index("--tools") + 1] == ""
     assert "--no-session-persistence" in args and "--max-budget-usd" in args and "--system-prompt" in args
+    # nothing of the operator's own setup reaches the agent
+    assert args[args.index("--setting-sources") + 1] == "" and "--strict-mcp-config" in args
+    assert "--disable-slash-commands" in args
     row = line.con.execute("SELECT harness, cost_usd FROM runs WHERE ticket = 'CLI-1'").fetchone()
     assert tuple(row) == ("claude-cli", 0.0042)
     assert os.access(stub, os.X_OK)

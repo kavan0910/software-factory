@@ -286,9 +286,17 @@ def _close_gone(con, scan: int, repo: str, source: str) -> int:
 
 
 def _start(con, repo: str, sha: str, now: float) -> tuple[int, bool]:
-    """A paused review of the same commit goes on; anything else starts new."""
+    """A review of the same commit that paused, or left parts unread, goes on; anything else starts new."""
     row = con.execute("SELECT * FROM source_scans WHERE repo = ? ORDER BY id DESC LIMIT 1", (repo,)).fetchone()
-    if row and row["status"] == "paused" and row["sha"] == sha:
+    if row and row["sha"] == sha and row["status"] in ("paused", "done"):
+        again = con.execute(
+            "UPDATE source_parts SET status = 'todo' WHERE scan = ? AND status = 'failed'", (row["id"],)
+        )
+        if row["status"] == "done" and not again.rowcount:
+            row = None
+    else:
+        row = None
+    if row:
         con.execute("UPDATE source_scans SET status = 'running' WHERE id = ?", (row["id"],))
         return row["id"], True
     cur = con.execute(
@@ -401,7 +409,9 @@ def _review(ctx: HarnessContext, sid: int, repo: str, tree: Path, max_usd: float
         con.execute("UPDATE source_parts SET status = ?, why = ? WHERE id = ?", (status, why, row["id"]))
     failed = con.execute("SELECT count(*) FROM source_parts WHERE scan = ? AND status = 'failed'", (sid,)).fetchone()[0]
     if failed:
-        gaps.append(f"{failed} parts of the source were not reviewed: the model's answer could not be used")
+        gaps.append(
+            f"{failed} parts of the source were not reviewed: the model's answer could not be used. Scan again to retry"
+        )
     else:
         _close_gone(con, sid, repo, "review")
     return True
@@ -432,10 +442,14 @@ def _review_part(ctx, sid: int, repo: str, tree: Path, part: dict, overview: str
         if _known(con, sid, repo, found):
             continue
         case = {"finding": found, "files": {part["file"]: _around(text, line), **related(tree, part["file"], files)}}
-        defence = ask("source-defend", case)
-        verdict = ask("source-judge", {**case, "defence": defence.case})
-        found["note"] = verdict.reason
-        status = {"confirmed": "open", "unsure": "unsure", "rejected": "rejected"}[verdict.verdict]
+        try:
+            defence = ask("source-defend", case)
+            verdict = ask("source-judge", {**case, "defence": defence.case})
+        except AgentOutputInvalid:  # reported but not judged: a person decides, it is never dropped
+            found["note"], status = "Not judged: the model's answer could not be used.", "unsure"
+        else:
+            found["note"] = verdict.reason
+            status = {"confirmed": "open", "unsure": "unsure", "rejected": "rejected"}[verdict.verdict]
         _save(con, sid, repo, "review", found, status, time.time())
 
 

@@ -4,9 +4,9 @@ fresh context, so its cost is bounded. The schema name is what agents/*.yaml lis
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 
 class Out(BaseModel):
@@ -213,13 +213,18 @@ class TriageReport(Out):
     fix: str = Field(max_length=600)
 
 
+def _clip(n: int):
+    """An explanation that runs long is cut, not refused: refusing the reply would lose the finding it is about."""
+    return BeforeValidator(lambda v: v[: n - 1] + "…" if isinstance(v, str) and len(v) > n else v)
+
+
 class SourceFinding(Out):
     severity: Literal["critical", "high", "medium", "low"]
     cwe: str = Field(pattern=r"^CWE-\d{1,5}$")
     title: str = Field(min_length=10, max_length=160)
     quote: str = Field(min_length=8, max_length=600, description="The lines at fault, copied exactly from the file")
-    why: str = Field(max_length=600)
-    fix: str = Field(default="", max_length=600)
+    why: Annotated[str, _clip(600)] = Field(max_length=600)
+    fix: Annotated[str, _clip(600)] = Field(default="", max_length=600)
 
 
 class SourceReport(Out):
@@ -231,14 +236,14 @@ class SourceReport(Out):
 class SourceDefence(Out):
     """Source review: the case that a reported flaw is not one."""
 
-    case: str = Field(min_length=5, max_length=1200)
+    case: Annotated[str, _clip(2500)] = Field(min_length=5, max_length=2500)
 
 
 class SourceVerdict(Out):
     """Source review: the decision on one reported flaw."""
 
     verdict: Literal["confirmed", "rejected", "unsure"]
-    reason: str = Field(min_length=5, max_length=600)
+    reason: Annotated[str, _clip(600)] = Field(min_length=5, max_length=600)
 
 
 class SecurityAnswer(Out):
