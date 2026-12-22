@@ -23,6 +23,7 @@ SECRET_SHAPES = [
     re.compile(r"\bsk-[A-Za-z0-9]{32,}\b"),
     re.compile(r"\bxox[abpr]-[A-Za-z0-9-]{10,}\b"),
     re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"),
+    re.compile(r"https://hooks\.slack\.com/services/[A-Za-z0-9/_-]+"),
 ]
 MASK = "[redacted]"
 

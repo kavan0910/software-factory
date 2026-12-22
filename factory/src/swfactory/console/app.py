@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .. import bench, benchviz, changes, credentials, db, projects, rag, retry
+from .. import alerts, bench, benchviz, changes, credentials, db, projects, rag, retry
 from .. import metrics as M
 from ..config import Factory, load_factory
 from ..hooks import runs as hook_runs
@@ -176,8 +176,9 @@ def create_app(
     from starlette.middleware.trustedhost import TrustedHostMiddleware
 
     hosts = ["127.0.0.1", "localhost", "testserver"]
-    for url in public_urls:
-        origin, host = _public(url)
+    outside = [_public(url) for url in public_urls]
+    alerts.remember_console(con, outside[0][0] if outside else f"http://127.0.0.1:{port}")  # for links in alerts
+    for origin, host in outside:
         allowed_origins.add(origin)
         if host not in hosts:
             hosts.append(host)
@@ -194,7 +195,7 @@ def create_app(
     # Added before guard_writes, so that one is outermost: a cross-origin or token-less write is refused (403) before
     # anyone is asked to sign in.
     auth_routes.install(app, con, public_url=public_url)  # accounts, roles and the gate every /api call passes
-    register_integrations(app, con=con, f=f, wake=ops.wake)  # Jira, Sentry, git host: admin-only (see auth.py)
+    register_integrations(app, con=con, f=f, wake=ops.wake)  # Jira, Sentry, git host, Slack (see auth.py)
     from .project_routes import register as register_projects
 
     register_projects(app, con=con, f=f, wake=ops.wake)  # projects, members, repos (rules in policy.py)
@@ -902,7 +903,7 @@ def serve(
     if run:
         from ..cli import run_loop
         from ..harness import make_harness
-        from ..orchestrator import Orchestrator, notify_macos
+        from ..orchestrator import Orchestrator
         from ..tracker import make_tracker
 
         f = load_factory(root)
@@ -910,7 +911,7 @@ def serve(
         db.set_control(rcon, "step_delay", str(step_delay or 0))  # every start sets it: demo pacing never sticks
         from ..cli import with_workers
 
-        orch = with_workers(Orchestrator(f, rcon, make_tracker(f), make_harness(f), notify=notify_macos))
+        orch = with_workers(Orchestrator(f, rcon, make_tracker(f), make_harness(f), notify=alerts.Alerts(f)))
         stopping = {"now": False}
 
         def logline(*a):

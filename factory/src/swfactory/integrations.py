@@ -1,13 +1,16 @@
-"""Third-party integrations an admin sets up from the console (Jira, Sentry, the git host) instead of editing
-factory.yaml and the Keychain by hand.
+"""Third-party integrations an admin sets up from the console (Jira, GitHub Issues, Sentry, the git host, Slack)
+instead of editing factory.yaml and the Keychain by hand.
 
 Where things live (the repo is public, so nothing secret goes anywhere a file or a reply could carry it):
   - Tokens go to the OS keychain under the service names the adapters already read: Jira `factory/jira` (account =
-    the Jira email), Sentry `factory/sentry` (account = the org), GitHub `factory/github` (account `token`).
+    the Jira email), Sentry `factory/sentry` (account = the org), GitHub `factory/github` and GitHub Issues
+    `factory/github-issues` (account `token`), Slack `factory/slack` (account `token`; the secret is the whole
+    webhook address).
   - The state database's `control` table holds the non-secret values as JSON (`integration_<id>`), an enabled flag
     (`integration_<id>_enabled`), the last four characters of each token (`integration_<id>_hint_<key>`) and the
     last test result (`integration_<id>_status`).
   - `apply_overrides(factory)` copies enabled settings over `factory.spec` so the existing builders pick them up.
+    Slack has nothing there: alerts.py reads its settings when it sends.
 No function here returns or logs a token except `read_secret`, which the adapters' own keychain read replaces.
 """
 
@@ -22,8 +25,10 @@ import subprocess
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
+from pydantic import ValidationError
+
 from . import credentials, db
-from .config import Factory
+from .config import Factory, GitHubIssuesSpec
 
 _TRANSPORT = None  # tests set an httpx transport here; None means the real network
 _TIMEOUT = 10
@@ -41,14 +46,16 @@ class Field_:
     required: bool = False
     help: str = ""
     options: tuple[str, ...] | None = None
-    pattern: str | None = None  # a text field must fullmatch this
+    pattern: str | None = None  # a text or secret field must fullmatch this
+    default: str = ""  # shown until something is saved
+    max_len: int = 300
 
 
 @dataclass(frozen=True)
 class Integration:
     id: str
     name: str
-    kind: str  # tracker | monitoring | githost
+    kind: str  # tracker | monitoring | githost | alerts
     fields: tuple[Field_, ...]
     docs: str
     service: str  # keychain service
@@ -57,6 +64,7 @@ class Integration:
 
 
 _SLUG = r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}"
+SLACK_WEBHOOK = r"https://hooks\.slack\.com/services/[A-Za-z0-9]+/[A-Za-z0-9]+/[A-Za-z0-9]+"
 
 REGISTRY: dict[str, Integration] = {
     "jira": Integration(
@@ -80,6 +88,43 @@ REGISTRY: dict[str, Integration] = {
         "the same Atlassian account. Enabling Jira makes it the ticket tracker.",
         "factory/jira",
         "email",
+    ),
+    "github-issues": Integration(
+        "github-issues",
+        "GitHub Issues",
+        "tracker",
+        (
+            Field_(
+                "repos",
+                "Repositories",
+                "text",
+                True,
+                "Prefix=owner/repo, comma separated. With PAY=acme/payments-api, issue #12 is ticket PAY-12",
+                max_len=3000,
+            ),
+            Field_(
+                "label", "Start label", "text", False, "An issue with this label becomes a ticket (factory if empty)"
+            ),
+            Field_(
+                "login",
+                "Bot login",
+                "text",
+                False,
+                "Optional: issues assigned to this GitHub account become tickets too. Empty: only the label counts",
+            ),
+            Field_(
+                "token",
+                "Access token",
+                "secret",
+                False,
+                "Optional, kept in the keychain: a fine-grained token with Issues read and write. Without one, the "
+                "gh CLI's sign-in is used",
+            ),
+        ),
+        "Label an issue and the factory works on it; only people with write access can start one. On a public repo "
+        "everyone can read what the factory posts: its questions, the spec and the costs. Enabling GitHub Issues "
+        "makes it the ticket tracker.",
+        "factory/github-issues",
     ),
     "sentry": Integration(
         "sentry",
@@ -116,6 +161,36 @@ REGISTRY: dict[str, Integration] = {
         "Real pull requests go through the gh CLI, so run `gh auth login` on this machine. Optionally paste a "
         "fine-grained personal access token here to verify the connection from the console.",
         "factory/github",
+    ),
+    "slack": Integration(
+        "slack",
+        "Slack",
+        "alerts",
+        (
+            Field_(
+                "webhook",
+                "Webhook URL",
+                "secret",
+                True,
+                "It starts with https://hooks.slack.com/services/. Stored in this computer's keychain, never in a file",
+                pattern=SLACK_WEBHOOK,
+            ),
+            Field_(
+                "address",
+                "Console address",
+                "url",
+                False,
+                "Where the links in the messages open, e.g. https://machine.tailnet.ts.net. Leave it empty to use the "
+                "address the console was started with",
+            ),
+            Field_("gates", "A ticket waits for answers or an approval", "bool", default="true"),
+            Field_("problems", "A ticket is blocked, escalated, over budget or held", "bool", default="true"),
+            Field_("pr", "A pull request is ready for review", "bool", default="true"),
+        ),
+        "In Slack, create an app with Incoming Webhooks switched on, add a webhook for the channel you want and paste "
+        "its address. Messages carry a link to the ticket; opening it still needs a console sign-in.",
+        "factory/slack",
+        extra={"test_label": "Send a test message"},
     ),
 }
 
@@ -172,7 +247,7 @@ def _check_value(f: Field_, raw) -> str:
         return ""
     if f.type == "url":
         return _check_url(f.label, v)
-    if _CTRL.search(v) or len(v) > 300:
+    if _CTRL.search(v) or len(v) > f.max_len:
         raise IntegrationError(f"{f.label}: contains characters that are not allowed")
     if f.type == "select":
         if v not in (f.options or ()):
@@ -193,9 +268,22 @@ def _check_secret(f: Field_, raw) -> str:
     if not isinstance(raw, str):
         raise IntegrationError(f"{f.label}: expected text")
     v = raw.strip()
+    if f.pattern and not (len(v) <= 512 and re.fullmatch(f.pattern, v)):
+        raise IntegrationError(f"{f.label}: that is not in the expected format. {f.help}")
     if not re.fullmatch(r"[\x21-\x7e]{8,512}", v):
         raise IntegrationError(f"{f.label}: paste only the token, with no spaces or quotes (8 to 512 characters)")
     return v
+
+
+def _github_issues(v: dict[str, str]) -> GitHubIssuesSpec:
+    """The saved values as the tracker's settings, with a message a person can act on when they don't make sense."""
+    try:
+        repos = GitHubIssuesSpec.parse_repos(v["repos"])
+        return GitHubIssuesSpec(repos=repos, label=v.get("label") or "factory", login=v.get("login", ""))
+    except ValidationError as e:
+        raise IntegrationError(e.errors()[0]["msg"].removeprefix("Value error, ")) from None
+    except ValueError as e:
+        raise IntegrationError(str(e)) from None
 
 
 # ---------- storage ----------
@@ -247,6 +335,15 @@ def read_secret(i: Integration, values: dict[str, str]) -> str | None:
         return None
 
 
+def is_enabled(con: sqlite3.Connection, integration_id: str) -> bool:
+    return _enabled(con, _get(integration_id))
+
+
+def saved_values(con: sqlite3.Connection, integration_id: str) -> dict[str, str]:
+    """The saved settings that are not secret."""
+    return _saved(con, _get(integration_id))
+
+
 def _is_configured(con: sqlite3.Connection, i: Integration, values: dict[str, str]) -> bool:
     for f in i.fields:
         if not f.required:
@@ -276,7 +373,7 @@ def _item(con: sqlite3.Connection, f: Factory, i: Integration) -> dict:
                 "required": fd.required,
                 "help": fd.help,
                 "options": list(fd.options) if fd.options else None,
-                "value": None if secret else (values.get(fd.key) or spec_defaults.get(fd.key) or None),
+                "value": None if secret else (values.get(fd.key) or spec_defaults.get(fd.key) or fd.default or None),
                 "secret_hint": _hint(con, i, fd.key) if secret else None,
             }
         )
@@ -289,6 +386,7 @@ def _item(con: sqlite3.Connection, f: Factory, i: Integration) -> dict:
         "status": state,
         "fields": fields,
         "docs": i.docs,
+        "test_label": i.extra.get("test_label"),
     }
 
 
@@ -297,6 +395,9 @@ def _spec_values(f: Factory, i: Integration) -> dict[str, str]:
     s = f.spec
     if i.id == "jira":
         return {"site": s.tracker.jira.site, "email": s.tracker.jira.email, "projects": ",".join(s.tracker.projects)}
+    if i.id == "github-issues":
+        gh = s.tracker.github
+        return {"repos": ", ".join(f"{k}={r}" for k, r in gh.repos.items()), "label": gh.label, "login": gh.login}
     if i.id == "sentry":
         return {"url": s.sentry.url, "org": s.sentry.org, "project": s.sentry.project}
     if i.id == "github":
@@ -344,6 +445,12 @@ def save(
         new[f.key] = _check_value(f, values[f.key]) if f.key in values else old.get(f.key, "")
         if not new[f.key] and f.required and (f.key in values or enabled):
             raise IntegrationError(f"{f.label} is required")
+    if i.id == "github-issues" and new["repos"]:
+        _github_issues(new)
+    if enabled and i.kind == "tracker":
+        for o in REGISTRY.values():
+            if o.kind == "tracker" and o.id != i.id and _enabled(con, o):
+                raise IntegrationError(f"{o.name} is the ticket tracker now: turn it off first")
     cleaned_secrets = {k: _check_secret(by_key[k], v) for k, v in secrets.items() if isinstance(v, str) and v.strip()}
     for k, v in secrets.items():
         if not isinstance(v, str):
@@ -447,6 +554,8 @@ def _run_test(con: sqlite3.Connection, i: Integration, values: dict[str, str]) -
             headers={"Authorization": f"Bearer {token}"},
         )
         return _verdict(code, "Sentry project reachable")
+    if i.id == "github-issues":
+        return _test_github_issues(_github_issues(values), token)
     if i.id == "github":
         if token:
             code, body = _http_check(
@@ -463,7 +572,46 @@ def _run_test(con: sqlite3.Connection, i: Integration, values: dict[str, str]) -
         if p.returncode == 0:
             return {"ok": True, "detail": "the gh CLI is signed in"}
         return {"ok": False, "detail": "the gh CLI is not signed in: run `gh auth login`"}
+    if i.id == "slack":
+        from . import alerts
+
+        if not token:
+            return {"ok": False, "detail": "no webhook is stored"}
+        code = alerts.post_slack(
+            token, f"Test message from the Software Factory. Alerts will link to {alerts.console_url(con)}/console/"
+        )
+        return _verdict(code, "message sent, look in the channel")
     return {"ok": False, "detail": "nothing to test"}
+
+
+def _test_github_issues(spec: GitHubIssuesSpec, token: str | None) -> dict:
+    from .tracker import TrackerUnavailable
+    from .tracker.github import API, gh_auth_token
+
+    try:
+        token = token or gh_auth_token()
+    except TrackerUnavailable as e:
+        return {"ok": False, "detail": str(e)}
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
+    code, body = _http_check("/user", base=API, headers=headers)
+    if code != 200:
+        return _verdict(code, "")
+    who, public = str(body.get("login") or "")[:80], []
+    for repo in spec.repos.values():
+        code, body = _http_check(f"/repos/{repo}", base=API, headers=headers)
+        if code != 200:
+            return {"ok": False, "detail": f"{repo}: {_verdict(code, '')['detail'] or 'no answer'}"}
+        if not body.get("has_issues", True):
+            return {"ok": False, "detail": f"{repo}: issues are turned off in its settings"}
+        if not (body.get("permissions") or {}).get("push"):
+            return {"ok": False, "detail": f"{repo}: {who} can read it but not write to it"}
+        if not body.get("private", False):
+            public.append(repo)
+    n = len(spec.repos)
+    detail = f"signed in to GitHub as {who}, {n} repo{'s' if n != 1 else ''} reachable"
+    if public:
+        detail += f". Public, so everyone can read the factory's comments: {', '.join(public)}"
+    return {"ok": True, "detail": detail}
 
 
 def test(con: sqlite3.Connection, factory: Factory, integration_id: str) -> dict:
@@ -508,6 +656,9 @@ def _apply(factory: Factory, i: Integration, v: dict[str, str]) -> None:
         projects = [p.strip() for p in v.get("projects", "").split(",") if p.strip()]
         if projects:
             s.tracker.projects = projects
+    elif i.id == "github-issues":
+        s.tracker.github = _github_issues(v)
+        s.tracker.kind, s.tracker.projects = "github", list(s.tracker.github.repos)
     elif i.id == "sentry":
         s.sentry.kind = "api"
         s.sentry.url, s.sentry.org, s.sentry.project = v["url"], v["org"], v["project"]

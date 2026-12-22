@@ -111,7 +111,7 @@ def test_reminder_at_24h_blocked_at_72h_and_back_on_reply(line):
     line.clock.advance(48)
     line.tick()
     assert line.state(key) == "blocked" and line.tracker.get_issue(key).status == "Blocked – needs info"
-    assert line.notes and "blocked" in line.notes[0][0]
+    assert "blocked" in line.notes[-1][0]
     line.say(key, ANSWERS)
     line.tick()
     assert line.state(key) == "awaiting-approval"  # unblocked, and the reply itself was used

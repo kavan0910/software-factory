@@ -21,7 +21,7 @@ All commands run from the `factory/` folder of this repo unless a step says othe
  └─ outside
      ├─ model API                Gemini or Anthropic (the key never enters a container)
      ├─ GitHub (gh)              branches and PRs on the target repo
-     └─ tracker                  the local stand-in, or Jira Cloud
+     └─ tracker                  the local stand-in, Jira Cloud or GitHub Issues
 ```
 
 Agents never talk to GitHub, Jira or the network directly. They return typed JSON, the orchestrator applies it, and every command they need runs inside the ticket's sandbox.
@@ -161,7 +161,9 @@ Keys live in the OS keychain, read only by the factory process on the host. They
 | **Gemini** API key | `factory/gemini` / `api-key` | harness `gemini` |
 | **Anthropic** API key | `factory/anthropic` / `api-key` | harness `sdk` |
 | Jira bot API token | `factory/jira` / *bot email* | tracker `jira` |
+| GitHub Issues token | `factory/github-issues` / `token` | optional, tracker `github`; without it the `gh` sign-in is used |
 | Sentry token | `factory/sentry` / *org slug* | sentry `api` |
+| Slack webhook URL | `factory/slack` / `token` (saved from the console) | alerts in Slack |
 | Firecrawl key | `factory/firecrawl` / `api-key` | optional |
 | GitHub | `gh auth login` (step 3) | always, for real PRs |
 
@@ -303,7 +305,19 @@ Lessons the Lead writes that apply factory-wide reach other people's tickets onl
 
 Run records are written with known credential shapes masked (`[redacted]`). `factory runs prune` removes agent run folders older than `runs_retention_days`, except tickets a benchmark case or an open improver PR uses; the run rows stay, so costs and metrics are unchanged.
 
-Notifications for blocked, escalated, over-budget and PR-ready tickets arrive as macOS notifications.
+### Alerts
+
+The factory tells you when a ticket needs a person: it waits for your answers, or for you to approve a spec, a plan or a mission; it is blocked, escalated, over budget, or held by a hook or repeated errors; its PR is ready for review. Each arrival is announced once. Gates a ticket passes on its own (mission children, chores, plans trusted at L2) stay silent.
+
+Alerts always arrive as macOS notifications. To get them in Slack too, with a link that opens the ticket:
+
+1. In Slack, create an app at api.slack.com/apps, switch on **Incoming Webhooks**, and add a webhook for the channel you want.
+2. In the console open **Settings > Integrations > Slack**, paste the webhook URL (`https://hooks.slack.com/services/...`), switch it on and save.
+3. Press **Send a test message**.
+
+**Console address** is where the links open. Leave it empty to use the address the console was last started with: its `--public-url` (the first one, if there are several), otherwise `http://127.0.0.1:<port>`. To answer from a phone it must be an address the phone can reach (step 12, Tailscale). The page asks for sign-in; the link alone grants nothing, and nothing can be approved from inside Slack.
+
+The webhook URL is a secret: it is kept in the keychain only. Passwords, keys and personal data found in a ticket's text are masked before a message is sent. If Slack can't be reached the line carries on: the alert is not sent again, and an `alert_failed` event on the ticket says why.
 
 ### Drive it from Claude Code (MCP)
 
@@ -332,14 +346,47 @@ All are off or on a stand-in by default. Turn them on in `factory.yaml`.
 | Lane | Turn on | Needs |
 |---|---|---|
 | **Jira** intake | `tracker.kind: jira`, fill `tracker.jira.site` and `email` | a FACT project, a Factory Bot account, its token in `factory/jira` |
+| **GitHub Issues** intake | Settings → Integrations → GitHub Issues, or `tracker.kind: github` | see [GitHub Issues](#github-issues) below |
 | **Release** (deploy → canary → released / rollback) | `release.enabled: true` (on by default) | a `release:` section in the repo profile (Dockerfile, health path, canary journeys). Staging is Docker on 127.0.0.1. Drill: `factory release exercise --plant bad-summary` |
 | **Sentry** signals | `sentry.kind: api`, fill `url`, `org`, `project` | a Sentry token in `factory/sentry` |
+| **Slack** alerts | the console: Settings > Integrations > Slack | an incoming webhook URL (step 9, Alerts) |
 | **Charters** (standing goals on a heartbeat) | `enabled: true` in `charters/<name>.yaml` | its objectives' signals (e.g. Sentry) |
 | **Recipes** (chores: dependency bump, lint autofix, docs sync, secret scan, API drift) | `enabled: true` in `automations/<name>.yaml`; run now with `factory recipe run <name>` | nothing extra |
 | **Hooks** (policy on transitions and edits) | `hooks:` in `factory.yaml` or `repos.<name>.hooks` | the hook scripts in `hooks/` |
 | **Formatters** (run on the Dev's changed files before verify) | `repos.<name>.format` in `factory.yaml`: path glob → command, `{files}` is the matches | the formatter the repo already uses |
 | **Red team** | `factory redteam run --plant idor-tasks` | Docker; staging runs on an internal network with no internet |
 | **Benchmarks** | `factory bench case FACT-2`, then `factory bench run implement-models` | merged tickets; real calls for real quality numbers |
+
+### GitHub Issues
+
+> **On a public repo, everything the factory posts is public.** Its questions, the spec, the plan, budget and cost comments, and the hot-fix issues it files after a failed release (with the tail of the server log) can be read by anyone. Use a private repo if any of that should stay inside. Red-team findings are the one exception: they are never filed on a public repo.
+
+In the console, open **Settings → Integrations → GitHub Issues** and fill in:
+
+- **Repositories:** a prefix for each repo, as `PAY=acme/payments-api, WEB=acme/web`. Issue #12 of the first is then ticket `PAY-12`. Pick prefixes no earlier ticket uses: an issue whose key the factory already knows is taken for that old ticket. In **Projects**, give each prefix to the project its tickets belong to; until then only admins see them.
+- **Start label:** `factory` unless you change it.
+- **Bot login** (optional): issues assigned to this account start too. Leave it empty if the factory works under your own login, or every issue you assign to yourself becomes a ticket.
+- **Access token** (optional): a fine-grained token with Issues read and write on those repos, kept in the keychain. Without one the factory uses `gh auth token`. The account needs write access to the repos.
+
+Press **Test connection**, switch it on, and restart the console or runner. Only one tracker can be on at a time. In `factory.yaml` the same settings are:
+
+```yaml
+tracker:
+  kind: github
+  projects: [PAY]                  # the same prefixes as below
+  github:
+    repos: { PAY: acme/payments-api }
+    label: factory
+```
+
+How it behaves:
+
+- **Starting.** An open issue with the label (or assigned to the bot login) is picked up at the next poll. The person who labelled or assigned it must have write access. A label that an issue template puts on a stranger's issue does not count, and neither does one set by a GitHub Action. Labelling a stranger's issue lets its author answer the factory's questions and edit the text until the spec is approved. Later edits are not passed to the agents. The spec, the plan and the pull request are yours to approve.
+- **Replies.** Only the issue's author and people with write access are heard; other comments are ignored, and the factory does not answer them. Both can answer. `/approve`, `/approve-plan`, `/trust` and `/tpm-note` need write access, even from the issue's author, and `approvers` in `factory.yaml` does not change that. Comments written before the factory picked the issue up are not read, so put what matters in the issue's text.
+- **Type.** The label `bug` makes a Bug, `task` a Task, anything else a Story.
+- **Status.** One label at a time, such as `factory: Awaiting approval`. The pull request says `Closes acme/payments-api#12`, so merging it closes the issue. The factory itself closes an issue only when it turns the ticket down (`factory: Won't Do`), as not planned. A mission's parent issue has no pull request of its own: close it yourself.
+- **Notifications.** GitHub does not notify you about comments made with your own login. For that, give the factory its own GitHub account and paste that account's token.
+- **Rate limits.** Repeated reads are conditional, so they cost nothing while nothing changes. When GitHub says to wait, the factory waits and no ticket is held.
 
 ---
 
@@ -448,6 +495,6 @@ with `tailscale funnel` or a public tunnel. To take it down: `tailscale serve --
 ## Linux notes
 
 - **Keychain:** `keyring` uses the Secret Service (GNOME Keyring or KWallet). On a headless server install `keyrings.alt` (`uv add keyrings.alt`) and set `PYTHON_KEYRING_BACKEND=keyrings.alt.file.PlaintextKeyring`, or use a proper secret store; store keys with `uv run keyring set factory/gemini api-key`.
-- **Notifications** use `osascript` and are skipped silently on Linux.
+- **macOS notifications** use `osascript` and are skipped silently on Linux. Slack alerts work the same.
 - **Docker:** add your user to the `docker` group. No file-sharing setup is needed.
 - Everything else (uv, gh, the sandbox, the console) works the same.

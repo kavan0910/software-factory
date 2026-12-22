@@ -73,7 +73,7 @@ uv run pytest                             # 240 tests
 | `benchmarks/` | cases, variants and suites ([README](benchmarks/README.md)) |
 | `automations/ runners/` | declared for Phase 11 |
 | `sandbox/` | per-ticket Docker sandbox and egress allowlist proxy |
-| `src/swfactory/` | the engine: `config`, `db`, `orchestrator` (Phase 1 handlers), `build` (Phase 2 handlers), `workspace`, `runner`, `verify`, `report`, `githost`, `profile`, `brevity`, `trust`, `schemas`, `scoring`, `metrics`, `lessons`, `clarify`, `improver`, `bench`, `benchviz`, `tracker/`, `harness/`, `cli` |
+| `src/swfactory/` | the engine: `config`, `db`, `orchestrator` (Phase 1 handlers), `build` (Phase 2 handlers), `workspace`, `runner`, `verify`, `report`, `githost`, `profile`, `brevity`, `trust`, `schemas`, `scoring`, `metrics`, `lessons`, `clarify`, `alerts`, `integrations`, `improver`, `bench`, `benchviz`, `tracker/`, `harness/`, `cli` |
 | `fixtures/fake/` | scripted model outputs for known demo tickets (the fake model can't write code) |
 
 ## How the pieces behave
@@ -97,6 +97,9 @@ uv run pytest                             # 240 tests
 - **Errors wait, then ask.** A step that fails is tried again at once, then after 1, 5 and 30 minutes. After five
   failures in a row the ticket is held with the reason shown, until Retry on its page or `factory resume KEY`. No
   network or no working key never holds a ticket: it is tried every five minutes.
+- **A person is told once.** When a ticket stops at a gate (answers, spec, plan, mission) or needs help, an alert goes
+  to macOS and, if it is set up under Settings > Integrations, to Slack with a link to the ticket. A gate the ticket
+  passes on its own is silent. Sending happens off the line (`alerts.py`): a failure is an `alert_failed` event, no more.
 - **Hidden tests are proven first.** QA sends a setup check with its sealed scenarios. It must pass on the code as it
   is today; if it doesn't, QA gets the output and one more try, and the Dev is never judged by a test that can't run.
 - **The change, beside its checks.** A ticket's Changes tab shows every file the branch changed next to the acceptance
@@ -111,6 +114,10 @@ uv run pytest                             # 240 tests
   [`../docs/SETUP.md`](../docs/SETUP.md).
 - **Going live on Jira.** Set `tracker.kind: jira`, fill `tracker.jira.site` and `email`, and store the bot's token:
   `security add-generic-password -s factory/jira -a <bot email> -w`.
+- **Or on GitHub Issues.** Settings → Integrations → GitHub Issues maps each repo to a prefix (`PAY=acme/payments-api`
+  makes issue #12 the ticket PAY-12). Someone with write access adds the label `factory` and the issue becomes a
+  ticket; only its author and people with write access are heard. **On a public repo the factory's questions, spec and
+  cost comments are public.** Details: [`../docs/SETUP.md`](../docs/SETUP.md#github-issues).
 
 ## Phase 2 in one paragraph
 

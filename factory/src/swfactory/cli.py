@@ -45,13 +45,13 @@ import sys
 import time
 from pathlib import Path
 
-from . import bench, clarify, db, improver, scoring, trust
+from . import alerts, bench, clarify, db, improver, scoring, trust
 from . import metrics as M
 from .config import FactoryConfigError, load_factory, validate
 from .githost import GhCli
 from .harness import DailyBudgetExceeded, HarnessContext, make_harness
 from .lessons import Lessons
-from .orchestrator import Orchestrator, notify_macos
+from .orchestrator import Orchestrator
 from .tracker import LocalTracker, make_tracker
 
 
@@ -67,7 +67,7 @@ def _setup(args):
 
 def _orch(args) -> Orchestrator:
     f, con = _setup(args)
-    return Orchestrator(f, con, make_tracker(f), make_harness(f), notify=notify_macos)
+    return Orchestrator(f, con, make_tracker(f), make_harness(f), notify=alerts.Alerts(f))
 
 
 def _runner_orch(args) -> Orchestrator:
@@ -80,7 +80,7 @@ def with_workers(orch: Orchestrator) -> Orchestrator:
     f, harness = orch.f, orch.ctx.harness
 
     def spawn() -> Orchestrator:
-        return Orchestrator(f, db.connect(f.path(f.spec.paths.state_db)), make_tracker(f), harness, notify=notify_macos)
+        return Orchestrator(f, db.connect(f.path(f.spec.paths.state_db)), make_tracker(f), harness, notify=orch.notify)
 
     orch.spawn = spawn
     return orch
@@ -904,7 +904,7 @@ def cmd_redteam(args) -> int:
         print(json.dumps(rt.verify_fixed(f, con, staging, args.finding), indent=2))
         return 0
     res = rt.run_campaign(
-        orch.ctx, orch.tracker, staging, args.plant or [], file=not args.no_file, notify=notify_macos, campaign=cid
+        orch.ctx, orch.tracker, staging, args.plant or [], file=not args.no_file, notify=orch.notify, campaign=cid
     )
     print(json.dumps(res, indent=2, default=str))
     return 0

@@ -113,6 +113,9 @@ class Operator:
                 }
             if isinstance(self.tracker, LocalTracker):
                 self.tracker.assign(key, bot)
+            elif self.f.spec.tracker.kind == "github":
+                label = self.f.spec.tracker.github.label
+                return {"ok": False, "error": f"add the label '{label}' to the issue on GitHub; the poller picks it up"}
             else:  # pragma: no cover - Jira: assignment is done in Jira (the poller picks it up)
                 return {"ok": False, "error": "assign the ticket to the Factory Bot in Jira; the poller picks it up"}
         elif title:
@@ -399,7 +402,8 @@ class Operator:
     def answer(self, key: str, text: str, author: str | None = None) -> dict:
         """Reply on the ticket as its creator (local tracker only): answers, /approve, /approve-plan."""
         if not isinstance(self.tracker, LocalTracker):  # pragma: no cover
-            return {"ok": False, "error": "reply in Jira; the poller reads it"}
+            where = "on the GitHub issue" if self.f.spec.tracker.kind == "github" else "in Jira"
+            return {"ok": False, "error": f"reply {where}; the poller reads it"}
         issue = self.tracker.get_issue(key)
         c = self.tracker.add_comment(key, text, author=author or issue.reporter)
         self.wake()

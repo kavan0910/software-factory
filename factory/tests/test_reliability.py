@@ -230,6 +230,28 @@ def test_no_key_and_no_network_never_hold_a_ticket(line, error):
     assert line.state(key) == "awaiting-creator"
 
 
+@pytest.mark.parametrize("error", [httpx.ConnectError("https://jira.example/secret"), ConnectionError("down")])
+def test_a_tracker_that_is_down_does_not_end_the_runner(line, error):
+    key = line.ticket()
+    line.tick()
+    assert line.state(key) == "awaiting-creator"
+    search = line.tracker.search_assigned
+
+    def down(*a):
+        raise error
+
+    line.tracker.search_assigned = down
+    line.say(key, "1. yes\n2. yes\n3. yes\n4. yes\n5. yes")
+    for _ in range(3):
+        line.tick()
+    assert line.state(key) == "awaiting-approval"  # work already on the line goes on
+    assert len(details(line, "tracker_unavailable")) == 1 and "secret" not in str(details(line, "tracker_unavailable"))
+    line.tracker.search_assigned = search
+    other = line.ticket(title="Another one")
+    line.tick()
+    assert line.state(other) == "awaiting-creator"
+
+
 def test_switching_a_key_on_wakes_tickets_that_waited_for_one(line, monkeypatch):
     break_clarify(line, RealCallsDisabled("no key"))
     key = line.ticket()

@@ -19,8 +19,8 @@ from fnmatch import fnmatch
 from pathlib import Path
 from typing import NamedTuple
 
+from . import alerts, clarify, db, trust
 from . import artifacts as A
-from . import clarify, db, trust
 from . import report as reports
 from . import sealed as S
 from . import verify as V
@@ -725,6 +725,10 @@ class BuildHandlers:
             return self.transition(t, "escalated", why="empty change at PR time")
         branch = Workspace.push(path, t.key)
         body = (self.run_dir(t) / "report.md").read_text()
+        closing_line = getattr(self.tracker, "closing_line", None)  # GitHub Issues: the merge closes the issue
+        closing = closing_line(t.key) if closing_line else ""
+        if closing:
+            body = f"{body.rstrip()}\n\n{closing}\n"
         pr = self.githost.open_pr(repo.url, branch, repo.default_branch, f"[{t.key}] {t.title}", body, draft)
         self.set_flags(
             t,
@@ -754,7 +758,7 @@ class BuildHandlers:
         self.transition(self.ticket(t.key), "awaiting-review", why=f"PR #{pr.number}{' (draft)' if draft else ''}")
         self.score_safely(self.ticket(t.key))  # online evals on the finished build (Fig 7)
         if self.notify and not draft:
-            self.notify(f"Factory: {t.key} PR ready", f"{t.title} · {pr.url}")
+            self.notify(f"Factory: {t.key} PR ready", f"{t.title} · {pr.url}", kind=alerts.PR, ticket=t.key)
         if draft:
             self.transition(self.ticket(t.key), "escalated", why="verification failed after the rework limit")
 
@@ -773,7 +777,7 @@ class BuildHandlers:
         new, ignored = [], []
         for c in asks:  # the comment becomes the Dev's instructions: only the creator or a writer may ask
             who = c.get("author") or ""
-            as_creator = self.f.spec.identities.get(who) == t.creator  # a GitHub login is never a tracker id
+            as_creator = self.f.spec.identities.get(who) == t.creator  # matched only through this map
             ok = as_creator or (who and self.githost.can_write(self.repo_spec(t).url, who))
             (new if ok else ignored).append(c)
         if ignored:

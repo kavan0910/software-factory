@@ -481,7 +481,7 @@ class ReleaseHandlers:
             mention=False,
         )
         if self.notify:
-            self.notify(f"Factory: release rolled back ({t.key})", "; ".join(breach))
+            self.notify(f"Factory: release rolled back ({t.key})", "; ".join(breach), ticket=t.key)
         return self.transition(self.ticket(t.key), "done", "rolled_back", why="; ".join(breach))
 
     def h_released(self, t) -> None:

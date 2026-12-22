@@ -4,7 +4,7 @@ import { Logo } from "../logos";
 import { Icon, Skeleton, Switch } from "../ui";
 
 type Field = { key: string; label: string; type: "text" | "url" | "secret" | "select" | "bool"; required: boolean; help: string; options: string[] | null; value: string | null; secret_hint: string | null };
-type Item = { id: string; name: string; kind: string; enabled: boolean; configured: boolean; status: "unset" | "configured" | "ok" | "error"; docs: string; fields: Field[] };
+type Item = { id: string; name: string; kind: string; enabled: boolean; configured: boolean; status: "unset" | "configured" | "ok" | "error"; docs: string; test_label: string | null; fields: Field[] };
 
 const say = (e: unknown) => String(e).replace(/^Error: /, "");
 const isOn = (v: string | null | undefined) => ["true", "1", "yes", "on"].includes(String(v ?? "").toLowerCase());
@@ -123,7 +123,7 @@ function Card({ item, toast, reload }: { item: Item; toast: (m: string) => void;
           <button type="button" className="btn" disabled={!!busy || dirty || !current.configured}
             title={dirty ? "Save first, then test" : !current.configured ? "Fill in the required fields first" : undefined}
             onClick={() => work("test", () => post<{ ok: boolean; detail: string }>(`/api/integrations/${item.id}/test`), (r) => { setTest(r); reload(); })}>
-            {busy === "test" ? "Testing…" : "Test connection"}
+            {busy === "test" ? "Testing…" : item.test_label ?? "Test connection"}
           </button>
           {test && <span role="status" className={`test-result ${test.ok ? "ok" : "bad"}`}><Icon name={test.ok ? "check" : "x"} size={15} />{test.ok ? "Works" : "Failed"}{test.detail ? `: ${test.detail}` : ""}</span>}
         </div>

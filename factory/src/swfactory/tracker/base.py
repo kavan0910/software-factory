@@ -1,11 +1,17 @@
 """The tracker interface (layer 06). Only the orchestrator talks to the tracker; agents never do, so no tokens are
-spent on tracker tool schemas. Implementations: LocalTracker (built-in stand-in) and JiraTracker (Jira Cloud).
+spent on tracker tool schemas. Implementations: LocalTracker (built-in stand-in), JiraTracker (Jira Cloud) and
+GitHubTracker (GitHub Issues).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Protocol
+
+
+class TrackerUnavailable(ConnectionError):
+    """The tracker can't be used right now (rate limit, outage, sign-in). A ConnectionError, so retry.py counts it as
+    network: the line backs off and never holds a ticket for it."""
 
 
 @dataclass(frozen=True)
@@ -30,6 +36,8 @@ class Comment:
     body: str
     created: float
     mentions: tuple[str, ...] = field(default_factory=tuple)
+    own: bool = False  # the tracker knows the factory itself wrote this, so it is never a person's reply
+    writer: bool | None = None  # the author can write to the repo; None where the tracker has no such idea
 
 
 class Tracker(Protocol):
