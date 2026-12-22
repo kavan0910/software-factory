@@ -1,444 +1,321 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ago, clock, label, tidy, useLive, usd, type TicketRow } from "../api";
-import type { Go } from "../App";
-import { ENTERING, Figure, Icon, Plate, Spark, Waits } from "../ui";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { ago, tidy, useLive, usd, type LineState, type TicketRow } from "../api";
+import type { Go, Toast } from "../App";
+import { useAuth } from "../auth";
+import { Decide, Matter, acts } from "../decide";
+import { LineControls } from "../header";
+import { useSent } from "../sent";
+import { LineMap, MIN_W, geometry, useWidth, type BP } from "../linemap";
+import { station } from "../stations";
+import type { Detail } from "../ticket";
+import { Dialog, EASE, Empty, Failed, GLIDE, Icon, PageHead, Plate, Skeleton, Spark, Stat, StateChip } from "../ui";
 
-type BP = {
-  start: string;
-  states: Record<string, { desc: string; human: boolean; terminal: boolean; global: boolean; built: boolean }>;
-  transitions: { from: string; to: string; when: string | null }[];
-  layout: { nodes: { id: string; rank: number; lane: number }[]; globals: string[]; ranks: number };
-  tickets: Record<string, { key: string; title: string; paused: boolean }[]>;
-  recent: { id: number; ticket: string; from_state: string | null; to_state: string; why: string; at: number }[];
-};
-type Spend = { by_day: { day: string; cost_usd: number }[]; by_agent: { cost_usd: number }[] };
+type Spend = { merged: number; by_day: { day: string; cost_usd: number }[]; by_agent: { cost_usd: number }[] };
+export type Table = { rows: TicketRow[] | null; error: string | null; retry: () => void };
 
-// The map is drawn at the card's real pixel width (never a scaled viewBox), so type and plates keep one size.
-const MIN_W = 980; // below this the map scrolls sideways (phones), as decided in the backlog
-const PADL = 76;
-const PADR = 108; // room for the turn between the rows
-const TURN = 52; // the radius of each quarter of the turn
-const TOKEN_W = 80;
-const TOKEN_H = 26;
-const STEP_Y = 34;
-const STACK = 3; // plates shown per station; more collapse into "+n more"
-const LANE_GAP = 112;
+const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+const QUEUE = 4; // more than this and the list is for Runs, not for here
+const ROWS = 5;
+export const since = (ts: number, now?: number) => ago(ts, now).replace(/ ago$/, "");
 
-type Pos = { x: number; y: number; row: 0 | 1 | 2; lane: number; order: number };
-
-/** The line runs left to right on the top row, turns, and runs back on the second, like a transit map. The
- *  mission and reject siding (lanes 1+) gets its own band between the rows; the stations every ticket can fall
- *  into sit on a row of their own below. Positions come from the blueprint's ranks, so a new state places itself,
- *  and the bands size themselves from how many plates really stack at a station. */
-function geometry(bp: BP, W: number) {
-  const perRow = Math.ceil(bp.layout.ranks / 2);
-  const step = (W - PADL - PADR) / Math.max(1, perRow - 1);
-  const nodes = bp.layout.nodes;
-  const rowOf = (rank: number): 0 | 1 => (rank < perRow ? 0 : 1);
-  const colOf = (rank: number) => (rank < perRow ? rank : perRow - 1 - (rank - perRow));
-  const slots = (id: string) => Math.min(STACK + 1, bp.tickets[id]?.length ?? 0);
-  const spine = nodes.filter((n) => n.lane === 0);
-  const s1 = Math.max(2, ...spine.filter((n) => rowOf(n.rank) === 0).map((n) => slots(n.id)));
-  const s2 = Math.max(2, ...spine.filter((n) => rowOf(n.rank) === 1).map((n) => slots(n.id)));
-  const maxLane = Math.max(0, ...nodes.map((n) => n.lane));
-
-  const ROW1 = 20 + 46 + (s1 - 1) * STEP_Y;
-  const laneY = (lane: number, row: 0 | 1, row2: number) =>
-    row === 0 ? ROW1 + 108 + (lane - 1) * LANE_GAP : row2 - 108 - (lane - 1) * LANE_GAP;
-  const sidingBottom = maxLane ? ROW1 + 108 + (maxLane - 1) * LANE_GAP + 60 : ROW1 + 56;
-  const ROW2 = Math.max(sidingBottom + 58, ROW1 + 2 * TURN + 20);
-  const row2Bottom = ROW2 + 20 + s2 * STEP_Y - 8;
-
-  const pos: Record<string, Pos> = {};
-  const byRank = [...nodes].sort((a, b) => a.rank - b.rank || a.lane - b.lane);
-  byRank.forEach((n, i) => {
-    const row = rowOf(n.rank);
-    pos[n.id] = {
-      x: PADL + colOf(n.rank) * step,
-      y: n.lane === 0 ? (row === 0 ? ROW1 : ROW2) : laneY(n.lane, row, ROW2),
-      row, lane: n.lane, order: i,
-    };
-  });
-
-  const g = bp.layout.globals;
-  const labelY = row2Bottom + 34;
-  const dividerY = labelY + 12;
-  const GY = dividerY + 40 + 46;
-  const gstep = (W - PADL - PADR - 80) / Math.max(1, g.length - 1);
-  g.forEach((id, i) => (pos[id] = { x: PADL + 40 + i * gstep, y: GY, row: 2, lane: 0, order: byRank.length + i }));
-  const H = g.length ? GY + 52 : row2Bottom + 24;
-
-  // Spine track: across, a turn made of two quarter arcs, and back.
-  const sorted = spine.sort((a, b) => a.rank - b.rank);
-  const first = pos[sorted[0].id];
-  const turn = pos[sorted[Math.min(perRow - 1, sorted.length - 1)].id];
-  const last = pos[sorted[sorted.length - 1].id];
-  const track = sorted.length > perRow
-    ? `M ${first.x} ${ROW1} H ${turn.x} A ${TURN} ${TURN} 0 0 1 ${turn.x + TURN} ${ROW1 + TURN} V ${ROW2 - TURN} A ${TURN} ${TURN} 0 0 1 ${turn.x} ${ROW2} H ${last.x}`
-    : `M ${first.x} ${ROW1} H ${turn.x}`;
-  const len = sorted.length > perRow
-    ? turn.x - first.x + Math.PI * TURN + (ROW2 - ROW1 - 2 * TURN) + (turn.x - last.x)
-    : turn.x - first.x;
-
-  // The siding: each branch station is reached from its nearest earlier station (so the band reads as one track).
-  const sidings: string[] = [];
-  for (const n of nodes.filter((x) => x.lane > 0)) {
-    const sources = bp.transitions
-      .filter((t) => t.to === n.id && pos[t.from] && !bp.states[t.from]?.global)
-      .map((t) => nodes.find((x) => x.id === t.from)!)
-      .filter((s) => s && s.rank < n.rank);
-    const best = Math.max(...sources.map((s) => s.rank));
-    for (const s of sources.filter((x) => x.rank === best)) {
-      const a = pos[s.id], b = pos[n.id];
-      sidings.push(a.y === b.y
-        ? `M ${a.x} ${a.y} H ${b.x}`
-        : `M ${a.x} ${a.y} C ${a.x + (b.x - a.x) * 0.55} ${a.y}, ${a.x + (b.x - a.x) * 0.45} ${b.y}, ${b.x} ${b.y}`); // leaves sideways, so it never crosses the station's own name
-    }
-  }
-
-  return { pos, track, len, sidings, H, labelY, dividerY, perRow };
-}
-
-/** A callback ref: the card mounts only after the blueprint has loaded, so an effect on mount would miss it. */
-function useWidth() {
-  const [w, setW] = useState(0);
-  const ro = useRef<ResizeObserver | null>(null);
-  const ref = useCallback((el: HTMLElement | null) => {
-    ro.current?.disconnect();
-    if (!el) return;
-    ro.current = new ResizeObserver(([e]) => setW(Math.round(e.contentRect.width)));
-    ro.current.observe(el);
-  }, []);
-  return { ref, w };
-}
-
-const since = (ts: number, now?: number) => ago(ts, now).replace(/ ago$/, "");
-
-export function Blueprint({ version, go, now, live, paused, start }: { version?: string; go: Go; now?: number; live: boolean; paused?: boolean; start?: () => void }) {
+/** Home. One question first: what needs me? Then the line itself, small enough to read at a glance. */
+export function Blueprint({ version, go, table, state, now, live, toast, start }: { version?: string; go: Go; table: Table; state: LineState | null; now?: number; live: boolean; toast: Toast; start?: () => void }) {
   const { data: bp, error, reload } = useLive<BP>("/api/blueprint", version);
-  const { data: tickets } = useLive<TicketRow[]>("/api/tickets", version);
-  // Metrics only after the blueprint has landed: one request at a time is gentler on the console's one DB connection.
-  const { data: spend } = useLive<Spend>(bp ? "/api/metrics" : null, version);
+  const sent = useSent();
+  const [picked, setPicked] = useState<string | null>(null);
+  const [activity, setActivity] = useState(false);
+  const card = useRef<HTMLDivElement>(null);
+  const { rows } = table;
+
+  const waiting = useMemo(() => (rows ?? []).filter((t) => t.human && !t.terminal).sort((a, b) => a.updated_at - b.updated_at), [rows]); // longest wait first
+  const queue = waiting.filter((t) => !sent[t.key] || t.key === picked);
+  const cur = queue.find((t) => t.key === picked) ?? queue[0];
+  const need = waiting.filter((t) => !sent[t.key]);
+  const mine = need.some(acts);
+
+  // The reply is in: let the check land, then bring up the next ticket. Picking another one yourself wins.
+  const next = useRef(0);
+  const onSent = () => {
+    const key = cur?.key ?? null;
+    setPicked(key);
+    window.clearTimeout(next.current);
+    next.current = window.setTimeout(() => setPicked((p) => (p === key ? null : p)), 1500);
+  };
+  useEffect(() => () => window.clearTimeout(next.current), []);
+  // keyboard: the ticket that came up takes the place of the one that left
+  const shown = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (shown.current && cur && shown.current !== cur.key && document.activeElement?.closest(".sent, body") && !document.activeElement.closest(".queue, .side, dialog, .line")) card.current?.focus({ preventScroll: true });
+    shown.current = cur?.key;
+  }, [cur?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pick = (key: string) => {
+    window.clearTimeout(next.current);
+    setPicked(key);
+    if (window.innerWidth < 1100) card.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  };
+
+  if (error || (table.error && !rows)) return (
+    <>
+      <PageHead title="The line" />
+      <Failed what={error ? "the blueprint" : "the tickets"} error={error ?? table.error!} retry={() => { reload(); table.retry(); }} />
+    </>
+  );
+  if (!bp || !rows) return (
+    <div aria-busy="true" aria-label="Reading the line">
+      <PageHead title={<span className="faint">Reading the line</span>} />
+      <div className="card desk-wait"><Skeleton lines={4} /></div>
+      <div className="card" style={{ marginTop: "var(--gap)" }}><Skeleton lines={4} /></div>
+    </div>
+  );
+
+  const title = rows.length === 0 ? "The line is empty"
+    : need.length === 0 ? "Nothing needs you"
+    : mine ? `${need.length} ${need.length === 1 ? "ticket needs" : "tickets need"} you`
+    : `${need.length} ${need.length === 1 ? "ticket waits" : "tickets wait"} on a person`;
+
+  return (
+    <>
+      <PageHead title={title}>
+        {bp.recent.length > 0 && <button type="button" className="btn ghost" onClick={() => setActivity(true)}><Icon name="clock" size={17} />Activity</button>}
+      </PageHead>
+      <Halt state={state} toast={toast} />
+
+      {rows.length === 0 && (
+        <Empty title="Send the first ticket in" action={start && <button className="btn primary lead" onClick={start}><Icon name="plus" size={17} />Start a ticket</button>}>
+          <p>Start one here, or assign a ticket to the Factory Bot in the tracker. It appears at Intake within seconds.</p>
+        </Empty>
+      )}
+
+      {cur && (
+        <div className={`desk${queue.length > 1 ? "" : " solo"}`}>
+          <div className="card desk-card" ref={card} tabIndex={-1} role="group" aria-label={`Up next: ${cur.key}`}>
+            <AnimatePresence mode="popLayout" initial={false}>
+              <motion.div key={cur.key} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, x: 40, transition: { duration: 0.14 } }} transition={{ duration: 0.24, ease: EASE }}>
+                <Desk row={cur} version={version} state={state} now={now} toast={toast} go={go} onSent={onSent} />
+              </motion.div>
+            </AnimatePresence>
+          </div>
+          {queue.length > 1 && (
+            <nav className="queue" aria-label="Also waiting">
+              <AnimatePresence initial={false} mode="popLayout">
+                {queue.slice(0, QUEUE).map((t) => (
+                  <motion.button layout="position" exit={{ opacity: 0, x: 24, transition: { duration: 0.14 } }} transition={GLIDE} key={t.key} type="button" aria-pressed={t.key === cur.key} onClick={() => pick(t.key)}>
+                    {t.key === cur.key && <motion.span layoutId="queue-pick" className="queue-pick" transition={GLIDE} />}
+                    <b title={t.title}>{t.title}</b>
+                    <span>{t.held ? `Look at ${station(t.state)}` : station(t.state)}<time title={new Date(t.updated_at * 1000).toLocaleString()}>{since(t.updated_at, now)}</time></span>
+                  </motion.button>
+                ))}
+              </AnimatePresence>
+              {queue.length > QUEUE && <a className="queue-all" href="#/runs">All {queue.length} waiting</a>}
+            </nav>
+          )}
+        </div>
+      )}
+
+      <Line bp={bp} rows={rows} live={live} now={now} go={go} />
+      <Dialog kind="drawer" open={activity} onClose={() => setActivity(false)} title="Activity"><Activity bp={bp} rows={rows} version={version} now={now} /></Dialog>
+    </>
+  );
+}
+
+/** The factory itself needs a person: the line is paused, or a station is held. */
+export function Halt({ state, toast }: { state: LineState | null; toast: Toast }) {
+  const { can } = useAuth();
+  if (!state || (state.line !== "paused" && !state.held.length)) return null;
+  return (
+    <div className="notice" role="status">
+      <Icon name="pause" size={17} />
+      <p>{state.line === "paused" ? "The line is paused. No ticket moves until it resumes." : `Tickets are held at ${state.held.map(station).join(", ")}.`}</p>
+      <LineControls state={state} toast={toast} settings={can.settings} only={state.line === "paused" ? "line" : "held"} />
+    </div>
+  );
+}
+
+function Desk({ row, version, state, now, toast, go, onSent }: { row: TicketRow; version?: string; state: LineState | null; now?: number; toast: Toast; go: Go; onSent: () => void }) {
+  const { data, error, reload } = useLive<Detail>(`/api/tickets/${encodeURIComponent(row.key)}`, version);
+  return (
+    <>
+      <div className="desk-meta">
+        <Plate k={row.key} />
+        <StateChip state={row.state} human={row.human} paused={row.paused} held={row.held} />
+        <span className="faint" title={new Date(row.updated_at * 1000).toLocaleString()}>{since(row.updated_at, now)}</span>
+        <a className="open" href={`#/runs/${encodeURIComponent(row.key)}`}>Open ticket</a>
+      </div>
+      <h2>{row.title}</h2>
+      {error ? <p className="error" role="alert">{error} <button type="button" className="link" onClick={reload}>Try again</button></p>
+        : !data ? <Skeleton lines={3} />
+        : <Decide d={data} state={state} toast={toast} reload={reload} go={go} onSent={onSent}><Matter d={data} go={go} /></Decide>}
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------------- the line
+
+const PHONE = 640;
+
+/** The whole line in one picture: every ticket at its station, on the map. On a phone the map would be mostly out of
+ *  sight, so a compact strip of stations takes its place, with the tickets of the station you pick listed under it. */
+function Line({ bp, rows, live, now, go }: { bp: BP; rows: TicketRow[]; live: boolean; now?: number; go: Go }) {
+  const { ref, w } = useWidth();
+  const W = Math.max(MIN_W, w);
+  const geo = useMemo(() => geometry(bp, W), [bp, W]);
   const seen = useRef<Set<number>>(new Set());
   const [fresh, setFresh] = useState<Set<number>>(new Set());
-  const { ref, w } = useWidth();
-
   useEffect(() => {
-    if (!bp) return;
     const ids = bp.recent.map((r) => r.id);
     if (seen.current.size) setFresh(new Set(ids.filter((i) => !seen.current.has(i))));
     ids.forEach((i) => seen.current.add(i));
   }, [bp]);
-
-  const W = Math.max(MIN_W, w || MIN_W);
-  const geo = useMemo(() => (bp ? geometry(bp, W) : null), [bp, W]);
-  if (error) return (
-    <>
-    <section className="head"><div><p className="page">The line</p><h1>The line can't be drawn right now</h1></div></section>
-    <div className="empty" role="alert">
-      <h2>The console can't read the blueprint</h2>
-      <p>{error}</p>
-      <p className="faint">The line is drawn from stages/blueprint.yaml. Fix the file, or check that the factory is running, then try again.</p>
-      <button className="btn" onClick={reload}>Try again</button>
-    </div>
-    </>
-  );
-  if (!bp || !geo || !tickets) return <LineSkeleton />;
-
-  const all = tickets ?? [];
-  const active = all.filter((t) => !t.terminal);
-  const waiting = active.filter((t) => t.human).sort((a, b) => a.updated_at - b.updated_at); // longest wait first
-  const lastMove = bp.recent[0];
-  const onTickets = all.reduce((a, t) => a + t.cost_usd, 0);
-  const spentAll = spend ? spend.by_agent.reduce((a, r) => a + r.cost_usd, 0) : null;
-  const merged = all.filter((t) => ["merged", "deploy", "canary", "released", "monitor", "done"].includes(t.state)).length;
-  const n = waiting.length;
-
   return (
-    <>
-      <section className={`band reveal${live ? "" : " idle"}`} style={{ ["--d" as string]: 0 }} aria-labelledby="line-title">
-        <div className="band-head">
-          <p className="page"><span className="dot" aria-hidden="true" />{paused ? "The line is paused" : live ? "The line is running" : "The line is idle"}</p>
-          <h1 id="line-title">
-            {active.length === 0 ? "The line is empty"
-              : n === 0 ? `${active.length} ${active.length === 1 ? "ticket is" : "tickets are"} on the line, and nobody is waiting`
-              : n === 1 ? `${waiting[0].key} waits on a person`
-              : `${n} tickets wait on a person`}
-          </h1>
-          <p className="lede">
-            {active.length === 0
-              ? "Start a ticket, or assign one to the Factory Bot in the tracker. It appears at intake within seconds."
-              : `${active.length} on the line out of ${all.length} taken.`}
-            {lastMove ? ` Last move ${ago(lastMove.at, now)}: ${lastMove.ticket} to ${label(lastMove.to_state)}.` : ""}
-          </p>
-        </div>
-        {all.length > 0 && <div className="ledger">
-          {n > 0 ? (
-            <div className="stat lead lit">
-              <div className="v">{n}</div>
-              <div className="k">Waiting on a person</div>
-              <div className="s">longest: {waiting[0].key}, {since(waiting[0].updated_at, now)}</div>
-              <a className="btn small person" href={`#/runs/${encodeURIComponent(waiting[0].key)}`}>
-                <Waits size={14} />{waiting[0].held ? "Look at" : "Answer"} {waiting[0].key}<Icon name="arrow" size={14} />
-              </a>
-            </div>
-          ) : null}
-          <div className="stat lit">
-            <div className="v"><Figure value={active.length} format={(x) => String(Math.round(x))} /><small>of {all.length}</small></div>
-            <div className="k">On the line</div>
-            <div className="s">{merged} merged by people</div>
-          </div>
-          <div className="stat lit">
-            <div className="v">{spentAll === null ? <span className="faint">…</span> : <Figure value={spentAll} format={(x) => usd(x, 3)} />}</div>
-            <div className="k">Spent in all</div>
-            <div className="s">{usd(onTickets, 3)} on tickets</div>
-            {spend && spend.by_day.length > 1 && (
-              <>
-                <Spark points={spend.by_day.map((d) => d.cost_usd)} openLast
-                  label={`Spend per day over the last ${spend.by_day.length} active days, today still open`} />
-              </>
-            )}
-          </div>
-        </div>}
-      </section>
-
-      <section className="card map-card" aria-labelledby="map-title">
-        <div className="map-head">
-          <h2 id="map-title">Every ticket, at its station</h2>
-          <div className="legend" style={{ marginLeft: "auto" }} aria-label="Legend">
-            <span><i />The factory works</span>
-            <span><i className="person" />A person acts</span>
-          </div>
-        </div>
-        <p className="swipe">Swipe sideways to follow the line</p>
-        <div className="map-scroll" ref={ref} tabIndex={0} aria-label="The line, scrolls sideways on small screens">
-          <LineMap bp={bp} geo={geo} W={W} go={go} fresh={fresh} live={live} />
-        </div>
-        <OffLine bp={bp} go={go} />
-      </section>
-
-      {(waiting.length > 0 || bp.recent.length > 0) && (
-      <div className={`line-row${waiting.length === 0 || bp.recent.length === 0 ? " solo" : ""}`}>
-        {waiting.length > 0 && <section className="card reveal" style={{ ["--d" as string]: 3 }} aria-labelledby="q-title">
-          <h2 id="q-title">Waiting on a person</h2>
-          <ol className="queue">
-            {waiting.map((t) => (
-              <li key={t.key}>
-                <a href={`#/runs/${encodeURIComponent(t.key)}`}>
-                  <Plate k={t.key} tone="person" />
-                  <span className="what">
-                    <b>{t.title}</b>
-                    <span>{label(t.state)}: {firstSentence(bp.states[t.state]?.desc)}</span>
-                  </span>
-                  <span className="since" title={`Waiting since ${new Date(t.updated_at * 1000).toLocaleString()}`}>{since(t.updated_at, now)}</span>
-                </a>
-              </li>
-            ))}
-          </ol>
-        </section>}
-        {bp.recent.length > 0 && <section className="card reveal" style={{ ["--d" as string]: 4 }} aria-labelledby="f-title">
-          <h2 id="f-title">Latest moves</h2>
-          <ol className="feed">
-            {bp.recent.slice(0, 8).map((r) => {
-              const person = bp.states[r.to_state]?.human;
-              return (
-                <li key={r.id} className={fresh.has(r.id) ? "fresh" : undefined}>
-                  <span className="t" title={new Date(r.at * 1000).toLocaleString()}>{clock(r.at)}</span>
-                  <span>
-                    <span className="move">
-                      <a href={`#/runs/${encodeURIComponent(r.ticket)}`} aria-label={`Open ${r.ticket}`} style={{ textDecoration: "none" }}>
-                        <Plate k={r.ticket} tone={person ? "person" : "line"} />
-                      </a>
-                      <span>
-                        {r.from_state ? `${label(r.from_state)} → ` : "entered at "}
-                        <span className={`to${person ? " person" : ""}`}>{label(r.to_state)}</span>
-                      </span>
-                    </span>
-                    {r.why && <span className="why">{tidy(r.why)}</span>}
-                  </span>
-                </li>
-              );
-            })}
-          </ol>
-        </section>}
+    <motion.section layout="position" transition={GLIDE} className="card line map-card" aria-labelledby="line-h">
+      <div className="line-head">
+        <h2 id="line-h">Every ticket, at its station</h2>
+        <div className="map-legend" aria-label="Legend"><span><i />The factory works</span><span><i className="person" />A person acts</span></div>
       </div>
+      <div ref={ref}>
+        {w > 0 && (w < PHONE ? <Compact bp={bp} rows={rows} live={live} now={now} />
+          : <div className="map-scroll" tabIndex={w < MIN_W ? 0 : undefined} role={w < MIN_W ? "group" : undefined} aria-label={w < MIN_W ? "The line, scrolls sideways" : undefined}><LineMap bp={bp} geo={geo} W={W} go={go} fresh={fresh} live={live} /></div>)}
+      </div>
+    </motion.section>
+  );
+}
+
+function Compact({ bp, rows, live, now }: { bp: BP; rows: TicketRow[]; live: boolean; now?: number }) {
+  const [at, setAt] = useState<string | null>(null);
+  const picked = at ? rows.filter((r) => r.state === at) : [];
+  const chosen = at && picked.length ? at : null;
+  const list = chosen ? picked : rows.filter((r) => !r.human && !r.terminal);
+  const toggle = (id: string) => setAt(chosen === id ? null : id);
+  const aside = [...bp.layout.nodes.filter((n) => n.lane > 0).map((n) => n.id), ...bp.layout.globals].filter((id) => bp.tickets[id]?.length);
+  return (
+    <>
+      {aside.length > 0 && (
+        <div className="aside" role="group" aria-label="Off the main line">
+          {aside.map((id) => <button key={id} type="button" aria-pressed={chosen === id} onClick={() => toggle(id)}>{station(id)}<small>{bp.tickets[id].length}</small></button>)}
+        </div>
+      )}
+      <Strip bp={bp} live={live} chosen={chosen} toggle={toggle} />
+      {rows.length > 0 && (
+        <div className="line-list">
+          <h3>{chosen ? <>At {station(chosen)}<button type="button" className="link" onClick={() => setAt(null)}>Show what is moving</button></> : list.length ? "With the factory" : "Nothing is moving: every open ticket waits on a person"}</h3>
+          <TicketRows rows={list.slice(0, ROWS)} now={now} />
+          {list.length > ROWS && <a className="line-all" href="#/runs">All {list.length} in Runs</a>}
+        </div>
       )}
     </>
   );
 }
 
-const firstSentence = (s?: string) => (s ?? "").split(/(?<=\.)\s/)[0].replace(/\.$/, "");
+type Flight = { id: string; key: string; person: boolean; from: [number, number]; to: [number, number] };
 
-function LineMap({ bp, geo, W, go, fresh, live }: { bp: BP; geo: ReturnType<typeof geometry>; W: number; go: Go; fresh: Set<number>; live: boolean }) {
-  const { pos, track, len, sidings, H, labelY, dividerY } = geo;
-  const arrivals = new Set(bp.recent.filter((x) => fresh.has(x.id)).map((x) => x.ticket));
-  const prev = useRef<Record<string, string>>({});
-  const svgRef = useRef<SVGSVGElement>(null);
-  const stationOf: Record<string, string> = {};
-  for (const [state, list] of Object.entries(bp.tickets)) for (const t of list) stationOf[t.key] = state;
-  const movedNow = new Set(Object.keys(stationOf).filter((k) => prev.current[k] && prev.current[k] !== stationOf[k]));
-  useEffect(() => {
-    prev.current = stationOf;
-  });
-  // A ticket glides only for a moment after its own station or stack slot changes. Resizes, theme switches and
-  // re-renders never animate a token, so a plate can never be caught between two layouts.
-  const slot = useRef<Record<string, string>>({});
-  const glideUntil = useRef<Record<string, number>>({});
+/** The flat line: every station in order, a figure where tickets are, orange where a person acts. For phones. When a ticket changes station, its key travels there. */
+function Strip({ bp, live, chosen, toggle }: { bp: BP; live: boolean; chosen: string | null; toggle: (id: string) => void }) {
+  const still = useReducedMotion();
+  const track = useRef<HTMLOListElement>(null);
+  const prev = useRef<Record<string, string> | null>(null);
+  const [flights, setFlights] = useState<Flight[]>([]);
+  const spine = useMemo(() => bp.layout.nodes.filter((n) => n.lane === 0).sort((a, b) => a.rank - b.rank).map((n) => n.id), [bp]);
+  const count = (id: string) => bp.tickets[id]?.length ?? 0;
 
-  // On a phone the map scrolls: open it on the first station where a person is needed.
-  useEffect(() => {
-    const scroller = svgRef.current?.parentElement;
-    if (!scroller || scroller.scrollWidth <= scroller.clientWidth) return;
-    const xs = Object.entries(bp.tickets)
-      .filter(([s, l]) => l.length && bp.states[s]?.human && pos[s] && pos[s].row !== 2)
-      .map(([s]) => pos[s].x);
-    // Every amber station on the top row sits inside the first screen at 980px, so the line opens at its start.
-    if (xs.length) scroller.scrollLeft = Math.max(0, Math.min(...xs) - 320);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const tokens: { key: string; title: string; paused: boolean; state: string; x: number; y: number; o: number; extra?: number }[] = [];
-  const more: { state: string; n: number; x: number; y: number; keys: string[] }[] = [];
-  let o = 0;
-  for (const [state, list] of Object.entries(bp.tickets)) {
-    const p = pos[state];
-    if (!p) continue;
-    const xy = (i: number) =>
-      p.row === 2 ? { x: p.x - TOKEN_W / 2 + i * (TOKEN_W + 8), y: p.y - 46 } // above its own ring, then to the right
-        : p.lane > 0 ? { x: p.x - TOKEN_W / 2, y: p.y - 46 } // the siding holds one plate; more show as a count on it
-        : p.row === 0 ? { x: p.x - TOKEN_W / 2, y: p.y - 46 - i * STEP_Y } // newest nearest the line
-        : { x: p.x - TOKEN_W / 2, y: p.y + 20 + i * STEP_Y }; // the return row hangs below its stations
-    const cap = p.lane > 0 ? 1 : STACK;
-    list.slice(0, cap).forEach((t, i) => tokens.push({ ...t, state, ...xy(i), o: o++, extra: p.lane > 0 && i === 0 && list.length > 1 ? list.length - 1 : undefined }));
-    if (p.lane === 0 && list.length > STACK) more.push({ state, n: list.length - STACK, ...xy(STACK), keys: list.slice(STACK).map((t) => t.key) });
-  }
+  useLayoutEffect(() => {
+    const here: Record<string, string> = {};
+    for (const [s, list] of Object.entries(bp.tickets)) for (const t of list) here[t.key] = s;
+    const was = prev.current;
+    prev.current = here;
+    const el = track.current;
+    if (!was || !el || still || document.hidden) return;
+    const spot = (id: string): [number, number] | null => {
+      const n = el.querySelector<HTMLElement>(`[data-station="${id}"]`);
+      return n ? [n.offsetLeft + n.offsetWidth / 2, n.offsetTop] : null;
+    };
+    const moved = Object.keys(here).filter((k) => was[k] && was[k] !== here[k]).slice(0, 4).flatMap((key): Flight[] => {
+      const from = spot(was[key]), to = spot(here[key]);
+      return from && to ? [{ id: `${key}:${here[key]}`, key, person: !!bp.states[here[key]]?.human, from, to }] : [];
+    });
+    if (moved.length) setFlights((f) => [...f, ...moved]);
+  }, [bp, still]);
 
   return (
-    <svg ref={svgRef} className={`line-map${live ? "" : " idle"}`} width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="group"
-      aria-label="The blueprint as a line: stations and the tickets at them">
-      {sidings.map((d, i) => <path key={i} d={d} className="siding" />)}
-      <path d={track} className="track" />
-      <path d={track} className="track glow" />
-      <path d={track} className={`track lit${ENTERING ? " drawn" : ""}`} style={{ ["--len" as string]: len }} />
-      {live && (
-        // The runner is ticking: one light travels the line now and then. It stops the moment the line does.
-        <g className="runner-light" style={{ offsetPath: `path('${track}')` }} aria-hidden="true">
-          <circle r={9} className="glow" /><circle r={3.5} className="core" />
-        </g>
-      )}
-      {bp.layout.globals.length > 0 && (
-        <>
-          <text className="row-label" x={PADL - 24} y={labelY}>From any station, when needed</text>
-          <line className="divider" x1={PADL - 24} x2={W - PADR + 60} y1={dividerY} y2={dividerY} />
-        </>
-      )}
-
-      {Object.entries(pos).map(([id, p]) => {
-        const s = bp.states[id];
-        if (!s) return null;
-        const n = bp.tickets[id]?.length ?? 0;
-        const cls = ["station", s.human && "person", !s.built && "unbuilt", s.terminal && "terminal", n && "busy"].filter(Boolean).join(" ");
-        const above = p.row === 1 && p.lane === 0; // the return row carries its names above the line
+    <ol className={`stations${live ? " live" : ""}`} ref={track} aria-label="Stations, in order">
+      {spine.map((id) => {
+        const s = bp.states[id], n = count(id);
+        const cls = `${s?.human ? "gate" : ""}${s?.terminal ? " end" : ""}${n ? " busy" : ""}`;
+        const inner: ReactNode = (
+          <>
+            <span className="node">{n > 0 && <motion.b key={n} initial={{ scale: 0.8 }} animate={{ scale: 1 }} transition={{ type: "spring", stiffness: 500, damping: 24 }}>{n > 99 ? "99+" : n}</motion.b>}</span>
+            {" "}<span className="nm">{station(id)}</span>
+          </>
+        );
+        const tip = `${id}${s?.human ? " (a person acts)" : ""}: ${s?.desc ?? ""}`;
         return (
-          <g key={id} className={cls} style={{ ["--o" as string]: p.order }}>
-            <title>{`${label(id)}${s.human ? " (a person acts)" : ""}: ${s.desc}`}</title>
-            {n > 0 && <circle className="halo" cx={p.x} cy={p.y} r={16} />}
-            <circle className="ring" cx={p.x} cy={p.y} r={id === bp.start ? 7 : 6} />
-            <StationLabel x={p.x} y={above ? p.y - 24 : p.y + 28} up={above} text={label(id)} />
-          </g>
+          <li key={id} data-station={id} className={cls}>
+            {n > 0
+              ? <button type="button" aria-pressed={chosen === id} title={tip} onClick={() => toggle(id)}>{inner}<span className="sr"> {n === 1 ? "ticket" : "tickets"}{s?.human ? ", a person acts" : ""}</span></button>
+              : <span className="stop" title={tip}>{inner}</span>}
+          </li>
         );
       })}
-
-      {tokens.map((t) => {
-        const person = bp.states[t.state]?.human;
-        const mover = movedNow.has(t.key);
-        const here = `${t.state}:${t.o}:${t.y}`;
-        const was = slot.current[t.key];
-        if (was && was.split(":")[0] !== t.state) glideUntil.current[t.key] = Date.now() + 1400;
-        else if (was && was !== here && was.split(":")[2] !== String(t.y)) glideUntil.current[t.key] = Date.now() + 700;
-        slot.current[t.key] = here;
-        const glide = (glideUntil.current[t.key] ?? 0) > Date.now();
-        const w = t.extra ? TOKEN_W + 28 : TOKEN_W;
-        return (
-          <g key={t.key} className={`token${person ? " person" : ""}${t.paused ? " paused" : ""}${glide ? " glide" : ""}${mover ? " mover" : ""}${arrivals.has(t.key) ? " arrived" : ""}`}
-            style={{ transform: `translate(${t.extra ? t.x - 14 : t.x}px, ${t.y}px)` }}
-            tabIndex={0} role="link"
-            aria-label={`${t.key} at ${label(t.state)}${person ? ", waiting on a person" : ""}${t.paused ? ", paused" : ""}${t.extra ? `, and ${t.extra} more here` : ""}`}
-            onClick={() => go("runs", t.key)}
-            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go("runs", t.key); } }}>
-            <title>{`${t.key}: ${t.title}`}</title>
-            <g className="token-in" style={{ ["--o" as string]: t.o }}>
-              <rect className="hit" x={-4} y={-9} width={w + 8} height={44} fill="transparent" />
-              {/* water-drop ring: the plate's own border travels out and fades. Drawn first, so the plate covers it. */}
-              {!t.paused && !bp.states[t.state]?.terminal && (
-                <rect className="ripple" width={w} height={TOKEN_H} rx={6} aria-hidden="true"
-                  style={{ ["--sx" as string]: (w + 52) / w, ["--sy" as string]: (TOKEN_H + 36) / TOKEN_H }} />
-              )}
-              <rect width={w} height={TOKEN_H} rx={6} />
-              <text x={TOKEN_W / 2} y={17.5} textAnchor="middle">{t.key}</text>
-              {t.extra ? <text className="extra" x={TOKEN_W + 12} y={17.5} textAnchor="middle">+{t.extra}</text> : null}
-            </g>
-          </g>
-        );
-      })}
-      {more.map((m) => (
-        <g key={m.state} className="token more" style={{ transform: `translate(${m.x}px, ${m.y}px)` }}>
-          <title>{m.keys.join(", ")}</title>
-          <rect width={TOKEN_W} height={TOKEN_H} rx={6} />
-          <text x={TOKEN_W / 2} y={17.5} textAnchor="middle">+{m.n} more</text>
-        </g>
+      {flights.map((f) => (
+        <motion.li key={f.id} className={`flight${f.person ? " gate" : ""}`} aria-hidden="true"
+          initial={{ x: f.from[0], y: f.from[1] - 8, opacity: 0, scale: 0.8 }} animate={{ x: f.to[0], y: f.to[1] - 8, opacity: [0, 1, 1, 0], scale: 1 }}
+          transition={{ duration: 0.9, ease: [0.5, 0, 0.2, 1], opacity: { duration: 0.95, times: [0, 0.15, 0.8, 1] } }}
+          onAnimationComplete={() => setFlights((all) => all.filter((x) => x.id !== f.id))}><span>{f.key}</span></motion.li>
       ))}
-    </svg>
+    </ol>
   );
 }
 
-/** Long station names wrap onto two lines so neighbours never collide. Above the line, they stack upward. */
-function StationLabel({ x, y, text, up }: { x: number; y: number; text: string; up?: boolean }) {
-  const words = text.split(" ");
-  const lines = words.length > 2 ? [words.slice(0, words.length - 2).join(" "), words.slice(-2).join(" ")] : [text];
-  const top = up ? y - (lines.length - 1) * 16 : y;
+export function TicketRows({ rows, now }: { rows: TicketRow[]; now?: number }) {
   return (
-    <text x={x} y={top} textAnchor="middle">
-      {lines.map((l, i) => <tspan key={i} x={x} dy={i ? 16 : 0}>{l}</tspan>)}
-    </text>
-  );
-}
-
-/** Phones: tickets that left the line (blocked, escalated, …) as a plain list, so they are never scrolled away. */
-function OffLine({ bp, go }: { bp: BP; go: Go }) {
-  const off = bp.layout.globals.flatMap((g) => (bp.tickets[g] ?? []).map((t) => ({ ...t, state: g })));
-  if (!off.length) return null;
-  return (
-    <ul className="offline" aria-label="Tickets off the line">
-      {off.map((t) => (
-        <li key={t.key}>
-          <button className="btn small person" onClick={() => go("runs", t.key)}>
-            <Waits size={14} /><span className="mono">{t.key}</span> {label(t.state)}: a person acts
-          </button>
-        </li>
-      ))}
+    <ul className="rows tickets">
+      <AnimatePresence initial={false} mode="popLayout">
+        {rows.map((t) => (
+          <motion.li key={t.key} layout="position" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.1 } }} transition={GLIDE}>
+            <a className="rowline" href={`#/runs/${encodeURIComponent(t.key)}`}>
+              <Plate k={t.key} />
+              <span className="tt" title={t.title}>{t.title}</span>
+              <StateChip state={t.state} human={t.human} terminal={t.terminal} paused={t.paused} held={t.held} />
+              <time className="faint" title={new Date(t.updated_at * 1000).toLocaleString()}>{since(t.updated_at, now)}</time>
+            </a>
+          </motion.li>
+        ))}
+      </AnimatePresence>
     </ul>
   );
 }
 
-/** Loading: the ledger and the line at their final size, rings at 40%, so nothing jumps when the data lands. */
-function LineSkeleton() {
-  const W = 1200, rows = [110, 440];
+/** What happened lately and what it cost: asked for, not shown to everyone all day. */
+function Activity({ bp, rows, version, now }: { bp: BP; rows: TicketRow[]; version?: string; now?: number }) {
+  const { data: spend } = useLive<Spend>("/api/metrics", version);
+  const all = spend ? spend.by_agent.reduce((a, r) => a + r.cost_usd, 0) : null;
+  const merged = rows.filter((t) => ["merged", "deploy", "canary", "released", "monitor", "done"].includes(t.state)).length;
+  const onTickets = rows.reduce((a, t) => a + t.cost_usd, 0);
   return (
-    <div aria-busy="true" aria-label="Reading stages/blueprint.yaml">
-      <div className="band">
-      <div className="band-head"><p className="page">The line</p><h1 style={{ opacity: 0.6 }}>Reading the blueprint…</h1></div>
-      <div className="ledger">
-        {[0, 1, 2, 3].map((i) => (
-          <div className="stat" key={i}><div className="skeleton"><span style={{ height: 32, width: "40%" }} /><span style={{ width: "70%" }} /><span style={{ width: "55%" }} /></div></div>
-        ))}
-      </div>
-      </div>
-      <div className="card map-card" style={{ marginTop: "var(--gap)" }}>
-        <svg className="ghost-map" viewBox={`0 0 ${W} 600`} preserveAspectRatio="xMidYMid meet" aria-hidden="true">
-          <path d={`M 76 ${rows[0]} H ${W - 160} A 52 52 0 0 1 ${W - 108} ${rows[0] + 52} V ${rows[1] - 52} A 52 52 0 0 1 ${W - 160} ${rows[1]} H 76`} />
-          {rows.map((y) => Array.from({ length: 9 }, (_, i) => <circle key={`${y}${i}`} cx={76 + (i * (W - 236)) / 8} cy={y} r={7} />))}
-        </svg>
-      </div>
-    </div>
+    <>
+      <dl className="fig-stats">
+        <Stat label="Tickets taken" value={rows.length} />
+        <Stat label="Merged" value={merged} />
+        <Stat label="Spent" note={`${usd(onTickets, 3)} of it on tickets`} value={all === null ? "–" : usd(all, 2)} />
+      </dl>
+      {spend && spend.by_day.length > 1 && (
+        <div className="row spread"><span className="faint">Spend per day</span>
+          <Spark points={spend.by_day.map((d) => d.cost_usd)} openLast label={`Spend per day over the last ${spend.by_day.length} active days, today still open`} /></div>
+      )}
+      <ol className="feed">
+        {bp.recent.map((r) => {
+          return (
+              <li key={r.id}>
+                <a href={`#/runs/${encodeURIComponent(r.ticket)}`} aria-label={`Open ${r.ticket}`}><Plate k={r.ticket} /></a>
+                <span>
+                  <b>{r.from_state ? `${station(r.from_state)} to ${station(r.to_state)}` : `Entered at ${station(r.to_state)}`}</b>
+                  {r.why && <small>{cap(tidy(r.why))}</small>}
+                </span>
+                <time className="faint" title={new Date(r.at * 1000).toLocaleString()}>{since(r.at, now)}</time>
+              </li>
+          );
+        })}
+      </ol>
+    </>
   );
 }

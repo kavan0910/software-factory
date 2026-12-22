@@ -1,17 +1,18 @@
 export type Page = "blueprint" | "runs" | "dashboard" | "scorers" | "benchmarks" | "knowledge" | "definition" | "projects" | "settings" | "users";
 export type Route = { view: "overview" } | { view: "console"; page: Page; ticket?: string; join?: boolean; setup?: boolean };
+export type Group = "Work" | "Measure" | "Set up";
 
-export const PAGES: { id: Page; name: string; icon: "line" | "runs" | "dashboard" | "scorers" | "benchmarks" | "doc" | "definition" | "settings" | "book" | "users" | "projects" }[] = [
-  { id: "blueprint", name: "The line", icon: "line" },
-  { id: "runs", name: "Runs", icon: "runs" },
-  { id: "dashboard", name: "Dashboard", icon: "dashboard" },
-  { id: "scorers", name: "Scorers", icon: "scorers" },
-  { id: "benchmarks", name: "Benchmarks", icon: "benchmarks" },
-  { id: "knowledge", name: "Knowledge", icon: "book" },
-  { id: "definition", name: "Definition", icon: "definition" },
-  { id: "projects", name: "Projects", icon: "projects" },
-  { id: "users", name: "Users", icon: "users" },
-  { id: "settings", name: "Settings", icon: "settings" },
+export const PAGES: { id: Page; name: string; group: Group; icon: "line" | "runs" | "dashboard" | "scorers" | "benchmarks" | "doc" | "definition" | "settings" | "book" | "users" | "projects" }[] = [
+  { id: "blueprint", name: "The line", icon: "line", group: "Work" },
+  { id: "runs", name: "Runs", icon: "runs", group: "Work" },
+  { id: "projects", name: "Projects", icon: "projects", group: "Work" },
+  { id: "dashboard", name: "Dashboard", icon: "dashboard", group: "Measure" },
+  { id: "scorers", name: "Scorers", icon: "scorers", group: "Measure" },
+  { id: "benchmarks", name: "Benchmarks", icon: "benchmarks", group: "Measure" },
+  { id: "knowledge", name: "Knowledge", icon: "book", group: "Set up" },
+  { id: "definition", name: "Definition", icon: "definition", group: "Set up" },
+  { id: "users", name: "Users", icon: "users", group: "Set up" },
+  { id: "settings", name: "Settings", icon: "settings", group: "Set up" },
 ];
 
 /** The overview lives at /, where a #fragment is a section; the console lives at /console/, where it is a page. */

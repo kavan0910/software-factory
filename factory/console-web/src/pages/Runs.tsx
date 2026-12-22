@@ -1,267 +1,222 @@
-import { useEffect, useState } from "react";
-import { ago, clock, get, label, post, tidy, useLive, usd, type TicketRow } from "../api";
-import type { Go } from "../App";
+import { useEffect, useMemo, useState } from "react";
+import { motion } from "motion/react";
+import { ago, clock, get, label, post, tidy, useLive, usd, type LineState, type TicketRow } from "../api";
+import type { Go, Toast } from "../App";
 import { useAuth } from "../auth";
-import { useRef } from "react";
+import { Auto, Decide, Problem, Steer, acts, moveTitle, say, waitsOn } from "../decide";
+import { isOver, station } from "../stations";
+import { stepError, type Detail, type Mission } from "../ticket";
+import { EASE, Empty, Failed, Icon, Markdown, MiniLine, More, PageHead, Plate, Result, Seg, Skeleton, StateChip, TabPanel, Tabs, type LineShape } from "../ui";
+import { Halt, since, type Table } from "./Blueprint";
 import { Changes } from "./Changes";
-import { Icon, Markdown, MiniLine, Plate, Skeleton, Waits, type LineShape } from "../ui";
-
-type Detail = {
-  key: string; title: string; description: string; state: string; human: boolean; creator: string; type: string;
-  work_type: string | null; size: string | null; round: number; paused: boolean; cost_usd: number;
-  spec: { summary: string; criteria: { given: string; when: string; then: string }[]; assumptions: string[] } | null;
-  plan: { size: string; subtasks: { id: string; title: string; owner: string; files: string[] }[] } | null;
-  project: string | null; project_name: string | null; repos: string[]; your_role: string | null;
-  flags: Record<string, any>;
-  transitions: { from_state: string | null; to_state: string; why: string; at: number }[];
-  runs: { id: number; agent: string; stage: string; attempt: number; model: string; tokens_in: number; tokens_out: number; tokens_cached: number; cost_usd: number; seconds: number; status: string; at: number }[];
-  predictions: { round: number; qno: number; question: string; predicted: string | null; confidence: number | null; actual: string | null; matched: number | null; leading: boolean; sealed_hash: string }[];
-  comments: { id: string; author: string; body: string; at: number; bot: boolean }[];
-  scores: { scorer: string; score: number; threshold: number; passed: number; reason: string; evidence: string[] }[];
-  notes: { id: number; note: string; by: string; at: number; read_at: number | null; read_by: string | null }[];
-  artifacts: string[];
-  mission: Mission | null;
-  hook_runs: { id: number; hook: string; scope: string; event: string; ok: boolean; blocking: boolean; output: string; at: number; detail: Record<string, string> }[];
-};
-
-type Mission = {
-  milestones: { id: string; title: string; goal: string; status: string; sealed: { status?: string; count?: number } }[];
-  children: { id: string; title: string; milestone: string; depends_on: string[]; ticket: string | null; repo?: string; state: string | null; status: string }[];
-};
-
-type StepError = { state: string; kind: string; message: string; count: number; at: number; retry_at: number | null; held: boolean };
-
-type HookBlock = { from: string; to: string; hooks: string[]; reason: string; at: number };
-
-/** What the person does at each gate, in one plain sentence (the gate's own description is in its tooltip). */
-const YOUR_MOVE: Record<string, { title: string; how: string; command?: string }> = {
-  "awaiting-creator": { title: "Answer the questions", how: "The factory asked in the thread. Reply with numbered answers; it writes the spec from them." },
-  "awaiting-approval": { title: "Approve the spec", how: "Read the spec under Artifacts. Approve it, or reply with what to change and it revises.", command: "/approve" },
-  "awaiting-plan-approval": { title: "Approve the plan", how: "Read the plan under Artifacts. Approve it, or comment on a line and the Lead revises it.", command: "/approve-plan" },
-  "awaiting-mission-approval": { title: "Approve the mission", how: "The ticket is too big for one pull request, so it was split into milestones (below). Approve them, or reply to revise.", command: "/approve-mission" },
-  "awaiting-review": { title: "Review the pull request", how: "Review it where it lives. Requested changes come back to the Dev; merging is yours alone." },
-  blocked: { title: "Unblock it", how: "Nobody replied in time, so the ticket stopped. Reply in the thread and it picks up where it left off." },
-  escalated: { title: "Decide what happens next", how: "The factory stopped here. A reply or a note does not restart it: read the latest comment, then run `factory resume <ticket> --here` to carry on where it stopped, or `factory resume <ticket>` to start again from clarify." },
-  "over-budget": { title: "Raise the budget or stop", how: "The ticket reached its hard budget. Steer it with a narrower plan, or leave it stopped." },
-  "handed-off": { title: "It is in your session", how: "The ticket was handed to a person's own Claude Code session. Hand it back when you're done." },
-};
 
 type Filter = "all" | "waiting" | "moving" | "finished";
+type HookBlock = { from: string; to: string; hooks: string[]; reason: string; at: number };
+const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+const PAGE = 40;
 
-/** What a person may do to a ticket is their role in its project, not an account-wide switch. */
-const acts = (d: { your_role: string | null }) => d.your_role === "manager" || d.your_role === "operator";
+const source = (s: string) => (s.startsWith("charter:") ? `Charter ${s.slice(8)}` : s.startsWith("recipe:") ? `Recipe ${s.slice(7)}` : cap(s));
 
-export function Runs({ version, go, selected, toast, now, start }: { version?: string; go: Go; selected?: string; toast: (m: string) => void; now?: number; start?: () => void }) {
-  const { data: rows, error } = useLive<TicketRow[]>("/api/tickets", version);
-  const several = useAuth().projects.length > 1;
-  const { data: shape } = useLive<LineShape>(rows ? "/api/blueprint" : null, "static");
+type Props = { version?: string; go: Go; selected?: string; table: Table; state: LineState | null; toast: Toast; now?: number; start?: () => void };
+
+export function Runs(p: Props) {
+  // kept here, not in the list, so coming back from a ticket finds the list as it was
   const [filter, setFilter] = useState<Filter>("all");
-  const key = selected ?? rows?.[0]?.key;
-  // On narrow screens the detail sits under the list: bring it into view when a ticket is chosen.
-  useEffect(() => {
-    if (selected && window.innerWidth < 1200) document.getElementById("run-detail")?.scrollIntoView({ block: "start" });
-  }, [selected]);
-  const shown = (rows ?? []).filter((r) =>
-    filter === "all" ? true : filter === "waiting" ? r.human && !r.terminal : filter === "moving" ? !r.human && !r.terminal : r.terminal);
-  const counts = {
-    all: rows?.length ?? 0,
-    waiting: rows?.filter((r) => r.human && !r.terminal).length ?? 0,
-    moving: rows?.filter((r) => !r.human && !r.terminal).length ?? 0,
-    finished: rows?.filter((r) => r.terminal).length ?? 0,
-  };
+  const [q, setQ] = useState("");
+  const { data: shape } = useLive<LineShape>(p.state ? "/api/blueprint" : null, "static");
+  const list = useMemo(() => ordered(p.table.rows ?? [], filter, q), [p.table.rows, filter, q]);
+  if (p.selected) return <Ticket key={p.selected} {...p} ticketKey={p.selected} list={list} shape={shape} />;
+  return <List {...p} shape={shape} filter={filter} setFilter={setFilter} q={q} setQ={setQ} list={list} />;
+}
 
+const waits = (r: TicketRow) => r.human && !r.terminal;
+const kind = (r: TicketRow): Exclude<Filter, "all"> => (r.terminal ? "finished" : waits(r) ? "waiting" : "moving");
+const GROUPS: [Exclude<Filter, "all">, string][] = [["waiting", "Needs a person"], ["moving", "With the factory"], ["finished", "Finished"]];
+
+/** The list as it is read: what waits first, then what moves, then what is over. */
+function ordered(rows: TicketRow[], filter: Filter, q: string) {
+  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const rank = { waiting: 0, moving: 1, finished: 2 };
+  return rows
+    .filter((r) => (filter === "all" || kind(r) === filter) && words.every((w) => `${r.key} ${r.title} ${r.project_name ?? ""} ${station(r.state)}`.toLowerCase().includes(w)))
+    .sort((a, b) => rank[kind(a)] - rank[kind(b)] || b.updated_at - a.updated_at);
+}
+
+function List({ table, now, start, shape, filter, setFilter, q, setQ, list }: Props & { shape: LineShape | null; filter: Filter; setFilter: (f: Filter) => void; q: string; setQ: (q: string) => void; list: TicketRow[] }) {
+  const { rows, error, retry } = table;
+  const several = useAuth().projects.length > 1;
+  const [limit, setLimit] = useState(PAGE);
+  const n = (k: Filter) => rows?.filter((r) => k === "all" || kind(r) === k).length ?? 0;
+  if (error && !rows) return <><PageHead title="Runs" /><Failed what="the tickets" error={error} retry={retry} /></>;
+  if (!rows) return <div aria-busy="true"><PageHead title="Runs" /><div className="card"><Skeleton lines={6} /></div></div>;
+  if (!rows.length) return (
+    <><PageHead title="Runs" />
+      <Empty title="No ticket has reached the factory yet" action={start && <button className="btn primary lead" onClick={start}><Icon name="plus" size={17} />Start a ticket</button>}>
+        <p>Start one here, or assign a ticket to the Factory Bot in the tracker. It shows up at Intake within seconds.</p>
+      </Empty></>
+  );
+  const shown = list.slice(0, limit);
   return (
     <>
-      <section className="head">
-        <div>
-          <p className="page">Runs</p>
-          <h1>Every ticket the factory has taken</h1>
-          <p className="lede">Where each one is and what it cost. Open one for its thread, agents and artifacts, or to steer it.</p>
-        </div>
-      </section>
-      {error && <div className="empty" role="alert"><h2>The console can't read the runs</h2><p>{error}</p></div>}
-      {!rows && !error && (
-        <div className="split"><div className="card"><Skeleton lines={6} /></div><div className="card"><Skeleton lines={8} /></div></div>
-      )}
-      {rows && rows.length === 0 && (
-        <div className="empty">
-          <h2>No ticket has reached the factory yet</h2>
-          <p>Start one here, or assign a ticket to the Factory Bot in the tracker. It shows up at intake within seconds.</p>
-          {start && <button className="btn" onClick={start}><Icon name="plus" size={16} />Start a ticket</button>}
-        </div>
-      )}
-      {rows && rows.length > 0 && (
-        <div className="split">
-          <section className="card flush" aria-label="All runs">
-            <div className="board-filter">
-              <div className="seg" role="group" aria-label="Show">
-                {([["all", "All"], ["waiting", "Waiting on a person"], ["moving", "Moving"], ["finished", "Finished"]] as const).map(([f, name]) => (
-                  <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)}>
-                    {f === "waiting" && <Icon name="person" size={13} />}{name} <span className="faint">{counts[f]}</span>
-                  </button>
+      <PageHead title="Runs" />
+      <div className="runs-tools">
+        <Seg label="Show" value={filter} onChange={(f) => { setFilter(f); setLimit(PAGE); }} options={[
+          { id: "all", label: "All", count: n("all") }, { id: "waiting", label: "Needs a person", count: n("waiting") },
+          { id: "moving", label: "Moving", count: n("moving") }, { id: "finished", label: "Finished", count: n("finished") }]} />
+        <label className="find"><Icon name="search" size={17} /><input type="search" aria-label="Find a ticket" placeholder="Find a ticket" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+      </div>
+      <div className="card runs">
+        {shown.length === 0 && (
+          <Empty title={q ? `No ticket matches “${q}”` : "No ticket here right now"} action={<button className="btn small" onClick={() => { setQ(""); setFilter("all"); }}>Show every ticket</button>} />
+        )}
+        {GROUPS.map(([k, name]) => {
+          const group = shown.filter((r) => kind(r) === k);
+          return group.length > 0 && (
+            <section key={k} aria-label={name}>
+              {filter === "all" && <h2>{name}</h2>}
+              <ul className="rows">
+                {group.map((r) => (
+                  <motion.li key={r.key} layout="position" transition={{ duration: 0.24, ease: EASE }}>
+                    <a className="rowline" href={`#/runs/${encodeURIComponent(r.key)}`}>
+                      <Plate k={r.key} />
+                      <span className="tt"><span title={r.title}>{r.title}</span>{(several && r.project_name) || r.pr ? <small>{[several && r.project_name, r.pr && `${r.draft ? "draft PR" : "PR"} #${r.pr.number}`].filter(Boolean).join(", ")}</small> : null}</span>
+                      <span className="st"><StateChip state={r.state} human={r.human} terminal={r.terminal} paused={r.paused} held={r.held} />{!r.terminal && <MiniLine bp={shape} state={r.state} />}</span>
+                      <span className="cost" title="Spent so far">{usd(r.cost_usd, 2)}</span>
+                      <time className="faint" title={new Date(r.updated_at * 1000).toLocaleString()}>{since(r.updated_at, now)}</time>
+                    </a>
+                  </motion.li>
                 ))}
-              </div>
-            </div>
-            <div className="table-wrap">
-              <table className="board">
-                <thead>
-                  <tr><th style={{ minWidth: 200 }}>Ticket</th><th>Station</th><th className="num">Cost, updated</th></tr>
-                </thead>
-                <tbody>
-                  {shown.map((r) => {
-                    const waits = r.human && !r.terminal;
-                    return (
-                      <tr key={r.key} className={`click${r.key === key ? " sel" : ""}${waits ? " person" : ""}`} tabIndex={0}
-                        aria-selected={r.key === key} aria-label={`${r.key}: ${r.title}, at ${label(r.state)}`}
-                        onClick={() => go("runs", r.key)}
-                        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go("runs", r.key); } }}>
-                        <td>
-                          <div className="title" title={r.title}>{r.title}</div>
-                          <div className="who"><Plate k={r.key} tone={r.terminal ? "done" : waits ? "person" : "line"} /><span className="src">{source(r.source)}{several && r.project_name ? ` · ${r.project_name}` : ""}</span></div>
-                        </td>
-                        <td>
-                          <StateChip state={r.state} human={r.human} terminal={r.terminal} paused={r.paused} />
-                          <MiniLine bp={shape} state={r.state} />
-                          {r.pr && <div><a className="pr" href={r.pr.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>PR #{r.pr.number}{r.draft ? ", draft" : ""}</a></div>}
-                        </td>
-                        <td className="num">{usd(r.cost_usd, 3)}<div className="faint" style={{ marginTop: 4 }} title={new Date(r.updated_at * 1000).toLocaleString()}>{ago(r.updated_at, now)}</div></td>
-                      </tr>
-                    );
-                  })}
-                  {shown.length === 0 && <tr><td colSpan={3} className="muted" style={{ padding: 20 }}>No ticket here right now.</td></tr>}
-                </tbody>
-              </table>
-            </div>
-          </section>
-          {key && <TicketDetail ticketKey={key} version={version} toast={toast} now={now} />}
-        </div>
-      )}
+              </ul>
+            </section>
+          );
+        })}
+        {list.length > limit && <button type="button" className="btn ghost" onClick={() => setLimit(limit + PAGE)}>Show {Math.min(PAGE, list.length - limit)} more of {list.length}</button>}
+      </div>
     </>
   );
 }
 
-const source = (s: string) => (s.startsWith("charter:") ? `filed by charter ${s.slice(8)}` : s.startsWith("recipe:") ? `filed by recipe ${s.slice(7)}` : `from the ${s}`);
+// ---------------------------------------------------------------------------------------------------- one ticket
 
-export function StateChip({ state, human, terminal, paused }: { state: string; human: boolean; terminal?: boolean; paused?: boolean }) {
-  const cls = terminal ? "chip quiet" : human ? "chip person" : "chip line";
-  const waits = human && !terminal;
-  return (
-    <span style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
-      <span className={cls} title={waits ? "Waits on a person" : terminal ? "Finished" : "The factory is working on it"}>
-        {waits && <Waits size={13} />}
-        {label(state)}
-      </span>
-      {paused && <span className="chip person"><Icon name="pause" size={13} />Paused</span>}
-    </span>
-  );
-}
+const TABS = ["Timeline", "Changes", "Thread", "Artifacts", "Agents", "Checks"] as const;
+type Tab = (typeof TABS)[number];
 
-const TABS = ["Timeline", "Thread", "Changes", "Agents", "Artifacts", "Scores", "Predictions"] as const;
-
-function TicketDetail({ ticketKey, version, toast, now }: { ticketKey: string; version?: string; toast: (m: string) => void; now?: number }) {
+function Ticket({ ticketKey, version, toast, now, go, state, list, shape }: Props & { ticketKey: string; list: TicketRow[]; shape: LineShape | null }) {
   const { data: d, error, reload } = useLive<Detail>(`/api/tickets/${encodeURIComponent(ticketKey)}`, version);
-  const [tab, setTab] = useState<(typeof TABS)[number]>("Timeline");
-  if (error)
-    return (
-      <div className="card empty" role="alert">
-        <h2>No ticket called {ticketKey}</h2>
-        <p>It may have been typed wrong, or it hasn't reached the factory yet. Ticket ids look like FACT-7.</p>
-        <a className="btn" href="#/runs">Back to all runs</a>
-      </div>
-    );
-  if (!d) return <div className="card" aria-busy="true"><Skeleton lines={2} /><div style={{ height: 24 }} /><Skeleton lines={6} /></div>;
-  const pr = d.flags.pr as { number: number; url: string } | undefined;
-  const terminal = ["done", "rejected"].includes(d.state);
-  const waits = d.human && !terminal;
-  const passed = d.scores.filter((s) => s.passed).length;
-  const count: Partial<Record<(typeof TABS)[number], string>> = {
-    Changes: d.flags.changed?.length ? String(d.flags.verify?.changed_files?.length || d.flags.changed.length) : undefined,
-    Thread: String(d.comments.length), Agents: String(d.runs.length),
-    Scores: d.scores.length ? `${passed}/${d.scores.length}` : undefined, Predictions: d.predictions.length ? String(d.predictions.length) : undefined,
-  };
-
-  return (
-    <section className="card detail" id="run-detail" aria-label={`${d.key} detail`}>
-      <a className="back" href="#/runs">All runs</a>
-      <div className="detail-head">
-        <div style={{ minWidth: 0, flex: 1 }}>
-          <div className="meta">
-            <Plate k={d.key} tone={terminal ? "done" : waits ? "person" : "line"} />
-            <span>{d.type}</span>
-            {d.work_type && <span className="tag" style={{ margin: 0 }}>{d.work_type}</span>}
-            {d.size && <span className="tag" style={{ margin: 0 }} title="Size">{d.size}</span>}
-            <span className="status-end"><StateChip state={d.state} human={d.human} terminal={terminal} paused={d.paused} /></span>
-          </div>
-          <h2>{d.title}</h2>
-        </div>
-      </div>
-
-      <Route d={d} />
-
-      <dl className="facts">
-        {d.project_name && <div><dt>Project</dt><dd>{d.project_name}</dd></div>}
-        {d.repos.length > 0 && <div><dt>{d.repos.length > 1 ? "Repos" : "Repo"}</dt><dd className="mono">{d.repos.join(", ")}</dd></div>}
-        <div><dt>Creator</dt><dd>{d.creator}</dd></div>
-        <div><dt>Spent</dt><dd className="mono">{usd(d.cost_usd, 3)}</dd></div>
-        {pr && <div><dt>Pull request</dt><dd><a href={pr.url} target="_blank" rel="noreferrer">#{pr.number}{d.flags.draft ? ", draft" : ""}</a></dd></div>}
-        {d.hook_runs.length > 0 && <div><dt>Hooks</dt><dd>{d.hook_runs.filter((r) => r.ok).length} passed, {d.hook_runs.filter((r) => !r.ok).length} failed</dd></div>}
-      </dl>
-      {(d.flags.clarify_level || d.flags.sealed) && (
-        <dl className="kv" style={{ marginBottom: 18 }}>
-          {d.flags.clarify_level && (<><dt>Clarification</dt><dd>{cap(tidy(d.flags.clarify_reason))}<span className="tag" title="Clarification level">{d.flags.clarify_level}</span></dd></>)}
-          {d.flags.sealed && (<><dt>Sealed scenarios</dt><dd>{sealedLine(d.flags.sealed, d.flags.verify?.sealed)}</dd></>)}
-        </dl>
+  const [picked, setTab] = useState<Tab | null>(() => {
+    const t = sessionStorage.getItem("ticket-tab") as Tab | null;
+    return t && TABS.includes(t) ? t : null;
+  });
+  const [steering, setSteering] = useState(() => !!sessionStorage.getItem("ticket-steer"));
+  useEffect(() => { sessionStorage.removeItem("ticket-tab"); sessionStorage.removeItem("ticket-steer"); }, []); // asked for once, by the link that led here
+  const { busy, act } = useAct(toast, reload);
+  const i = list.findIndex((r) => r.key === ticketKey);
+  const beside = (n: number) => list[i + n];
+  const nav = (
+    <nav className="crumb" aria-label="Runs">
+      <a href="#/runs"><Icon name="back" size={17} />Runs</a>
+      {i >= 0 && list.length > 1 && (
+        <span className="row">
+          {([[-1, "Previous ticket", "back"], [1, "Next ticket", "next"]] as const).map(([n, name, icon]) => {
+            const to = beside(n);
+            return <button key={n} type="button" className="iconbtn" aria-label={name} title={to ? `${name}: ${to.key}` : name} disabled={!to} onClick={() => to && go("runs", to.key)}><Icon name={icon} size={18} /></button>;
+          })}
+        </span>
       )}
+    </nav>
+  );
+  if (error && !d) return <>{nav}<Empty alert page title={`No ticket called ${ticketKey}`} action={<a className="btn" href="#/runs">Back to all runs</a>}><p>It may have been typed wrong, or it hasn't reached the factory yet. Ticket ids look like FACT-7.</p><p className="faint">{error}</p></Empty></>;
+  if (!d) return <div aria-busy="true">{nav}<Skeleton lines={2} /><div className="card" style={{ marginTop: 24 }}><Skeleton lines={6} /></div></div>;
 
+  const over = isOver(d.state);
+  const tab = picked ?? (d.state === "awaiting-review" ? "Changes" : "Timeline"); // a reviewer came to read the code
+  const files: number = d.flags.changed?.length ? d.flags.verify?.changed_files?.length || d.flags.changed.length : 0;
+  const failed = stepError(d);
+  const waiting = waitsOn(d);
+  const mission = d.mission ?? (d.flags.mission_plan?.milestones ? planned(d.flags.mission_plan) : null);
+  const checks = d.scores.length + d.predictions.length + d.hook_runs.length;
+  const passed = d.scores.filter((s) => s.passed).length;
+  return (
+    <>
+      {nav}
+      <header className="thead">
+        <div className="desk-meta"><Plate k={d.key} /><StateChip state={d.state} human={d.human} terminal={over} paused={d.paused} held={failed?.held} /></div>
+        <h1>{d.title}</h1>
+        {acts(d) && !over && (
+          <div className="phead-acts">
+            <button type="button" className="btn small" aria-expanded={steering} onClick={() => setSteering(!steering)}><Icon name="steer" size={15} />Steer</button>
+            <button type="button" className={`btn small${d.paused ? " primary" : ""}`} disabled={busy}
+              onClick={() => act(() => post(`/api/tickets/${encodeURIComponent(d.key)}/${d.paused ? "resume" : "pause"}`), d.paused ? `${d.key} resumed` : `${d.key} paused`)}>
+              <Icon name={d.paused ? "play" : "pause"} size={15} />{d.paused ? "Resume" : "Pause"}
+            </button>
+          </div>
+        )}
+      </header>
+      {!over && shape && <MiniLine bp={shape} state={d.state} />}
+      <Halt state={state} toast={toast} />
+      <Steer d={d} open={steering} onClose={() => setSteering(false)} toast={toast} reload={reload} />
       {acts(d) && d.flags.hook_block && d.flags.hook_block.from === d.state && <HookHold d={d} block={d.flags.hook_block} toast={toast} reload={reload} />}
-      {d.flags.error && d.flags.error.state === d.state && <StepProblem d={d} error={d.flags.error} toast={toast} reload={reload} now={now} />}
-      {acts(d) && <Actions d={d} waits={waits} toast={toast} reload={reload} />}
-      {d.mission ? <MissionPanel m={d.mission} /> : d.flags.mission_plan?.milestones ? <MissionPanel m={planned(d.flags.mission_plan)} /> : null}
 
-      <div className="tabs" role="tablist" aria-label={`${d.key} records`}>
-        {TABS.map((t) => (
-          <button key={t} role="tab" id={`tab-${t}`} aria-selected={tab === t} aria-controls="tabpanel" onClick={() => setTab(t)}>
-            {t}{count[t] ? <span className="n">{count[t]}</span> : null}
-          </button>
-        ))}
+      <div className="tgrid">
+        <div className="stack">
+          {failed && !failed.held && (
+            <section className="card quiet" aria-label="Having trouble">
+              <h2>Having trouble at {station(failed.state)}</h2>
+              <Problem d={d} error={failed} toast={toast} reload={reload} now={now} />
+            </section>
+          )}
+          {waiting && (
+            <section className="card desk-card" aria-label="Your move">
+              <h2>{moveTitle(d)}</h2>
+              <Decide d={d} state={state} toast={toast} reload={reload} go={go} onSteer={() => { setSteering(true); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
+            </section>
+          )}
+          {mission && <MissionPanel m={mission} />}
+          <section className="card" aria-labelledby="rec-h">
+            <h2 className="sr" id="rec-h">Records</h2>
+            <Tabs id="tk" label={`${d.key} records`} value={tab} onChange={setTab} options={TABS.map((t) => ({ id: t, label: t,
+              count: t === "Changes" ? files || undefined : t === "Thread" ? d.comments.length || undefined : t === "Agents" ? d.runs.length || undefined
+                : t === "Checks" && checks ? (d.scores.length ? `${passed}/${d.scores.length}` : checks) : undefined }))} />
+            <TabPanel id="tk" tab={tab}>
+              {tab === "Timeline" && <Timeline d={d} now={now} />}
+              {tab === "Changes" && <Changes ticketKey={d.key} version={version} prUrl={/^https?:/.test(d.flags.pr?.url ?? "") ? d.flags.pr.url : undefined} checked={{ spec: d.spec, verify: d.flags.verify }} />}
+              {tab === "Thread" && <Thread d={d} toast={toast} reload={reload} />}
+              {tab === "Agents" && <Agents d={d} />}
+              {tab === "Artifacts" && <Artifacts d={d} />}
+              {tab === "Checks" && <Checks d={d} />}
+            </TabPanel>
+          </section>
+        </div>
+        <Facts d={d} />
       </div>
-      <div role="tabpanel" id="tabpanel" aria-labelledby={`tab-${tab}`}>
-        {tab === "Timeline" && <Timeline d={d} now={now} />}
-        {tab === "Thread" && <Thread d={d} />}
-        {tab === "Changes" && <Changes ticketKey={d.key} version={version} prUrl={pr?.url.startsWith("http") ? pr.url : undefined} checked={{ spec: d.spec, verify: d.flags.verify }} />}
-        {tab === "Agents" && <Agents d={d} />}
-        {tab === "Artifacts" && <Artifacts d={d} />}
-        {tab === "Scores" && <ScoresTab d={d} />}
-        {tab === "Predictions" && <Predictions d={d} />}
-      </div>
-    </section>
+    </>
   );
 }
 
-const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
-
-/** The stations this ticket has passed, in order, ending where it is now. */
-function Route({ d }: { d: Detail }) {
-  const path: string[] = [];
-  for (const t of [...d.transitions].sort((a, b) => a.at - b.at)) {
-    if (!path.length && t.from_state) path.push(t.from_state);
-    if (path[path.length - 1] !== t.to_state) path.push(t.to_state);
-  }
-  if (!path.length) path.push(d.state);
-  const isHuman = (s: string) => s.startsWith("awaiting") || ["blocked", "escalated", "over-budget", "handed-off"].includes(s);
-  const ref = useRef<HTMLOListElement>(null);
-  useEffect(() => { if (ref.current) ref.current.scrollLeft = ref.current.scrollWidth; }, [path.length]);
+/** Four facts people look up; the rest is one click away. */
+function Facts({ d }: { d: Detail }) {
+  const pr = d.flags.pr as { number: number; url: string } | undefined;
+  const ok = d.hook_runs.filter((r) => r.ok).length;
   return (
-    <ol className="route" aria-label="Route so far" tabIndex={0} ref={ref}>
-      {path.map((s, i) => {
-        const now = i === path.length - 1;
-        return (
-          <li key={`${s}${i}`} className={`${now ? "now" : ""}${isHuman(s) ? " person" : ""}`} aria-current={now ? "step" : undefined}>
-            <i aria-hidden="true" />{label(s)}
-          </li>
-        );
-      })}
-    </ol>
+    <aside className="facts" aria-label="Facts">
+      <dl>
+        {pr && <div><dt>Pull request</dt><dd><a href={pr.url} target="_blank" rel="noreferrer">#{pr.number}{d.flags.draft ? ", draft" : ""}</a></dd></div>}
+        <div><dt>Spent</dt><dd>{usd(d.cost_usd, 3)}</dd></div>
+        <div><dt>Creator</dt><dd>{d.creator}</dd></div>
+        {d.repos.length > 0 && <div><dt>{d.repos.length > 1 ? "Repos" : "Repo"}</dt><dd>{d.repos.join(", ")}</dd></div>}
+      </dl>
+      <More label="More about it">
+        <dl>
+          {d.project_name && <div><dt>Project</dt><dd>{d.project_name}</dd></div>}
+          <div><dt>Type</dt><dd>{[d.type, d.work_type].filter(Boolean).join(", ")}</dd></div>
+          {d.size && <div><dt>Size</dt><dd>{d.size}</dd></div>}
+          {d.flags.source && <div><dt>Filed by</dt><dd>{source(d.flags.source)}</dd></div>}
+          {d.flags.clarify_level && <div><dt>Clarification, level {d.flags.clarify_level}</dt><dd>{cap(tidy(d.flags.clarify_reason ?? ""))}</dd></div>}
+          {d.flags.sealed && <div><dt>Sealed scenarios</dt><dd>{sealedLine(d.flags.sealed, d.flags.verify?.sealed)}</dd></div>}
+          {d.hook_runs.length > 0 && <div><dt>Hooks</dt><dd>{ok} passed, {d.hook_runs.length - ok} failed</dd></div>}
+        </dl>
+      </More>
+    </aside>
   );
 }
 
@@ -275,8 +230,9 @@ function planned(p: { milestones: { id: string; title: string; goal: string }[];
 
 function MissionPanel({ m }: { m: Mission }) {
   return (
-    <section className="mission" aria-label="Mission">
-      <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+    <section className="card mission" aria-label="Mission">
+      <h2>Mission</h2>
+      <p className="faint">
         {m.milestones.some((x) => x.sealed.status === "sealed")
           ? "Milestones close in order, each only when its sealed checks pass on main."
           : "Milestones close in order, each once its tickets have landed."}
@@ -284,18 +240,17 @@ function MissionPanel({ m }: { m: Mission }) {
       <ol>
         {m.milestones.map((ms) => (
           <li key={ms.id} className="ms">
-            <div className="row" style={{ justifyContent: "space-between" }}>
-              <b><span className="tag" style={{ margin: "0 8px 0 0" }}>{ms.id}</span>{ms.title}</b>
-              <span className="chip quiet">{ms.status}{ms.sealed.status === "sealed" ? `, ${ms.sealed.count} sealed` : ""}</span>
-            </div>
-            <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>{ms.goal}</div>
+            <div className="row spread"><h3 title={ms.id}>{cap(ms.title)}</h3><span className="faint">{cap(ms.status)}{ms.sealed.status === "sealed" ? `, ${ms.sealed.count} sealed` : ""}</span></div>
+            <p className="muted">{cap(ms.goal)}</p>
             <ul>
               {m.children.filter((c) => c.milestone === ms.id).map((c) => (
                 <li key={c.id}>
-                  {c.title}: {c.ticket ? <a href={`#/runs/${c.ticket}`}>{c.ticket}</a> : "not filed yet"}
-                  {c.depends_on.length ? `, after ${c.depends_on.map((id) => m.children.find((x) => x.id === id)?.title ?? id).join(", ")}` : ""}
-                  {c.repo && <span className="chip quiet" title="The repo this ticket changes">{c.repo}</span>}
-                  <span className="tag">{c.state ?? c.status}</span>
+                  <span title={c.id}>{c.ticket ? <a href={`#/runs/${c.ticket}`}><Plate k={c.ticket} /></a> : null} {cap(c.title)}</span>
+                  <span className="faint">
+                    {c.state ? station(c.state) : cap(c.status)}{c.ticket ? "" : ", not filed yet"}
+                    {c.depends_on.length ? `, after ${c.depends_on.map((id) => m.children.find((x) => x.id === id)?.title ?? id).join(", ")}` : ""}
+                    {c.repo ? `, in ${c.repo}` : ""}
+                  </span>
                 </li>
               ))}
             </ul>
@@ -315,7 +270,7 @@ function sealedLine(s: { status: string; setup?: string; count?: number; criteri
   return `${covered}. Last verify: ${run.passed} of ${run.total} passed`;
 }
 
-function useAct(toast: (m: string) => void, reload: () => void) {
+function useAct(toast: Toast, reload: () => void) {
   const [busy, setBusy] = useState(false);
   const act = async (fn: () => Promise<unknown>, msg: string) => {
     setBusy(true);
@@ -325,7 +280,7 @@ function useAct(toast: (m: string) => void, reload: () => void) {
       reload();
       return true;
     } catch (e) {
-      toast(String(e).replace(/^Error: /, ""));
+      toast(say(e), true);
       return false;
     } finally {
       setBusy(false);
@@ -334,40 +289,21 @@ function useAct(toast: (m: string) => void, reload: () => void) {
   return { busy, act };
 }
 
-/** The last step failed: what went wrong, and whether the factory is still trying or waits for a person. */
-function StepProblem({ d, error, toast, reload, now }: { d: Detail; error: StepError; toast: (m: string) => void; reload: () => void; now?: number }) {
-  const { busy, act } = useAct(toast, reload);
-  const mins = error.retry_at ? Math.ceil((error.retry_at - (now ?? Date.now() / 1000)) / 60) : 0;
-  const next = error.held
-    ? `It failed ${error.count} times in a row, so the factory stopped trying. Fix the cause, then retry.`
-    : `Tried ${error.count === 1 ? "once" : `${error.count} times`}. The factory tries again ${mins > 1 ? `in ${mins} minutes` : "in under a minute"}.`;
-  return (
-    <div className="banner inline" role="status">
-      <span><b>{error.held ? "Stopped" : "Having trouble"} at {label(error.state)}.</b> {error.message}<br /><span className="muted">{next}</span></span>
-      {acts(d) && (
-        <div className="row">
-          <button className={`btn small${error.held ? " primary" : ""}`} disabled={busy}
-            onClick={() => act(() => post(`/api/tickets/${d.key}/resume`, {}), `${d.key} tries again now`)}>Retry now</button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function HookHold({ d, block, toast, reload }: { d: Detail; block: HookBlock; toast: (m: string) => void; reload: () => void }) {
+function HookHold({ d, block, toast, reload }: { d: Detail; block: HookBlock; toast: Toast; reload: () => void }) {
   const [note, setNote] = useState("");
   const { busy, act } = useAct(toast, reload);
   const tpm = block.hooks.some((h) => h.includes("tpm-note"));
   return (
-    <div className="banner inline" role="status">
-      <span><b>Held at {label(block.from)} by {block.hooks.join(", ")}.</b> The move to {label(block.to)} waits for a person. {block.reason}</span>
+    <div className="notice hold" role="status">
+      <Icon name="hold" size={17} />
+      <p><b>Held at {station(block.from)} by {block.hooks.join(", ")}.</b> The move to {station(block.to)} waits for a person. {block.reason}</p>
       <div className="row">
         {tpm && (
           <input type="text" aria-label="TPM note" value={note} onChange={(e) => setNote(e.target.value)} style={{ flex: "1 1 320px" }}
             placeholder="Rollout order, backfill, and how to roll the migration back" />
         )}
         {tpm && (
-          <button className="btn small primary" disabled={busy || note.trim().length < 20}
+          <button className="btn small go" disabled={busy || note.trim().length < 20}
             title={note.trim().length < 20 ? "At least 20 characters" : undefined}
             onClick={() => act(() => post(`/api/tickets/${d.key}/tpm-note`, { note }), `TPM note added; ${d.key} retries the move`)}>Add TPM note and retry</button>
         )}
@@ -378,89 +314,16 @@ function HookHold({ d, block, toast, reload }: { d: Detail; block: HookBlock; to
   );
 }
 
-/** The person's controls. When the ticket waits on a person, "Your move" leads; otherwise steering does. */
-function Actions({ d, waits, toast, reload }: { d: Detail; waits: boolean; toast: (m: string) => void; reload: () => void }) {
-  const [note, setNote] = useState("");
-  const [answer, setAnswer] = useState("");
-  const { busy, act } = useAct(toast, reload);
-  const unread = d.notes.filter((n) => !n.read_at).length;
-  const move = YOUR_MOVE[d.state];
-
-  const reply = (
-    <form className="steer" onSubmit={(e) => {
-      e.preventDefault();
-      if (!answer.trim()) return;
-      act(() => post(`/api/tickets/${d.key}/answer`, { text: answer }), `Replied on ${d.key} as ${d.creator}`).then((ok) => ok && setAnswer(""));
-    }}>
-      <label htmlFor="answer">Reply as {d.creator} in the local tracker</label>
-      <textarea id="answer" rows={waits ? 3 : 2} value={answer} onChange={(e) => setAnswer(e.target.value)}
-        placeholder={d.state === "awaiting-creator" ? "Numbered answers, for example: 1. Members of the project" : "Your reply"} />
-      <div className="row">
-        <button className={`btn small${waits && !move?.command ? " primary" : ""}`} disabled={busy || !answer.trim()}><Icon name="send" size={15} />Post reply</button>
-        {move?.command && (
-          <button type="button" className="btn small person" disabled={busy}
-            onClick={() => act(() => post(`/api/tickets/${d.key}/answer`, { text: move.command }), `${move.command} posted on ${d.key}`)}>
-            <Icon name="check" size={15} />{move.title}
-          </button>
-        )}
-      </div>
-    </form>
-  );
-  const steer = (
-    <form className="steer" onSubmit={(e) => {
-      e.preventDefault();
-      if (!note.trim()) return;
-      act(() => post(`/api/tickets/${d.key}/steer`, { note }), `Note queued for ${d.key}'s next agent turn`).then((ok) => ok && setNote(""));
-    }}>
-      <label htmlFor="steer-note">Steer: a note the next agent reads{unread ? ` (${unread} waiting to be read)` : ""}. It never reaches the ticket thread.</label>
-      <textarea id="steer-note" rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Reuse the existing CSV helper in app/utils." />
-      <div className="row">
-        <button className={`btn small${waits ? "" : " primary"}`} disabled={busy || !note.trim()}><Icon name="steer" size={15} />Send note</button>
-        <button type="button" className="btn small ghost" disabled={busy}
-          onClick={() => act(() => post(`/api/tickets/${d.key}/${d.paused ? "resume" : "pause"}`), d.paused ? `${d.key} resumed` : `${d.key} paused`)}>
-          <Icon name={d.paused ? "play" : "pause"} size={15} />{d.paused ? "Resume ticket" : "Pause ticket"}
-        </button>
-      </div>
-    </form>
-  );
-
-  if (waits)
-    return (
-      <>
-        <section className="yours" aria-labelledby="yours-title">
-          <header><Waits size={16} /><h3 id="yours-title">Your move: {move?.title.toLowerCase() ?? "a person acts here"}</h3></header>
-          <div className="body">
-            <p>{move?.how ?? "This station waits for a person before the ticket can move on."}</p>
-            {reply}
-          </div>
-        </section>
-        <details className="more" style={{ marginBottom: 16 }}>
-          <summary>Steer or pause the ticket</summary>
-          <div style={{ paddingTop: 8 }}>{steer}</div>
-        </details>
-      </>
-    );
-  return (
-    <div className="stack" style={{ marginBottom: 16 }}>
-      {steer}
-      <details className="more">
-        <summary>Reply in the tracker as {d.creator}</summary>
-        <div style={{ paddingTop: 8 }}>{reply}</div>
-      </details>
-    </div>
-  );
-}
-
 function Timeline({ d, now }: { d: Detail; now?: number }) {
   // Moves and steering notes in one stream, newest first, so the order always matches the clock.
   const items = [
     ...d.transitions.map((t, i) => ({ at: t.at, i, k: `t${i}`, body: (
       <span>
-        {t.from_state ? `${label(t.from_state)} → ` : "entered at "}<span className="to">{label(t.to_state)}</span>
-        <span className="why">{tidy(t.why)}, {ago(t.at, now)}</span>
+        <b className={i === d.transitions.length - 1 && waitsOn(d) ? "person-word" : undefined}>{t.from_state ? station(t.to_state) : `Entered at ${station(t.to_state)}`}</b>
+        <small>{cap(tidy(t.why))}</small>
       </span>) })),
     ...d.notes.map((n) => ({ at: n.at, i: n.id, k: `n${n.id}`, body: (
-      <span>Note from {n.by}{n.read_at ? `, read by ${n.read_by}` : ", waiting for the next agent turn"}<span className="why">{n.note}</span></span>) })),
+      <span><b>Note from {n.by}</b><small>{n.note}</small><small>{n.read_at ? `Read by ${n.read_by}` : "Waiting for the next agent turn"}</small></span>) })),
   ].sort((a, b) => b.at - a.at || b.i - a.i); // newest first; moves recorded in the same second keep their real order
   if (!items.length) return <p className="muted">Nothing has happened on this ticket yet.</p>;
   // Identical steering notes sent in a row show once, with how many times they were sent.
@@ -473,14 +336,14 @@ function Timeline({ d, now }: { d: Detail; now?: number }) {
     else shown.push({ ...it, times: 1 });
   }
   return (
-    <ol className="feed">
+    <ol className="feed moves">
       {shown.map((x, j) => {
-        const dayOf = (t: number) => new Date(t * 1000).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+        const dayOf = (t: number) => new Date(t * 1000).toLocaleDateString([], { month: "short", day: "numeric" });
         const newDay = j === 0 || dayOf(shown[j - 1].at) !== dayOf(x.at);
         return (
-          <li key={x.k} className={newDay ? "day-start" : undefined} data-day={newDay ? dayOf(x.at) : undefined}>
-            <span className="t" title={new Date(x.at * 1000).toLocaleString()}>{clock(x.at)}</span>
-            <span>{x.body}{x.times > 1 && <span className="tag">sent {x.times} times</span>}</span>
+          <li key={x.k}>
+            <time title={`${new Date(x.at * 1000).toLocaleString()}, ${ago(x.at, now)}`}>{newDay && <b>{dayOf(x.at)}</b>}{clock(x.at).slice(0, 5)}</time>
+            <span>{x.body}{x.times > 1 && <span className="tag">Sent {x.times} times</span>}</span>
           </li>
         );
       })}
@@ -488,22 +351,28 @@ function Timeline({ d, now }: { d: Detail; now?: number }) {
   );
 }
 
-function Thread({ d }: { d: Detail }) {
-  if (!d.comments.length) return <p className="muted">No comments in the tracker yet. The factory's questions and summaries appear here.</p>;
+/** The ticket's conversation, with the reply where people look for it: under the last message. */
+function Thread({ d, toast, reload }: { d: Detail; toast: Toast; reload: () => void }) {
+  const [text, setText] = useState("");
+  const { busy, act } = useAct(toast, reload);
   return (
-    <div>
-      {d.comments.map((c) => {
-        const who = c.bot ? "Factory Bot" : c.author;
-        return (
-          <article key={c.id} className={`comment${c.bot ? " bot" : ""}`}>
-            <span className="av" aria-hidden="true">{c.bot ? "FB" : who.slice(0, 2).toUpperCase()}</span>
-            <div>
-              <div className="who"><b>{who}</b> at {clock(c.at)}</div>
-              <p>{c.body}</p>
-            </div>
-          </article>
-        );
-      })}
+    <div className="thread">
+      {!d.comments.length && <p className="muted">No comments in the tracker yet. The factory's questions and summaries appear here.</p>}
+      {d.comments.map((c) => (
+        <article key={c.id} className={c.bot ? "bot" : undefined}>
+          <h3>{c.bot ? "Factory Bot" : c.author}<time className="faint" title={new Date(c.at * 1000).toLocaleString()}>{clock(c.at).slice(0, 5)}</time></h3>
+          <p>{c.body}</p>
+        </article>
+      ))}
+      {acts(d) && (
+        <form onSubmit={(e) => {
+          e.preventDefault();
+          if (text.trim()) act(() => post(`/api/tickets/${encodeURIComponent(d.key)}/answer`, { text }), `Replied on ${d.key} as ${d.creator}`).then((ok) => ok && setText(""));
+        }}>
+          <label className="field"><span className="sr">Reply as {d.creator}</span><Auto value={text} onChange={setText} rows={1} placeholder={`Reply as ${d.creator}`} /></label>
+          <button className="btn" disabled={busy || !text.trim()}><Icon name="send" size={15} />Post</button>
+        </form>
+      )}
     </div>
   );
 }
@@ -518,46 +387,38 @@ function Agents({ d }: { d: Detail }) {
   }, [open, d.key]);
   if (!d.runs.length) return <p className="muted">No agent has worked on this ticket yet.</p>;
   return (
-    <>
-      <p className="faint" style={{ margin: "0 0 10px", fontSize: 12.5 }}>Open an agent for its typed input, output, system prompt and transcript.</p>
-      <div className="table-wrap">
-        <table>
-          <thead><tr><th>Agent</th><th>Stage</th><th>Model</th><th className="num">In</th><th className="num">Out</th><th className="num">Cost</th><th>Result</th></tr></thead>
-          <tbody>
-            {d.runs.map((r) => (
-              <tr key={r.id} className={`click${open?.agent === r.agent && open.attempt === r.attempt ? " sel" : ""}`} tabIndex={0}
-                aria-label={`${r.agent} attempt ${r.attempt}, ${r.stage}, ${r.status}`}
-                onClick={() => setOpen({ agent: r.agent, attempt: r.attempt })}
-                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen({ agent: r.agent, attempt: r.attempt }); } }}>
-                <td>{r.agent} <span className="faint">#{r.attempt}</span></td>
-                <td>{r.stage}</td>
-                <td className="mono faint">{r.model.replace("claude-", "")}</td>
-                <td className="num">{r.tokens_in.toLocaleString()}</td>
-                <td className="num">{r.tokens_out.toLocaleString()}</td>
-                <td className="num">{usd(r.cost_usd)}</td>
-                <td>{r.status === "ok" ? <span className="chip pass"><Icon name="check" size={13} />ok</span> : <span className="chip fail"><Icon name="x" size={13} />{r.status}</span>}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {open && (
-        <div style={{ marginTop: 18, display: "grid", gap: 12 }}>
-          <h3 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>{open.agent} #{open.attempt}: the record</h3>
-          {!rec ? <Skeleton lines={4} /> : rec.error ? <p className="error">{rec.error}</p> : (
-            <>
-              <Block title="Input (typed handoff)" text={rec["input.json"]} />
-              <Block title="Output" text={rec["output.json"] ?? rec["output.invalid.json"]} />
-              {rec["error.txt"] && <Block title="Schema error" text={rec["error.txt"]} />}
-              <details><summary className="muted">System prompt, {(rec.system_prompt as string).length.toLocaleString()} characters</summary><Block text={rec.system_prompt} /></details>
-              <details><summary className="muted">Transcript, {(rec.transcript as unknown[]).length} messages</summary><Block text={JSON.stringify(rec.transcript, null, 2)} /></details>
-            </>
-          )}
-        </div>
-      )}
-    </>
+    <ul className="rows agents">
+      {d.runs.map((r) => {
+        const on = open?.agent === r.agent && open.attempt === r.attempt;
+        return (
+          <li key={r.id}>
+            <button type="button" className="rowline" aria-expanded={on} onClick={() => setOpen(on ? null : { agent: r.agent, attempt: r.attempt })}>
+              <span className="main"><b>{TITLES[r.agent] ?? cap(r.agent)}{r.attempt > 1 ? `, attempt ${r.attempt}` : ""}</b><span>{cap(r.stage)} on {r.model.replace("claude-", "")}</span></span>
+              <Result ok={r.status === "ok"}>{r.status === "ok" ? "OK" : r.status}</Result>
+              <span className="cost" title={`${r.tokens_in.toLocaleString()} tokens in, ${r.tokens_out.toLocaleString()} out`}>{usd(r.cost_usd)}</span>
+              <Icon name="chevron" size={16} />
+            </button>
+            {on && (
+              <div className="record">
+                <p className="faint">{r.tokens_in.toLocaleString()} tokens in, {r.tokens_out.toLocaleString()} out, {r.seconds.toFixed(1)} s</p>
+                {!rec ? <Skeleton lines={4} /> : rec.error ? <p className="error">{rec.error}</p> : (
+                  <>
+                    {rec["error.txt"] && <Block title="Schema error" text={rec["error.txt"]} />}
+                    <Block title="Output" text={rec["output.json"] ?? rec["output.invalid.json"]} />
+                    <More label="Input, the typed handoff"><Block text={rec["input.json"]} /></More>
+                    {typeof rec.system_prompt === "string" && <More label={`System prompt, ${rec.system_prompt.length.toLocaleString()} characters`}><Block text={rec.system_prompt} /></More>}
+                    {Array.isArray(rec.transcript) && <More label={`Transcript, ${rec.transcript.length} messages`}><Block text={JSON.stringify(rec.transcript, null, 2)} /></More>}
+                  </>
+                )}
+              </div>
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
+const TITLES: Record<string, string> = { pm: "PM", tpm: "TPM", qa: "QA", e2e: "E2E" };
 
 function Block({ title, text }: { title?: string; text?: string }) {
   if (!text) return null;
@@ -565,8 +426,8 @@ function Block({ title, text }: { title?: string; text?: string }) {
   try { shown = JSON.stringify(JSON.parse(text), null, 2); } catch { /* not JSON */ }
   return (
     <div>
-      {title && <div className="muted" style={{ fontSize: 13, marginBottom: 6 }}>{title}</div>}
-      <pre className="block json" tabIndex={0} aria-label={title ?? "Record"}>{shown}</pre>
+      {title && <h3>{title}</h3>}
+      <pre className="block" tabIndex={0} aria-label={title ?? "Record"}>{shown}</pre>
     </div>
   );
 }
@@ -595,39 +456,43 @@ function Versioned({ d }: { d: Detail }) {
   if (!vs || !vs.length) return null;
   const cur = vs.find((v) => `${v.kind} v${v.version}` === sel) ?? vs[vs.length - 1];
   return (
-    <section aria-label="Versioned artifacts">
-      <h3 style={{ margin: "0 0 4px", fontSize: 14, fontWeight: 600 }}>Versioned artifacts</h3>
-      <p className="muted" style={{ fontSize: 13, margin: "0 0 10px" }}>Pick a line to comment on. The owning agent ({cur.owner}) reads it at its next turn; a change or blocker on a waiting spec or plan revises it.</p>
-      <div className="seg" role="group" aria-label="Version" style={{ marginBottom: 4 }}>
-        {vs.map((v) => { const id = `${v.kind} v${v.version}`; return <button key={id} type="button" aria-pressed={v === cur} onClick={() => { setSel(id); setLine(null); }}>{id}{v.comments.length ? <span className="faint">{v.comments.length}</span> : null}</button>; })}
+    <section aria-label="Versions" className="versions">
+      <div className="row spread">
+        <Seg label="Version" value={`${cur.kind} v${cur.version}`} onChange={(id) => { setSel(id); setLine(null); }}
+          options={vs.map((v) => ({ id: `${v.kind} v${v.version}`, label: cap(`${v.kind} v${v.version}`), count: v.comments.length || undefined }))} />
+        {acts(d) && <span className="faint">Pick a line to comment on it</span>}
       </div>
       <ol className="lines">
-        {cur.body.split("\n").map((ln, i) => (
+        {cur.body.replace(/\n+$/, "").split("\n").map((ln, i) => (
           <li key={i} className={line === i + 1 ? "sel" : undefined}>
-            <button type="button" onClick={() => setLine(i + 1)} title={`Comment on line ${i + 1}`} aria-pressed={line === i + 1}>
-              <span className="n" aria-hidden="true" /><span className="tx"><span className="sr">Line {i + 1}: </span>{ln || " "}</span>
-            </button>
-            {dedupe(cur.comments.filter((c) => c.line === i + 1)).map(([c, n]) => <div key={c.id} className="cm"><span className="tag" style={{ margin: "0 6px 0 0" }}>{c.type}</span>{c.by}: {c.body}{c.read_by ? ` (read by ${c.read_by})` : ""}{n > 1 ? ` ×${n}` : ""}</div>)}
+            <button type="button" onClick={() => setLine(line === i + 1 ? null : i + 1)} aria-pressed={line === i + 1}><span className="sr">Line {i + 1}: </span>{ln || " "}</button>
+            {dedupe(cur.comments.filter((c) => c.line === i + 1)).map(([c, n]) => <Note key={c.id} c={c} n={n} />)}
           </li>
         ))}
       </ol>
-      {acts(d) && <form className="row" onSubmit={async (e) => {
-        e.preventDefault();
-        try {
-          await post(`/api/tickets/${d.key}/artifacts/${cur.kind}/${cur.version}/comments`, { line, type, body: text });
-          setText(""); setMsg("Comment sent"); load();
-        } catch (err) { setMsg(String(err).replace(/^Error: /, "")); }
-      }}>
-        <select aria-label="Comment type" value={type} onChange={(e) => setType(e.target.value)}>
-          <option value="change">Change</option><option value="question">Question</option><option value="blocker">Blocker</option>
-        </select>
-        <input type="text" aria-label="Comment" value={text} onChange={(e) => setText(e.target.value)} style={{ flex: "1 1 260px", width: "auto" }}
-          placeholder={line ? `On line ${line}` : "On the whole artifact, or pick a line"} />
-        <button className="btn small" disabled={!text.trim()}>Comment</button>
-        {msg && <span className="muted" role="status">{msg}</span>}
-      </form>}
+      {dedupe(cur.comments.filter((c) => c.line === null)).map(([c, n]) => <Note key={c.id} c={c} n={n} />)}
+      {acts(d) && (
+        <form className="comment" onSubmit={async (e) => {
+          e.preventDefault();
+          try {
+            await post(`/api/tickets/${encodeURIComponent(d.key)}/artifacts/${cur.kind}/${cur.version}/comments`, { line, type, body: text });
+            setText(""); setLine(null); setMsg(`Sent. The ${cur.owner} reads it at its next turn.`); load();
+          } catch (err) { setMsg(say(err)); }
+        }}>
+          <select aria-label="Comment type" value={type} onChange={(e) => setType(e.target.value)} title="A change or a blocker on a waiting spec or plan revises it">
+            <option value="change">Change</option><option value="question">Question</option><option value="blocker">Blocker</option>
+          </select>
+          <input type="text" aria-label="Comment" value={text} onChange={(e) => setText(e.target.value)} placeholder={line ? `On line ${line}` : `On the whole ${cur.kind}`} />
+          <button className="btn" disabled={!text.trim()}>Comment</button>
+          {msg && <span className="muted" role="status">{msg}</span>}
+        </form>
+      )}
     </section>
   );
+}
+
+function Note({ c, n }: { c: Version["comments"][number]; n: number }) {
+  return <div className="cm"><b>{cap(c.type)}</b> {c.by}: {c.body}{c.read_by ? ` (read by ${c.read_by})` : ""}{n > 1 ? `, ${n} times` : ""}</div>;
 }
 
 function Artifacts({ d }: { d: Detail }) {
@@ -640,75 +505,77 @@ function Artifacts({ d }: { d: Detail }) {
   }, [path, d.key]);
   if (!d.artifacts.length && !d.spec) return <p className="muted">No artifacts yet: the spec, plan, diff and report appear as the ticket moves.</p>;
   return (
-    <div className="stack">
+    <div className="arts">
       <Versioned d={d} />
       {d.spec && (
-        <section className="spec">
-          <h3>Spec</h3>
-          <p style={{ margin: "0 0 8px" }}>{d.spec.summary}</p>
-          <ol>{d.spec.criteria.map((c, i) => <li key={i}>Given {c.given}, when {c.when}, then {c.then}.</li>)}</ol>
-          {d.spec.assumptions.length > 0 && <p className="muted" style={{ margin: "8px 0 0" }}>Assumptions: {d.spec.assumptions.join("; ")}</p>}
-        </section>
+        <More label={`Spec, ${d.spec.criteria.length} ${d.spec.criteria.length === 1 ? "criterion" : "criteria"}`}>
+          <div className="md">
+            <p>{d.spec.summary}</p>
+            <ol>{d.spec.criteria.map((c, i) => <li key={i}>Given {c.given}, when {c.when}, then {c.then}.</li>)}</ol>
+            {d.spec.assumptions.length > 0 && <p className="muted">Assumptions: {d.spec.assumptions.join("; ")}</p>}
+          </div>
+        </More>
       )}
       {d.plan && (
-        <section className="spec">
-          <h3>Plan, size {d.plan.size}</h3>
-          <ol>{d.plan.subtasks.map((s) => <li key={s.id}><span className="tag" style={{ margin: "0 6px 0 0" }}>{s.owner}</span>{s.title} <span className="faint mono">{s.files.join(", ")}</span></li>)}</ol>
-        </section>
+        <More label={`Plan, size ${d.plan.size}, ${d.plan.subtasks.length} ${d.plan.subtasks.length === 1 ? "step" : "steps"}`}>
+          <div className="md"><ol>{d.plan.subtasks.map((s) => <li key={s.id}>{s.title} <span className="faint">({s.owner})</span> {s.files.map((f) => <code key={f}>{f}</code>)}</li>)}</ol></div>
+        </More>
       )}
       {d.artifacts.length > 0 && (
         <section>
-          <div className="tabs" role="tablist" aria-label="Files">
-            {d.artifacts.map((a) => <button key={a} role="tab" aria-selected={a === path} onClick={() => setPath(a)}><Icon name="doc" size={14} />{a}</button>)}
-          </div>
-          {text === null ? <Skeleton lines={6} /> : path?.endsWith(".md") ? <Markdown text={text} /> : <pre className="block" tabIndex={0} aria-label={path ?? "artifact"}>{text}</pre>}
+          {d.artifacts.length === 1 ? <h3><code>{path}</code></h3> : <label className="row pickfile"><span>File</span>
+            <select value={path ?? ""} onChange={(e) => setPath(e.target.value)}>{d.artifacts.map((a) => <option key={a} value={a}>{a}</option>)}</select>
+          </label>}
+          {text === null ? <Skeleton lines={6} /> : path?.endsWith(".md") ? <Markdown text={text} /> : <Block text={text} />}
         </section>
       )}
     </div>
   );
 }
 
-function ScoresTab({ d }: { d: Detail }) {
-  if (!d.scores.length) return <p className="muted">Not scored yet: the scorers run when the PR opens and again at merge.</p>;
+/** Everything that judged the work: the scorers, the hooks, and the predictions sealed before the questions went out. */
+function Checks({ d }: { d: Detail }) {
+  if (!d.scores.length && !d.predictions.length && !d.hook_runs.length) return <p className="muted">Nothing checked yet: the scorers run when the pull request opens and again at merge.</p>;
   return (
-    <div className="table-wrap">
-      <table>
-        <thead><tr><th>Scorer</th><th className="num">Score</th><th>Result</th><th>Reason</th></tr></thead>
-        <tbody>
-          {d.scores.map((s) => (
-            <tr key={s.scorer}>
-              <td>{cap(label(s.scorer.replace(/_/g, "-")))}</td>
-              <td className="num">{s.score.toFixed(2)} <span className="faint">/ {s.threshold.toFixed(2)}</span></td>
-              <td>{s.passed ? <span className="chip pass"><Icon name="check" size={13} />pass</span> : <span className="chip fail"><Icon name="x" size={13} />fail</span>}</td>
-              <td className="muted" style={{ overflowWrap: "anywhere" }}>{s.reason}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function Predictions({ d }: { d: Detail }) {
-  if (!d.predictions.length) return <p className="muted">No questions were asked on this ticket.</p>;
-  return (
-    <>
-      <p className="muted" style={{ marginTop: 0 }}>Each question was sealed with the PM's predicted answer before it was posted. A prediction shows here only after the creator replied, so it can't sway the answer.</p>
-      <div className="table-wrap">
-        <table>
-          <thead><tr><th>Question</th><th>Predicted</th><th>Creator said</th><th>Match</th></tr></thead>
-          <tbody>
-            {d.predictions.map((p) => (
-              <tr key={`${p.round}.${p.qno}`}>
-                <td><span className="tag" style={{ margin: "0 8px 0 0" }}>{p.round}.{p.qno}</span>{p.question}{p.leading && <div style={{ marginTop: 6 }}><span className="chip fail"><Icon name="x" size={13} />leading wording</span></div>}</td>
-                <td className="muted">{p.predicted ?? <span className="faint">sealed ({p.sealed_hash}…)</span>}</td>
-                <td>{p.actual ?? <span className="faint">no reply yet</span>}</td>
-                <td>{p.matched === null ? <span className="faint" aria-label="not decided">–</span> : p.matched ? <span className="chip pass"><Icon name="check" size={13} />match</span> : <span className="chip quiet">miss</span>}</td>
-              </tr>
+    <div className="arts">
+      {d.scores.length > 0 && (
+        <section>
+          <h3>Scores</h3>
+          <ul className="rows">
+            {[...d.scores].sort((a, b) => a.passed - b.passed).map((s) => (
+              <li key={s.scorer} className="rowline">
+                <Result ok={!!s.passed}>{s.passed ? "Pass" : "Fail"}</Result>
+                <span className="main"><b>{cap(label(s.scorer.replace(/_/g, "-")))}</b><span>{s.reason}</span></span>
+                <span title={`Passes at ${s.threshold.toFixed(2)}`}>{s.score.toFixed(2)}</span>
+              </li>
             ))}
-          </tbody>
-        </table>
-      </div>
-    </>
+          </ul>
+        </section>
+      )}
+      {d.predictions.length > 0 && (
+        <section>
+          <h3 title="Each question was sealed with the PM's predicted answer before it was posted. The prediction shows only after the creator replied, so it can't sway the answer.">Predicted answers</h3>
+          <ul className="rows">
+            {d.predictions.map((p) => (
+              <li key={`${p.round}.${p.qno}`} className="rowline">
+                <span className="main">
+                  <b>{p.question}</b>
+                  <span>{p.actual === null ? <>No reply yet. The prediction is sealed <span title={p.sealed_hash}>until then</span>.</> : <>Predicted “{p.predicted}”. {cap(d.creator)} said “{p.actual}”.</>}</span>
+                  {p.leading && <Result ok={false}>Leading wording</Result>}
+                </span>
+                {p.matched !== null && (p.matched ? <Result ok>Match</Result> : <span className="faint">Miss</span>)}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {d.hook_runs.length > 0 && (
+        <More label={`Hooks, ${d.hook_runs.filter((h) => h.ok).length} of ${d.hook_runs.length} passed`}>
+          <ul className="rows">
+            {d.hook_runs.map((h) => <li key={h.id} className="rowline"><Result ok={h.ok}>{h.ok ? "Pass" : "Fail"}</Result><span className="main"><b>{h.hook}</b><span>{h.output || h.event}</span></span></li>)}
+          </ul>
+        </More>
+      )}
+    </div>
   );
 }

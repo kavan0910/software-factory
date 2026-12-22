@@ -9,8 +9,8 @@
     <meta property="og:title" content="Software Factory" />
     <meta property="og:description" content="Tickets in, reviewed pull requests out. A code-defined agent team you can measure, steer and improve." />
     <meta property="og:type" content="website" />
-    <meta name="theme-color" content="#0d0d0c" media="(prefers-color-scheme: dark)" />
-    <meta name="theme-color" content="#f7f7f6" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0e0e10" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#fafaf9" media="(prefers-color-scheme: light)" />
     <script>/* old console links (…/#/blueprint) now live at /console/ */ if (location.pathname === "/" && location.hash.indexOf("#/") === 0) location.replace("/console/" + location.hash)</script>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Crect width='20' height='20' rx='5' fill='%230b0b0a'/%3E%3Cpath d='M2 14h4.5L10 6l3.5 8H18' fill='none' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='10' cy='5.5' r='2.4' fill='%23e8601a'/%3E%3C/svg%3E" />
     <script>
@@ -39,6 +39,7 @@
         try { seen = sessionStorage.getItem('sf-intro') } catch {}
         const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
         // the opening belongs to the overview; the console never plays it
+        if (location.pathname === '/') d.dataset.page = 'landing'
         if (location.pathname === '/' && !seen && !calm && !location.hash) d.classList.add('intro')
         addEventListener('load', () => { try { sessionStorage.setItem('sf-intro', '1') } catch {} })
         setTimeout(() => d.classList.remove('intro'), 3500)
@@ -46,9 +47,10 @@
         ;['keydown', 'pointerdown', 'wheel', 'touchstart'].forEach(t => addEventListener(t, skip, { once: true, passive: true }))
       })()
     </script>
-    <style>html,body{background:#f9f9f8}html[data-theme=dark],html[data-theme=dark] body{background:#0c0c0c}.intro-skip *,.intro-skip :before,.intro-skip :after{transition:none!important;animation:none!important}</style>
-    <script type="module" crossorigin src="/assets/index-XeafHmtq.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-DW2NyB9n.css">
+    <style>html,body{background:#f9f9f8}html[data-theme=dark],html[data-theme=dark] body{background:#0c0c0c}html[data-page=landing],html[data-page=landing] body{background:#fafaf9}html[data-page=landing][data-theme=dark],html[data-page=landing][data-theme=dark] body{background:#0e0e10}.intro-skip *,.intro-skip :before,.intro-skip :after{transition:none!important;animation:none!important}</style>
+    <script type="module" crossorigin src="/assets/index-BPInnn4h.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/rolldown-runtime-Dl_DZoUm.js">
+    <link rel="stylesheet" crossorigin href="/assets/index-CquOsEIK.css">
   </head>
   <body>
     <div id="root"></div>

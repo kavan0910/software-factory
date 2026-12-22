@@ -1,6 +1,7 @@
+import { useState } from "react";
 import { ago, label, tidy, useLive } from "../api";
 import type { Go } from "../App";
-import { Icon, Plate, Skeleton } from "../ui";
+import { Empty, Failed, Icon, More, PageHead, Plate, Result, Skeleton, TabPanel, Tabs } from "../ui";
 
 type Data = {
   scorers: { name: string; title: string; kind: string; threshold: number; owner: string; desc: string; improves: string }[];
@@ -11,105 +12,102 @@ type Data = {
 
 const nameOf = (key: string) => { const t = label(key.replace(/_/g, "-")); return t[0].toUpperCase() + t.slice(1); };
 
-export function Scorers({ version, go }: { version?: string; go: Go }) {
-  const { data, error } = useLive<Data>("/api/scorers", version);
-  if (error) return <div className="empty" role="alert"><h2>The console can't read the scorers</h2><p>{error}</p></div>;
-  if (!data) return <div className="stack"><div className="head"><div><p className="page">Scorers</p><h1 className="faint">Reading the scores…</h1></div></div><div className="card"><Skeleton lines={6} /></div></div>;
-  const tickets = [...new Set(data.scores.map((s) => s.ticket))].sort();
-  // The scorer that fails most leads the matrix, so the headline's claim is the first thing in view.
-  const failsOf = (name: string) => data.scores.filter((x) => x.scorer === name && !x.passed).length;
-  const ordered = [...data.scorers].sort((a, b) => failsOf(b.name) - failsOf(a.name));
-  const cell = (t: string, s: string) => data.scores.find((x) => x.ticket === t && x.scorer === s);
-  const fails = data.scores.filter((s) => !s.passed);
-  const worst = data.scorers
-    .map((s) => ({ s, n: fails.filter((f) => f.scorer === s.name).length }))
-    .filter((x) => x.n)
-    .sort((a, b) => b.n - a.n)[0];
+type Tab = "results" | "scorers" | "learned";
 
+export function Scorers({ version, go }: { version?: string; go: Go }) {
+  const { data, error, reload } = useLive<Data>("/api/scorers", version);
+  const [tab, setTab] = useState<Tab>("results");
+  if (error && !data) return <><PageHead title="Scorers" /><Failed what="the scorers" error={error} retry={reload} /></>;
+  if (!data) return <><PageHead title="Scorers" /><div className="card" aria-busy="true"><Skeleton lines={6} /></div></>;
+  const runs = [...new Set(data.scores.map((s) => s.ticket))].sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+  const fails = data.scores.filter((s) => !s.passed);
+  const learned = data.improvements.length + data.lessons.length;
   return (
     <>
-      <section className="head">
-        <div>
-          <p className="page">Scorers</p>
-          <h1>{tickets.length === 0 ? "No run is scored yet" : fails.length === 0 ? `Every score passes across ${tickets.length} runs` : `${fails.length} ${fails.length === 1 ? "score fails" : "scores fail"} across ${tickets.length} runs`}</h1>
-          <p className="lede">
-            {data.scorers.length} online evals grade every run: code checks first, then a Haiku judge for what code can't see. When the two disagree, the lower score counts.
-            {worst ? ` ${nameOf(worst.s.name)} fails most often.` : ""}
-          </p>
-        </div>
-      </section>
-      <div className="grid">
-        {tickets.length > 0 && <section className="card span-12">
-          <h2>Latest score per run</h2>
-          {(
-            <div className="table-wrap matrix-wrap">
-              <table className="matrix">
-                <thead><tr><th>Run</th>{ordered.map((s) => <th key={s.name} className="num" title={s.desc}>{nameOf(s.name)}</th>)}</tr></thead>
-                <tbody>
-                  {tickets.map((t) => (
-                    <tr key={t} className="click" tabIndex={0} aria-label={`Open ${t}`}
-                      onClick={() => go("runs", t)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go("runs", t); } }}>
-                      <td><Plate k={t} tone="done" /></td>
-                      {ordered.map((s) => {
-                        const c = cell(t, s.name);
-                        return (
-                          <td key={s.name} className={`num${c && !c.passed ? " cell-fail" : ""}`} title={c ? `${nameOf(s.name)}: ${c.reason}` : `${nameOf(s.name)} did not run`}>
-                            {!c ? <span className="faint">n/a</span> : <>{!c.passed && <Icon name="x" size={13} label="fails" />}{c.score.toFixed(2)}</>}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-          <p className="note">n/a means the scorer had nothing to judge on that run, such as Assumption accuracy when the spec made no assumptions.</p>
-        </section>}
-        {(data.improvements.length > 0 || data.lessons.length > 0) && <div className="span-12 grid" style={{ gap: "var(--gap)", alignItems: "start" }}>
-          {data.improvements.length > 0 && <section className="card span-6">
-            <h2>Improver pull requests</h2>
-            {(
-              <ul className="feed wide">
-                {data.improvements.map((i) => (
-                  <li key={i.id}>
-                    <span className="t">{nameOf(i.scorer)}</span>
-                    <span>
-                      {i.pr_url ? <a href={i.pr_url} target="_blank" rel="noreferrer">{i.title}</a> : i.title}{" "}
-                      <span className={`chip ${i.status === "merged" ? "pass" : i.status === "open" ? "line" : "quiet"}`}>{i.status === "merged" && <Icon name="check" size={13} />}{i.status}</span>
-                      <span className="why">from {JSON.parse(i.tickets_json).join(", ")}, {ago(i.at)}</span>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>}
-          {data.lessons.length > 0 && <section className="card span-6">
-            <h2>Lessons</h2>
-            {(
-              <ul className="feed">
-                {data.lessons.slice(0, 8).map((l) => (
-                  <li key={l.id} style={{ gridTemplateColumns: "48px minmax(0, 1fr)" }}>
-                    <span className="t">L{l.id}</span>
-                    <span>{tidy(l.text)}{" "}
-                      <span className={`chip ${l.status === "live" ? "pass" : l.status === "retired" ? "quiet" : "person"}`}>{l.status === "pending" && <Icon name="person" size={13} />}{l.status === "pending" ? "needs approval" : l.status}</span>
-                      <span className="why">{l.kind} lesson for {l.creator ?? l.repo ?? "everyone"}; helped {l.helped} of {l.used} times served</span></span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>}
-        </div>}
-        <section className="card span-12">
-          <h2>The scorers</h2>
-          <div className="table-wrap"><table className="stacked">
-            <thead><tr><th>Scorer</th><th style={{ width: 96 }}>Kind</th><th className="num" style={{ width: 88 }}>Pass at</th><th style={{ width: 88 }}>Owner</th></tr></thead>
-            <tbody>{data.scorers.map((s) => (
-              <tr key={s.name}><td data-label="Scorer"><div><div style={{ fontWeight: 500 }}>{nameOf(s.name)}</div><div className="faint clamp1" style={{ fontSize: 12.5, marginTop: 2 }} title={s.desc}>{s.desc}</div></div></td><td data-label="Kind">{s.kind}</td><td className="num" data-label="Pass at">{s.threshold.toFixed(2)}</td><td data-label="Owner">{s.owner}</td></tr>
-            ))}</tbody>
-          </table></div>
-        </section>
-      </div>
+      <PageHead title={runs.length === 0 ? "Scorers" : fails.length === 0 ? "Every score passes" : `${fails.length} ${fails.length === 1 ? "score fails" : "scores fail"}`}
+        sub={runs.length ? `Across ${runs.length} ${runs.length === 1 ? "run" : "runs"}` : undefined} />
+      <Tabs id="sc" label="Scorers sections" value={tab} onChange={setTab} options={[
+        { id: "results", label: "Results", count: runs.length || undefined }, { id: "scorers", label: "Scorers", count: data.scorers.length }, { id: "learned", label: "Learned", count: learned || undefined }]} />
+      <TabPanel id="sc" tab={tab}>
+        {tab === "results" && <Results data={data} runs={runs} go={go} />}
+        {tab === "scorers" && (
+          <div className="card">
+            <p className="muted intro">Code checks grade first, then a Haiku judge for what code can't see. When the two disagree, the lower score counts.</p>
+            <ul className="rows">
+              {data.scorers.map((s) => (
+                <li key={s.name}><More label={<><b>{nameOf(s.name)}</b><span className="faint">Passes at {s.threshold.toFixed(2)}</span></>}>
+                  <p>{s.desc}</p>
+                  <p className="faint">{nameOf(s.kind)} scorer, owned by {s.owner}. Improves <code>{s.improves}</code></p>
+                </More></li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {tab === "learned" && <Learned data={data} />}
+      </TabPanel>
     </>
+  );
+}
+
+const SHOWN = 30;
+/** Failures lead: each run says what failed and why. Everything that passed is one click away. */
+function Results({ data, runs, go }: { data: Data; runs: string[]; go: Go }) {
+  const [all, setAll] = useState(false);
+  if (!runs.length) return <Empty title="No run is scored yet"><p>The scorers grade a ticket when its pull request opens, and again at merge.</p></Empty>;
+  const of = (t: string) => data.scores.filter((s) => s.ticket === t).sort((a, b) => a.passed - b.passed || a.score - b.score);
+  const sorted = [...runs].sort((a, b) => of(b).filter((s) => !s.passed).length - of(a).filter((s) => !s.passed).length);
+  return (
+    <div className="card">
+      <ul className="rows">
+        {sorted.slice(0, all ? undefined : SHOWN).map((t) => {
+          const scores = of(t), bad = scores.filter((s) => !s.passed);
+          return (
+            <li key={t}><More label={<><Plate k={t} /><b className="grow cut">{bad.length ? bad.map((s) => nameOf(s.scorer)).join(", ") : "All passed"}</b>
+              <Result ok={!bad.length}>{scores.length - bad.length} of {scores.length}</Result></>}>
+              <ul className="scores">
+                {scores.map((s) => <li key={s.scorer}><Result ok={!!s.passed}>{s.score.toFixed(2)}</Result><span><b>{nameOf(s.scorer)}</b><small>{s.reason}</small></span></li>)}
+              </ul>
+              {data.scorers.length > scores.length && <p className="faint">{data.scorers.filter((x) => !scores.some((s) => s.scorer === x.name)).map((x) => nameOf(x.name)).join(", ")} had nothing to judge on this run.</p>}
+              <button type="button" className="btn small" onClick={() => go("runs", t)}>Open {t}</button>
+            </More></li>
+          );
+        })}
+      </ul>
+      {!all && sorted.length > SHOWN && <button type="button" className="btn ghost" onClick={() => setAll(true)}>Show all {sorted.length} runs</button>}
+    </div>
+  );
+}
+
+function Learned({ data }: { data: Data }) {
+  if (!data.improvements.length && !data.lessons.length) return <Empty title="Nothing learned yet"><p>When a scorer keeps failing, the improver opens a pull request against the agent that caused it. Lessons from reviews land here too.</p></Empty>;
+  return (
+    <div className="stack">
+      {data.improvements.length > 0 && (
+        <section className="card">
+          <h2>Improver pull requests</h2>
+          <ul className="rows">
+            {data.improvements.map((i) => (
+              <li key={i.id} className="rowline">
+                <span className="main"><b>{i.pr_url ? <a href={i.pr_url} target="_blank" rel="noreferrer">{i.title}</a> : i.title}</b><span>{nameOf(i.scorer)}, from {JSON.parse(i.tickets_json).join(", ")}, {ago(i.at)}</span></span>
+                {i.status === "merged" ? <Result ok>Merged</Result> : <span className="faint">{nameOf(i.status)}</span>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {data.lessons.length > 0 && (
+        <section className="card">
+          <h2>Lessons</h2>
+          <ul className="rows">
+            {data.lessons.slice(0, 8).map((l) => (
+              <li key={l.id} className="rowline" title={`L${l.id}`}>
+                <span className="main"><b>{tidy(l.text)}</b><span>{nameOf(l.kind)} lesson for {l.creator ?? l.repo ?? "everyone"}, helped {l.helped} of {l.used} times</span></span>
+                {l.status === "pending" ? <span className="status person"><Icon name="person" size={14} />Needs approval</span> : l.status === "live" ? <Result ok>Live</Result> : <span className="faint">{nameOf(l.status)}</span>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
   );
 }

@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
-import { LineState, post } from "./api";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, MotionConfig, motion } from "motion/react";
+import { post, useLive, type LineState, type TicketRow } from "./api";
 import { Blueprint } from "./pages/Blueprint";
 import { Runs } from "./pages/Runs";
 import { Dashboard } from "./pages/Dashboard";
@@ -11,15 +12,16 @@ import { Settings } from "./pages/Settings";
 import { Users } from "./pages/Users";
 import { Projects } from "./pages/Projects";
 import { AdminsOnly, useAuth } from "./auth";
-import { ENTERING, Icon } from "./ui";
+import { Dialog, EASE, Icon, Seg } from "./ui";
 import { Header } from "./header";
+import { Palette } from "./palette";
 import { PAGES, type Page } from "./routes";
+import { pruneSent, useSent } from "./sent";
 import type { Theme } from "./theme";
 
 export type { Page };
 export type Go = (page: Page, ticket?: string) => void;
-
-let entered = false; // the entrance plays once, not every time someone comes back from the overview
+export type Toast = (message: string, bad?: boolean) => void;
 
 type Props = {
   page: Page;
@@ -30,212 +32,145 @@ type Props = {
   setTheme: (t: Theme) => void;
 };
 
+const NO_ROWS: TicketRow[] = [];
+
 export default function App({ page, ticket, state, error, theme, setTheme }: Props) {
-  const [toast, setToast] = useState<string | null>(null);
-  const [entering, setEntering] = useState(() => ENTERING && !entered);
-  const startRef = useRef<HTMLDialogElement>(null);
+  const [note, setNote] = useState<{ id: number; text: string; bad?: boolean } | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [searching, setSearching] = useState(false);
   const { can, user } = useAuth();
-
-  useEffect(() => () => { entered = true; }, []);
-  useEffect(() => {
-    if (!entering) return;
-    const id = window.setTimeout(() => setEntering(false), 2400);
-    return () => window.clearTimeout(id);
-  }, [entering]);
-  useEffect(() => {
-    if (!toast) return;
-    const id = window.setTimeout(() => setToast(null), 4600);
-    return () => window.clearTimeout(id);
-  }, [toast]);
-  useEffect(() => {
-    window.scrollTo({ top: 0 });
-  }, [page]);
-
-  const go: Go = (p, t) => {
-    window.location.hash = t ? `/${p}/${encodeURIComponent(t)}` : `/${p}`;
-  };
-  const start = () => startRef.current?.showModal();
   const v = state?.version;
+  const tickets = useLive<TicketRow[]>(state ? "/api/tickets" : null, v);
+  const rows = tickets.data;
+  const sent = useSent();
+
+  const toast = useCallback<Toast>((text, bad) => setNote({ id: Date.now(), text, bad }), []);
+  const go = useCallback<Go>((p, t) => { window.location.hash = t ? `/${p}/${encodeURIComponent(t)}` : `/${p}`; }, []);
+  const start = useMemo(() => (can.write ? () => setStarting(true) : undefined), [can.write]);
+  const search = useCallback(() => setSearching(true), []);
+
+  useEffect(() => { if (rows) pruneSent(rows); }, [rows]);
+  useEffect(() => {
+    if (!note) return;
+    const id = window.setTimeout(() => setNote(null), note.bad ? 9000 : 4200);
+    return () => window.clearTimeout(id);
+  }, [note]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") { e.preventDefault(); setSearching((s) => !s); }
+    };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, []);
+  // A new page opens at its top; going back from a ticket returns to the same place in the list.
+  const place = `${page}/${ticket ?? ""}`;
+  const last = useRef(place);
+  const scrolls = useRef<Record<string, number>>({});
+  useEffect(() => {
+    const save = () => { scrolls.current[last.current] = window.scrollY; };
+    window.addEventListener("scroll", save, { passive: true });
+    return () => window.removeEventListener("scroll", save);
+  }, []);
+  useLayoutEffect(() => {
+    const back = !ticket && last.current.startsWith(`${page}/`) && last.current !== place;
+    const y = back ? scrolls.current[place] ?? 0 : 0;
+    last.current = place;
+    window.scrollTo({ top: y, behavior: "instant" });
+  }, [place]); // eslint-disable-line react-hooks/exhaustive-deps
   const current = PAGES.find((p) => p.id === page)!;
-  const waiting = state?.waiting.length ?? 0;
+  useEffect(() => { document.title = `${ticket ?? current.name} · Software Factory`; }, [current, ticket]);
+
+  const waiting = state?.waiting.filter((k) => !sent[k]).length ?? 0;
   const live = !!state?.runner.alive && state.line === "running";
+  const now = state ? Math.floor(state.now / 20) * 20 : undefined; // the poll asks every second; "3 min ago" need not
+  const table = { rows, error: tickets.error ?? (state ? null : error), retry: tickets.reload };
 
   return (
-    <div className={`shell${entering ? " entering" : ""}`}>
-      <a className="skip" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById("main")?.focus(); }}>Skip to content</a>
-      <Header current={page} waiting={waiting} theme={theme} setTheme={setTheme} />
-      <div className="status-strip" data-shell>
-        <div className="row status-row" role="status" aria-live="polite">
-          <Runner state={state} error={error} />
-          {state?.line === "paused" && <span className="chip person"><Icon name="pause" size={13} />Line paused</span>}
-          {state?.held.length ? <HoldChip held={state.held} onDone={setToast} canWrite={can.settings} /> : null}
-          {state && !state.runner.alive && (
-            <span className="stopped" title="Nothing moves until the runner starts">
-              Start it with <code>factory console --run</code>
-            </span>
-          )}
-        </div>
-        <div className="actions">
-          {can.settings && <LineToggle state={state} onDone={setToast} />}
-          {can.write ? <button className={`btn small${waiting || error ? "" : " primary"}`} onClick={start} disabled={!!error}
-            title={error ? "The console can't reach the factory" : waiting ? `${waiting} tickets wait on a person first` : undefined}>
-            <Icon name="plus" size={16} />
-            Start a ticket
-          </button> : <span className="chip quiet" title="Your role can look but not change anything">Read-only</span>}
+    <MotionConfig reducedMotion="user">
+      <div className="shell">
+        <a className="skip" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById("main")?.focus(); }}>Skip to content</a>
+        <Header current={page} waiting={waiting} theme={theme} setTheme={setTheme} state={state} error={error} start={start} search={search} toast={toast} />
+        <main className="content" id="main" tabIndex={-1} aria-label={current.name}>
+          <motion.div key={`${page}${ticket ? "/one" : ""}`} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2, ease: EASE }}>
+            {page === "blueprint" && <Blueprint version={v} go={go} table={table} state={state} now={now} live={live} toast={toast} start={start} />}
+            {page === "runs" && <Runs version={v} go={go} selected={ticket} table={table} state={state} toast={toast} now={now} start={start} />}
+            {page === "dashboard" && <Dashboard version={v} />}
+            {page === "scorers" && <Scorers version={v} go={go} />}
+            {page === "benchmarks" && (can.admin ? <Benchmarks version={v} /> : <AdminsOnly />)}
+            {page === "knowledge" && (can.settings ? <Knowledge version={v} toast={toast} /> : <AdminsOnly settings />)}
+            {page === "definition" && (can.admin ? <Definition /> : <AdminsOnly />)}
+            {page === "projects" && <Projects id={ticket} go={go} toast={toast} version={v} />}
+            {page === "users" && (user && can.admin ? <Users toast={toast} /> : <AdminsOnly />)}
+            {page === "settings" && (can.settings ? <Settings version={v} toast={toast} /> : <AdminsOnly settings />)}
+          </motion.div>
+        </main>
+        <StartDialog open={starting} onClose={() => setStarting(false)} onStarted={(msg) => { toast(msg); go("blueprint"); }} />
+        <Palette open={searching} onClose={() => setSearching(false)} rows={rows ?? NO_ROWS} go={go} start={start} />
+        <div className="toasts" role="status" aria-live="polite">
+          <AnimatePresence mode="popLayout">
+            {note && (
+              <motion.div key={note.id} className="toast" initial={{ opacity: 0, y: 16, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, transition: { duration: 0.14 } }} transition={{ duration: 0.24, ease: EASE }}>
+                <Icon name={note.bad ? "hold" : "check"} />
+                <span>{note.text}</span>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </div>
-      <main className="content" id="main" tabIndex={-1} aria-label={current.name}>
-        {page === "blueprint" && <Blueprint version={v} go={go} now={state?.now} live={live} paused={state?.line === "paused"} start={can.write ? start : undefined} />}
-        {page === "runs" && <Runs version={v} go={go} selected={ticket} toast={setToast} now={state?.now} start={can.write ? start : undefined} />}
-        {page === "dashboard" && <Dashboard version={v} />}
-        {page === "scorers" && <Scorers version={v} go={go} />}
-        {page === "benchmarks" && (can.admin ? <Benchmarks version={v} /> : <AdminsOnly />)}
-        {page === "knowledge" && (can.settings ? <Knowledge version={v} toast={setToast} /> : <AdminsOnly settings />)}
-        {page === "definition" && (can.admin ? <Definition /> : <AdminsOnly />)}
-        {page === "projects" && <Projects id={ticket} go={go} toast={setToast} version={v} />}
-        {page === "users" && (user && can.admin ? <Users toast={setToast} /> : <AdminsOnly />)}
-        {page === "settings" && (can.settings ? <Settings version={v} toast={setToast} /> : <AdminsOnly settings />)}
-      </main>
-      <StartDialog dialog={startRef} onStarted={(msg, key) => { setToast(msg); if (key) go("blueprint"); }} />
-      {toast && (
-        <div className="toast" role="status">
-          <Icon name="check" />
-          <span>{toast}</span>
-        </div>
-      )}
-    </div>
+    </MotionConfig>
   );
 }
 
-function Runner({ state, error }: { state: LineState | null; error: string | null }) {
-  if (error) return <span className="lamp down"><i />Console can't reach the factory</span>;
-  if (!state) return <span className="lamp"><i />Connecting</span>;
-  const live = state.runner.alive;
-  const notes = [
-    state.byo ? "Agent calls use the API key you added in Settings" : "",
-    state.harness === "fake" ? "Real model calls are off: outputs are scripted" : "",
-  ].filter(Boolean);
-  return (
-    <span className={`lamp${live ? " live" : ""}`}
-      title={[live ? "The runner is ticking" : "The runner is stopped", ...notes].join(". ")}>
-      <i />
-      <b>{live ? "Runner live" : "Runner stopped"}</b>
-    </span>
-  );
-}
-
-function HoldChip({ held, onDone, canWrite }: { held: string[]; onDone: (m: string) => void; canWrite: boolean }) {
-  return (
-    <span className="row" style={{ gap: 6, flexWrap: "nowrap" }}>
-      <span className="chip person"><Icon name="hold" size={13} />Held at {held.join(", ")}</span>
-      {canWrite && <button className="btn small release"
-        onClick={async () => {
-          try {
-            await post("/api/hold/release");
-            onDone(`Released: tickets can move past ${held.join(", ")} again`);
-          } catch (e) {
-            onDone(String(e).replace(/^Error: /, ""));
-          }
-        }}>Release</button>}
-    </span>
-  );
-}
-
-function LineToggle({ state, onDone }: { state: LineState | null; onDone: (m: string) => void }) {
-  const [busy, setBusy] = useState(false);
-  if (!state || (!state.runner.alive && state.line !== "paused")) return null; // nothing to pause without a runner
-  const paused = state.line === "paused";
-  return (
-    <button
-      className={`btn${paused ? " person" : ""}`}
-      disabled={busy}
-      onClick={async () => {
-        setBusy(true);
-        try {
-          await post(`/api/line/${paused ? "resume" : "pause"}`);
-          onDone(paused ? "Line resumed" : "Line paused: no ticket moves until you resume");
-        } catch (e) {
-          onDone(String(e).replace(/^Error: /, ""));
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      <Icon name={paused ? "play" : "pause"} size={16} />
-      {paused ? "Resume line" : "Pause line"}
-    </button>
-  );
-}
-
-function StartDialog({ dialog, onStarted }: { dialog: React.RefObject<HTMLDialogElement>; onStarted: (msg: string, key?: string) => void }) {
+function StartDialog({ open, onClose, onStarted }: { open: boolean; onClose: () => void; onStarted: (msg: string) => void }) {
   const [mode, setMode] = useState<"key" | "new">("key");
   const { projects } = useAuth();
   const writable = projects.filter((p) => p.role === "manager" || p.role === "operator");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const close = () => { setError(null); onClose(); };
   return (
-    <dialog ref={dialog} aria-labelledby="start-title"
-      onClick={(e) => { if (e.target === dialog.current) dialog.current?.close(); }}
-      onClose={() => setError(null)}>
-      <form
-        method="dialog"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const fd = new FormData(e.currentTarget);
-          setBusy(true);
-          setError(null);
-          try {
-            const r = await post<{ key: string; title: string }>("/api/tickets",
-              mode === "key"
-                ? { key: String(fd.get("key")).trim().toUpperCase() }
-                : { title: fd.get("title"), description: fd.get("description"), reporter: fd.get("reporter") || "creator", project: String(fd.get("project") ?? "") });
-            dialog.current?.close();
-            (e.target as HTMLFormElement).reset();
-            onStarted(`${r.key} started: ${r.title}`, r.key);
-          } catch (err) {
-            setError(String(err).replace(/^Error: /, ""));
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        <div className="dhead">
-          <h2 id="start-title">Start a ticket</h2>
-          <p>The Factory Bot takes it, and the runner moves it within seconds.</p>
-        </div>
-        <div className="dbody">
-        <div className="seg" role="group" aria-label="Ticket source" style={{ justifySelf: "start" }}>
-          <button type="button" aria-pressed={mode === "key"} onClick={() => setMode("key")}>Existing ticket</button>
-          <button type="button" aria-pressed={mode === "new"} onClick={() => setMode("new")}>New ticket</button>
-        </div>
+    <Dialog open={open} onClose={close} busy={busy} title="Start a ticket" lede="The runner moves it within seconds.">
+      <Seg label="Ticket source" value={mode} onChange={(m) => { setMode(m); setError(null); }} options={[{ id: "key", label: "Existing ticket" }, { id: "new", label: "New ticket" }]} />
+      <form className="form" onSubmit={async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.currentTarget);
+        setBusy(true);
+        setError(null);
+        try {
+          const r = await post<{ key: string; title: string }>("/api/tickets",
+            mode === "key"
+              ? { key: String(fd.get("key")).trim().toUpperCase() }
+              : { title: fd.get("title"), description: fd.get("description"), reporter: fd.get("reporter") || "creator", project: String(fd.get("project") ?? "") });
+          close();
+          onStarted(`${r.key} started: ${r.title}`);
+        } catch (err) {
+          setError(String(err).replace(/^Error: /, ""));
+        } finally {
+          setBusy(false);
+        }
+      }}>
         {mode === "key" ? (
-          <label>Ticket key<input type="text" name="key" placeholder="FACT-12" required autoFocus autoComplete="off" spellCheck={false}
+          <label className="field"><span>Ticket key</span><input type="text" name="key" className="mono" placeholder="FACT-12" required data-autofocus autoComplete="off" spellCheck={false}
             aria-invalid={error ? true : undefined} aria-describedby={error ? "start-error" : undefined} /></label>
         ) : (
           <>
             {writable.length > 1 && (
-              <label>Project
-                <select name="project" defaultValue={writable[0].id}>{writable.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+              <label className="field"><span>Project</span>
+                <select name="project" defaultValue={writable[0].id} style={{ width: "100%" }}>{writable.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
               </label>
             )}
             {writable.length === 1 && <input type="hidden" name="project" value={writable[0].id} />}
-            <label>Title<input type="text" name="title" required placeholder="Let people export their tasks as CSV" /></label>
-            <label>Description<textarea name="description" rows={3} placeholder="What people should be able to do, and why" /></label>
-            <label>Reporter<input type="text" name="reporter" placeholder="alice" autoComplete="off" /></label>
+            <label className="field"><span>Title</span><input type="text" name="title" required placeholder="Let people export their tasks as CSV" /></label>
+            <label className="field"><span>Description</span><textarea name="description" rows={3} placeholder="What people should be able to do, and why" /></label>
+            <label className="field"><span>Reporter <small>(optional)</small></span><input type="text" name="reporter" placeholder="alice" autoComplete="off" /></label>
           </>
         )}
-        {error && <p className="error" id="start-error" role="alert" style={{ margin: 0, textWrap: "pretty" }}>{error}</p>}
-        {error && mode === "key" && (
-          <button type="button" className="btn small ghost" style={{ justifySelf: "start" }} onClick={() => { setMode("new"); setError(null); }}>
-            Create a new ticket instead
-          </button>
-        )}
-        <div className="row" style={{ justifyContent: "flex-end" }}>
-          <button type="button" className="btn ghost" onClick={() => dialog.current?.close()}>Cancel</button>
+        {error && <p className="error" id="start-error" role="alert">{error}</p>}
+        <div className="row end">
+          {error && mode === "key" && <button type="button" className="btn ghost" onClick={() => { setMode("new"); setError(null); }}>Create a new ticket instead</button>}
           <button type="submit" className="btn primary" disabled={busy}>{busy ? "Starting…" : "Start ticket"}</button>
         </div>
-        </div>
       </form>
-    </dialog>
+    </Dialog>
   );
 }

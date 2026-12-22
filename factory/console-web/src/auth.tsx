@@ -1,7 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { get, post } from "./api";
 import { Mark } from "./header";
-import { Icon } from "./ui";
 
 export type Role = "admin" | "manager" | "operator" | "viewer";
 export type User = { id: string; email: string; name: string; role: Role };
@@ -101,7 +100,7 @@ export function Avatar({ name, email, size = 36, you = false }: { name: string; 
 export function AdminsOnly({ settings = false }: { settings?: boolean }) {
   return (
     <div className="empty" role="status">
-      <h2>{settings ? "Admins and managers only" : "Admins only"}</h2>
+      <h1>{settings ? "Admins and managers only" : "Admins only"}</h1>
       <p>{settings ? "Settings are for admins and managers." : "This page is for administrators."} Ask an admin if you need a change here.</p>
     </div>
   );
@@ -123,7 +122,7 @@ function Frame({ title, lede, children, footer }: { title: string; lede: string;
       </a>
       <section className="card auth-card">
         <h1 id="auth-title" tabIndex={-1}>{title}</h1>
-        <p className="faint auth-lede">{lede}</p>
+        <p className="muted">{lede}</p>
         {children}
       </section>
       {footer && <p className="auth-foot">{footer}</p>}
@@ -135,7 +134,7 @@ type FieldProps = { label: string; name: string; type?: string; autoComplete?: s
 function Field({ label, name, type = "text", autoComplete, hint, required = true, autoFocus, minLength }: FieldProps) {
   const hid = `${name}-hint`;
   return (
-    <label className="af">
+    <label className="field">
       <span>{label}</span>
       <input name={name} type={type} required={required} autoFocus={autoFocus} minLength={minLength}
         autoComplete={autoComplete} spellCheck={false} aria-describedby={hint ? hid : undefined}
@@ -152,7 +151,7 @@ function AuthForm({ path, submit, fields, extra, onDone }: { path: string; submi
   const errRef = useRef<HTMLParagraphElement>(null);
   return (
     <form
-      className="af-form"
+      className="form"
       onSubmit={async (e) => {
         e.preventDefault();
         const fd = new FormData(e.currentTarget);
@@ -172,7 +171,7 @@ function AuthForm({ path, submit, fields, extra, onDone }: { path: string; submi
       }}
     >
       {fields}
-      {error && <p className="error af-error" role="alert" tabIndex={-1} ref={errRef}>{error}</p>}
+      {error && <p className="error" role="alert" tabIndex={-1} ref={errRef}>{error}</p>}
       <button type="submit" className="btn primary" disabled={busy}>{busy ? "One moment…" : submit}</button>
     </form>
   );
@@ -182,13 +181,13 @@ export function SetupScreen({ onSkip }: { onSkip?: () => void }) {
   const { set } = useAuth();
   return (
     <Frame title="Create the admin account" lede="This is the first account, so it can see and change everything. You can invite other people afterwards."
-      footer={onSkip ? <button type="button" className="linklike" onClick={onSkip}>Not now, keep using the console without accounts</button> : null}>
+      footer={onSkip ? <button type="button" className="link" onClick={onSkip}>Not now, keep using the console without accounts</button> : null}>
       <AuthForm path="/api/auth/setup" submit="Create the admin account" onDone={(m) => { set(m); window.location.hash = "/blueprint"; }}
         fields={<>
           <Field label="Email" name="email" type="email" autoComplete="email" autoFocus />
           <Field label="Your name" name="name" autoComplete="name" />
           <Field label="Password" name="password" type="password" autoComplete="new-password" minLength={10} hint="At least 10 characters." />
-          <Field label="Setup token (only if the server printed one)" name="setup_token" autoComplete="off" required={false} />
+          <Field label="Setup token" hint="Only if the server printed one when it started." name="setup_token" autoComplete="off" required={false} />
         </>} />
     </Frame>
   );
@@ -234,7 +233,7 @@ export function AuthGate({ join, setup, children }: { join?: boolean; setup?: bo
           <section className="card auth-card" role="alert">
             <h1>The console can't reach the factory</h1>
             <p className="faint">{error}</p>
-            <button className="btn" onClick={refresh}><Icon name="arrow" size={15} />Try again</button>
+            <button className="btn" onClick={refresh}>Try again</button>
           </section>
         ) : (
           <p className="faint" role="status">Loading…</p>
