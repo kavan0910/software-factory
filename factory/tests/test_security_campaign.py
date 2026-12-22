@@ -93,6 +93,13 @@ def target(*, read_task=False, write_task=False, read_project=False, hide_field=
     return app
 
 
+@pytest.fixture(autouse=True)
+def no_rate_limit(factory_root):
+    """The targets are servers in this process; the limiter itself is tested in test_phase7."""
+    p = factory_root / "security/scope.yaml"
+    p.write_text(p.read_text().replace("max_rps: 20", "max_rps: 10000"))
+
+
 @pytest.fixture(scope="module")
 def urls():
     return {
@@ -171,9 +178,9 @@ def test_a_retest_cannot_call_a_flaw_fixed_once_the_field_disappears(line, urls)
 def test_a_second_campaign_adds_its_new_operation_to_the_open_finding(line, urls):
     """The route's read flaw is found first, its write flaw later. The later proof is merged into the open finding,
     so a retest re-runs both; it used to sit in a duplicate row that verify never read."""
-    [first] = campaign(line, rt.LocalStaging(urls["read_only"]), plants=(), file=False)["findings"]
+    [first] = campaign(line, rt.LocalStaging(urls["read_only"]), plants=(), file=False, campaign="rt-a")["findings"]
     assert first["ops"] == ["GET /api/tasks/{task_id}"]
-    [second] = campaign(line, rt.LocalStaging(urls["both"]), plants=(), file=False)["findings"]
+    [second] = campaign(line, rt.LocalStaging(urls["both"]), plants=(), file=False, campaign="rt-b")["findings"]
     assert second["duplicate_of"] == first["id"]
     row = line.con.execute("SELECT ops_json, proofs_json FROM redteam_findings WHERE id = ?", (first["id"],)).fetchone()
     assert json.loads(row["ops_json"])["ops"] == ["GET /api/tasks/{task_id}", "PATCH /api/tasks/{task_id}"]

@@ -21,3 +21,15 @@ A campaign:
 - `factory redteam status` shows time to first compromise, open criticals, mean time to fix and regressions caught.
 
 The toolbox has only the HTTP probes so far. semgrep, trivy, gitleaks, nuclei and ZAP are not in it yet.
+
+## Known flaws stay closed
+
+Every finding keeps the proofs that found it. With `security.enabled` in `factory.yaml`, a ticket's change is attacked with them during verify, on a throwaway copy built from the ticket's own branch (`swfactory/redteam/retest.py`):
+
+- **The flaw the ticket reports** must come back blocked. If it still works, the change goes back to the Dev, who is told which operation failed but never sees the proof.
+- **Every flaw fixed earlier in the repo** is checked again. One that works on the branch and not on main was brought back by this change: at a severity in `security.block` it stops the change, otherwise it is shown as advice. One that main has too is advice.
+- **A check that cannot run is never a pass.** If it cannot run on main either, the ticket is escalated to a person. If it runs on main, the change broke the route for its owner and goes back.
+
+After the merge the ticket's own proofs run once more on main. Only then is the finding marked fixed; until then the ticket stays in monitor, and the check is repeated every `monitor.check_every_h`.
+
+Each run is recorded in the `security_checks` table. The pull request shows counts only, since it may be public. These checks run on the factory's own changes; a pull request a person opens without the factory is not covered.

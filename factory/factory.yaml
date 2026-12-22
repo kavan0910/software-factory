@@ -64,6 +64,13 @@ verify:
   e2e: true
   perf: true                       # Locust p95 on the branch vs main; fail when more than 10% worse
 
+# Every known security flaw keeps the proof that found it. A ticket's change is attacked with those proofs, on a
+# throwaway copy with no internet, before anyone reviews it: the flaw it fixes must be gone, and a critical or high
+# flaw it brings back stops it.
+security:
+  enabled: true
+  block: [critical, high]
+
 paths:
   state_db: .factory-state.nosync/factory.db       # .nosync: iCloud must never sync a live SQLite file
   tracker_db: .factory-state.nosync/tracker.db

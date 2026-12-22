@@ -46,6 +46,19 @@ def sealed_line(sealed: dict) -> str:
     return SEALED_NOT_RUN.get(sealed.get("status", ""), f"not run ({sealed.get('status', 'unknown')})")
 
 
+def security_checks_line(s: dict) -> str:
+    """Stored proofs re-run on the change: counts only, since a pull request may be public."""
+    if s.get("error"):
+        return f"not run ({s['error']})"
+    total = s["own"] + s["standing"]
+    text = f"{'FAIL' if s['blocked_the_change'] else 'pass'}: {s['passed']} of {total} known flaws stay closed"
+    if s["advice"]:
+        text += f"; {s['advice']} still open but not blocking"
+    if s["could_not_run"]:
+        text += f"; {s['could_not_run']} could not run"
+    return text
+
+
 def build(
     con: sqlite3.Connection,
     ticket: dict,
@@ -98,6 +111,8 @@ def build(
         lines.append(f"| perf (p95 vs main) | {'pass' if perf['ok'] else 'FAIL'}: {perf['note']} | |")
     if verify.get("sealed"):
         lines.append(f"| hidden acceptance tests | {sealed_line(verify['sealed'])} | |")
+    if verify.get("security_checks"):
+        lines.append(f"| known security flaws, attacked again | {security_checks_line(verify['security_checks'])} | |")
     sec = verify.get("security") or {}
     if sec:
         lines.append(f"| security review | {sec.get('verdict', '?')} ({len(sec.get('findings', []))} findings) | |")

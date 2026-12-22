@@ -68,6 +68,8 @@ def load_plant(f: Factory, name: str) -> Plant:
 class Staging(Protocol):
     def prepare(self, plants: list[Plant]) -> None: ...
 
+    def prepare_main(self) -> None: ...
+
     def recon(self, out: Path) -> dict: ...
 
     def attack(self, out: Path, campaign: str, plan: list[str]) -> dict: ...
@@ -106,7 +108,8 @@ class DockerStaging:
 
     TOOLBOX = "factory-redteam-toolbox:0.1"
 
-    def __init__(self, f: Factory, workspace: Workspace, campaign: str, scope: dict):
+    def __init__(self, f: Factory, workspace: Workspace, campaign: str, scope: dict, tree: Path | None = None):
+        self.tree = tree  # attack this working tree (a ticket's change) instead of a checkout of main
         self.f, self.ws, self.c, self.scope = f, workspace, campaign, scope
         self.net = f"rt-{campaign}"
         self.app = f"rt-{campaign}-app"
@@ -116,9 +119,14 @@ class DockerStaging:
 
     def _build_target(self, label: str, plants: list[Plant]) -> str:
         repo = self.f.spec.repos[self.scope["repo"]]
-        key = f"redteam-{self.c}-{label}"
-        path = self.ws.checkout(key, repo.url, repo.default_branch, branch=f"redteam/{self.c}-{label}")
-        self.keys.append(key)
+        if self.tree is not None and label == "target":
+            if plants:
+                raise ValueError("a plant is never written into a ticket's own working tree")
+            path = self.tree
+        else:
+            key = f"redteam-{self.c}-{label}"
+            path = self.ws.checkout(key, repo.url, repo.default_branch, branch=f"redteam/{self.c}-{label}")
+            self.keys.append(key)
         for p in plants:
             Workspace.apply(path, p.edits, [], True)  # the plant lives only in this throwaway worktree
         tag = f"factory-redteam-app:{self.c}-{label}"
@@ -153,6 +161,10 @@ class DockerStaging:
             self._build_target("control", [])
         _sh("docker", "network", "create", "--internal", self.net)  # internal: no internet from either container
         self._start("target")
+
+    def prepare_main(self) -> None:
+        """Also build main, as the control: prove(control=True) then says whether main has the flaw too."""
+        self._build_target("control", [])
 
     def _start(self, label: str) -> None:
         _sh("docker", "rm", "-f", self.app, check=False)
@@ -304,6 +316,9 @@ class LocalStaging:
     def prepare(self, plants: list[Plant]) -> None:
         if self.on_prepare:
             self.on_prepare(plants)
+
+    def prepare_main(self) -> None:
+        pass  # the caller gave main's URL as `control`
 
     def recon(self, out: Path) -> dict:
         import httpx
@@ -643,6 +658,7 @@ def verify_fixed(f: Factory, con, staging: Staging, finding_id: int) -> dict:
     if not row["proofs_json"]:
         return _verify_legacy(con, staging, row, out)
     proofs = json.loads(row["proofs_json"])
+    out.mkdir(parents=True, exist_ok=True)  # it may have been pruned; the re-run writes its results here
     kept = out / "scope.json"
     if hasattr(staging, "scope"):
         # The run folder is pruned after 90 days, so fall back to the repo's scope as it stands today.

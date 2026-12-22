@@ -557,6 +557,7 @@ class BuildHandlers:
             t, "qa", "verify", {"criteria": spec["criteria"], "suites": suites, "changed_files": changed}
         )
         sec, unreviewed = self.security_review(t, diff, changed)
+        retest = self.security_retest(t, path, loop)
         summary = {
             "suites": [{k: s[k] for k in ("name", "ok", "seconds")} for s in suites],
             "criteria": [c.model_dump() for c in qa.criteria],
@@ -564,6 +565,7 @@ class BuildHandlers:
             "perf": out.perf.__dict__ if out.perf else None,
             "security": {**sec.model_dump(), **({"unreviewed_chars": unreviewed} if unreviewed else {})},
             "changed_files": changed,
+            **({"security_checks": retest.summary()} if retest.checks or retest.error else {}),
             "sealed": {k: sealed[k] for k in ("status", "passed", "total", "results", "problem") if k in sealed},
         }
         (self.run_dir(t) / f"verify-{loop + 1}.json").write_text(json.dumps(summary, indent=2, default=str))
@@ -593,6 +595,17 @@ class BuildHandlers:
             )
             return self.transition(self.ticket(t.key), "escalated", why="sealed scenarios tampered")
         evidence = out.failing_evidence()
+        evidence += retest.evidence()
+        if retest.infra and not evidence and changed:
+            # The change is otherwise fine and nobody can say whether the flaw is gone: a person decides, not a guess.
+            self.post(
+                t,
+                f"escalated:security:{loop + 1}",
+                "Escalated: the stored security checks could not run on this change (an environment problem, or main "
+                "does not support them either). An operator can fix it and resume.",
+                mention=False,
+            )
+            return self.transition(self.ticket(t.key), "escalated", why="security checks could not run")
         evidence += self.sealed_evidence(sealed, spec)
         evidence += [
             {"check": f"criterion {c.index}", "output_tail": c.evidence} for c in qa.criteria if c.status == "fail"
@@ -607,6 +620,50 @@ class BuildHandlers:
         if evidence:
             return self.rework(self.ticket(t.key), evidence, why=f"{len(evidence)} failing checks")
         self.transition(self.ticket(t.key), "report", "verify_passed", why="all checks passed")
+
+    # ------------------------------------------------------------------ stored security proofs (redteam/retest.py)
+
+    def security_staging(self, tree: Path | None, scope: dict, name: str):
+        """A throwaway copy to attack; tests replace this with one already running."""
+        from .redteam.campaign import DockerStaging
+
+        return DockerStaging(self.f, self.workspace, name, scope, tree=tree)
+
+    def security_retest(self, t, path: Path, loop: int):
+        from .redteam import retest
+
+        if not self.f.spec.security.enabled:
+            return retest.Result()
+        name = f"{t.key.lower()}-v{loop + 1}-{int(self.clock())}"
+        return retest.run(
+            self.f,
+            self.con,
+            lambda tree, scope: self.security_staging(tree, scope, name),
+            t.key,
+            t.repo,
+            path,
+            self.run_dir(t) / "security" / f"verify-{loop + 1}",
+            self.clock(),
+        )
+
+    def security_close(self, t) -> bool:
+        """After the merge: re-run this ticket's own finding on main. True when nothing holds the ticket open. Only
+        a blocked result closes the finding; one that cannot run leaves it open and is tried again later."""
+        from .redteam import campaign, retest
+
+        row = retest.own_finding(self.con, t.key) if self.f.spec.security.enabled else None
+        if row is None or row["status"] == "fixed":
+            return True
+        try:
+            name = f"{t.key.lower()}-main-{int(self.clock())}"
+            staging = self.security_staging(None, campaign.load_scope(self.f, t.repo), name)
+            res = campaign.verify_fixed(self.f, self.con, staging, row["id"])
+        except Exception as e:  # noqa: BLE001 - recorded; the finding stays open and monitor tries again
+            db.event(self.con, t.key, "security_close_error", self.clock(), error=f"{type(e).__name__}: {e}"[:500])
+            return False
+        if res["outcome"] == "reproduced":
+            self.post(t, "security:still-open", "The flaw this ticket reports still works on main after the merge.")
+        return res["status"] == "fixed"
 
     def security_review(self, t, diff: str, changed: list[str]) -> tuple[SecurityReport, int]:
         """Security reads the whole diff, in parts when it is long, and the findings are put together. Returns the
@@ -879,6 +936,9 @@ class BuildHandlers:
         if not t.flags.get("scored_merged"):
             self.score_safely(t)
             self.set_flags(t, scored_merged=True)
+        if not t.flags.get("security_closed"):
+            self.set_flags(t, security_closed=self.security_close(t))
+            t = self.ticket(t.key)
         if not t.flags.get("retro_done"):
             try:
                 self.retro(self.ticket(t.key))
@@ -912,7 +972,16 @@ class BuildHandlers:
             if new:
                 self.set_flags(self.ticket(t.key), linked_bugs=sorted(known | set(new)))
                 db.event(self.con, t.key, "linked_bug", now, bugs=new)
+            if not self.ticket(t.key).flags.get("security_closed", True):
+                self.set_flags(self.ticket(t.key), security_closed=self.security_close(self.ticket(t.key)))
         if now - since >= spec.days * 86400:
+            if not self.ticket(t.key).flags.get("security_closed", True):
+                self.post(
+                    self.ticket(t.key),
+                    "security:held-open",
+                    "Held open: the flaw this ticket reports has not been shown to be gone from main.",
+                )
+                return None
             return self.transition(
                 self.ticket(t.key), "done", "window_passed", why=f"{spec.days:g} days after merge, no revert"
             )
