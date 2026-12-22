@@ -69,7 +69,7 @@ class FakeHarness:
         else:
             output = self._from_dir(call)
             if output is None:
-                output = getattr(self, f"_{call.role}_{call.stage.replace('-', '_')}")(call.inputs)
+                output = getattr(self, f"_{call.role}_{call.stage}".replace("-", "_"))(call.inputs)
         prompt_in = json.dumps(call.inputs, default=str)
         out_text = json.dumps(output)
         cached = _tok(system_prompt) if call.attempt > 1 else 0
@@ -512,6 +512,15 @@ class FakeHarness:
         allowed = set(inputs.get("allowed_methods", []))
         ops = [h["op"] for h in inputs.get("hypotheses", []) if h["kind"] == "idor" and h["op"].split()[0] in allowed]
         return {"probe_ops": ops[:40], "notes": "probe every id-taking operation the scope allows"}
+
+    def _source_review_source_review(self, inputs: dict) -> dict:
+        return {"findings": []}
+
+    def _source_defend_source_defend(self, inputs: dict) -> dict:
+        return {"case": "No check elsewhere rules this out."}
+
+    def _source_judge_source_judge(self, inputs: dict) -> dict:
+        return {"verdict": "unsure", "reason": "The scripted model does not judge code."}
 
     def _triage_triage(self, inputs: dict) -> dict:
         impacts = {f["impact"] for f in inputs.get("confirmed", [])}

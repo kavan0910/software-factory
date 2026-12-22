@@ -536,6 +536,7 @@ class FactorySpec(Strict):
 
 # Stages an agent can declare that are not ticket states: they run beside the line (Phase 3).
 OFFLINE_STAGES = {"score", "retro", "improve", "recon", "exploit", "triage", "charter"}
+OFFLINE_STAGES |= {"source-review", "source-defend", "source-judge"}
 # Stages that run inside a blueprint state and are charged to the ticket: QA seals scenarios at the top of implement.
 INLINE_STAGES = {"seal": "implement", "postmortem": "released"}
 HOOK_TOOLS = {"edit"}

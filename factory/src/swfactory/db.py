@@ -453,12 +453,34 @@ def _m6_security_checks(con: sqlite3.Connection) -> None:
     con.execute("CREATE INDEX IF NOT EXISTS security_checks_ticket ON security_checks (ticket)")
 
 
+def _m7_source_review(con: sqlite3.Connection) -> None:
+    """Security Lab: whole-repo source scans, which parts were read, and what was found."""
+    con.execute(
+        "CREATE TABLE IF NOT EXISTS source_scans (id INTEGER PRIMARY KEY, repo TEXT NOT NULL, sha TEXT NOT NULL,"
+        " status TEXT NOT NULL, started_at REAL NOT NULL, ended_at REAL, parts INTEGER NOT NULL DEFAULT 0,"
+        " skipped_json TEXT NOT NULL DEFAULT '[]', gaps_json TEXT NOT NULL DEFAULT '[]')"
+    )
+    con.execute(
+        "CREATE TABLE IF NOT EXISTS source_parts (id INTEGER PRIMARY KEY, scan INTEGER NOT NULL, file TEXT NOT NULL,"
+        " start INTEGER NOT NULL, end INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'todo',"
+        " why TEXT NOT NULL DEFAULT '', UNIQUE (scan, file, start))"
+    )
+    con.execute(
+        "CREATE TABLE IF NOT EXISTS source_findings (id INTEGER PRIMARY KEY, fp TEXT NOT NULL UNIQUE,"
+        " repo TEXT NOT NULL, source TEXT NOT NULL, first_scan INTEGER NOT NULL, last_scan INTEGER NOT NULL,"
+        " severity TEXT NOT NULL, cwe TEXT NOT NULL DEFAULT '', title TEXT NOT NULL, file TEXT NOT NULL,"
+        " line INTEGER, quote TEXT NOT NULL DEFAULT '', why TEXT NOT NULL, fix TEXT NOT NULL DEFAULT '',"
+        " status TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', ticket TEXT, found_at REAL NOT NULL)"
+    )
+
+
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     2: _m2_lesson_approval,
     3: _m3_knowledge_base,
     4: _m4_projects,
     5: _m5_security_proofs,
     6: _m6_security_checks,
+    7: _m7_source_review,
 }
 
 
