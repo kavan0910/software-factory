@@ -25,7 +25,7 @@ from typing import Any, TypedDict
 
 import httpx
 
-from . import alerts, brevity, clarify, db, projects, rag, retry, scoring, trust
+from . import alerts, brevity, clarify, db, projects, rag, retry, scoring, security_view, trust
 from . import artifacts as A
 from . import hooks as H
 from .build import BuildHandlers
@@ -259,6 +259,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         try:
             self.charters_tick()  # standing goals on their heartbeat; the tickets they file are picked up next intake
             self.recipes_tick()  # chores on their schedule (the chore lane)
+            security_view.tick(self)  # source scans, each in its own process
         except DailyBudgetExceeded:  # the line is now paused (COST-1); stop this tick here
             return {"new": new, "advanced": 0, "paused": "daily budget"}
         rows = self.con.execute("SELECT * FROM tickets WHERE paused = 0 ORDER BY created_at").fetchall()

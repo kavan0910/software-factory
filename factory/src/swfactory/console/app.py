@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .. import alerts, bench, benchviz, changes, credentials, db, projects, rag, retry
+from .. import alerts, bench, benchviz, changes, credentials, db, projects, rag, retry, security_view, source_review
 from .. import metrics as M
 from ..config import Factory, load_factory
 from ..hooks import runs as hook_runs
@@ -137,6 +137,10 @@ class ByoBody(BaseModel):
     key: str | None = None  # only ever received: no endpoint returns it, and nothing logs a request body
 
 
+class ReasonBody(BaseModel):
+    reason: str
+
+
 class AnswerBody(BaseModel):
     text: str
 
@@ -227,6 +231,10 @@ def create_app(
             return "1", []
         marks, ks = projects.in_clause(keys)
         return f"substr({column}, 1, instr({column} || '~', '~') - 1) IN ({marks})", ks
+
+    def who(request: Request) -> str:
+        user = request.state.user
+        return user["email"] if user else "console"
 
     def refuse(e: projects.ProjectError):
         raise HTTPException(e.status, str(e)) from None
@@ -851,6 +859,37 @@ def create_app(
     @app.post("/api/guardrails/preview")
     def guardrails_preview(body: QueryBody):
         return act(ops.guard_preview, body.text)
+
+    @app.get("/api/security")
+    def security():
+        return security_view.view(f, con, time.time())
+
+    @app.post("/api/security/scan")
+    def security_scan(request: Request):
+        started = security_view.request_scan(con, by=who(request))
+        ops.wake()
+        return {"ok": True, "already_asked": not started}
+
+    @app.post("/api/security/source/{fid}/dismiss")
+    def security_dismiss(fid: int, body: ReasonBody, request: Request):
+        try:
+            source_review.dismiss(con, fid, body.reason, by=who(request))
+        except KeyError as e:
+            raise HTTPException(404, e.args[0]) from None
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+        return {"ok": True}
+
+    @app.post("/api/security/source/{fid}/file")
+    def security_file(fid: int):
+        try:
+            key = source_review.file_ticket(f, con, ops.tracker, fid)
+        except KeyError as e:
+            raise HTTPException(404, e.args[0]) from None
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+        ops.wake()
+        return {"ok": True, "ticket": key}
 
     @app.get("/api/log")
     def log():

@@ -70,6 +70,9 @@ verify:
 security:
   enabled: true
   block: [critical, high]
+  scan_every_h: 0          # gitleaks, semgrep and trivy over every repo this often; 0: only when asked for
+  scan_review: false       # let the scheduled scan also review the source with a model (paid)
+  scan_max_usd: 5
 
 paths:
   state_db: .factory-state.nosync/factory.db       # .nosync: iCloud must never sync a live SQLite file

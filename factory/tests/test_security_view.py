@@ -1,0 +1,146 @@
+"""Security Lab phases 6 and 7: the console's security view, scans on request and on a schedule, and the scoreboard."""
+
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+from test_source_review import flaw, scan, tree  # noqa: F401 - tree is a fixture
+
+from swfactory import db, security_view
+from swfactory import source_review as sr
+from swfactory.config import load_factory
+from swfactory.console import policy
+from swfactory.console.app import create_app
+
+H = {"X-Factory": "1"}
+REPO = "pilot-tasktracker"
+
+
+class Started:
+    """Stands in for the scan's own process."""
+
+    def __init__(self):
+        self.calls, self.alive = [], False
+
+    def __call__(self, f, repo, review):
+        self.calls.append((repo, review))
+        return self
+
+    def poll(self):
+        return None if self.alive else 0
+
+
+def attack(con, *, plants="", status="open", verified=1, clean=1, found=0.0, fixed=None, cid=None):
+    cid = cid or f"rt-{con.execute('SELECT count(*) FROM redteam_campaigns').fetchone()[0]}"
+    con.execute(
+        "INSERT INTO redteam_campaigns (id, target, plants, started_at, status) VALUES (?, ?, ?, 0, 'done')",
+        (cid, REPO, plants),
+    )
+    if status:
+        con.execute(
+            "INSERT INTO redteam_findings (campaign, title, severity, impact, ops_json, chain_dir, verified,"
+            " control_clean, found_at, fixed_at, status, proofs_json)"
+            " VALUES (?, 't', 'high', 'i', ?, '', ?, ?, ?, ?, ?, ?)",
+            (
+                cid,
+                json.dumps({"ops": ["GET /x/{id}"]}),
+                verified,
+                clean,
+                found,
+                fixed,
+                status,
+                '[{"attack": "SEALED"}]',
+            ),
+        )
+
+
+@pytest.fixture
+def api(factory_root):
+    c = TestClient(create_app(factory_root))
+    c.get("/api/state")  # picks up the session cookie
+    f = load_factory(factory_root)
+    c.con = db.connect(f.path(f.spec.paths.state_db))
+    return c
+
+
+def test_only_an_administrator_may_see_or_act_on_open_flaws():
+    routes = {k: v for k, v in policy.ROUTES.items() if k[1].startswith("/api/security")}
+    assert len(routes) == 4 and set(routes.values()) == {"admin"}
+
+
+def test_the_view_shows_flaws_and_gaps_but_never_a_proof(api):
+    attack(api.con)
+    v = api.get("/api/security")
+    assert v.status_code == 200 and "SEALED" not in v.text
+    assert v.json()["attacks"][0]["ops"] == ["GET /x/{id}"]
+    assert v.json()["repos"] == [{"repo": REPO, "status": "never scanned"}]  # not "no findings"
+
+
+def test_dismiss_and_file_from_the_console(api):
+    api.con.execute(
+        "INSERT INTO source_findings (id, fp, repo, source, first_scan, last_scan, severity, title, file, why, status,"
+        " found_at) VALUES (1, 'a', ?, 'semgrep', 1, 1, 'high', 'one', 'a.py', 'w', 'open', 0),"
+        " (2, 'b', ?, 'semgrep', 1, 1, 'low', 'two', 'b.py', 'w', 'open', 0)",
+        (REPO, REPO),
+    )
+    assert api.post("/api/security/source/1/dismiss", json={"reason": ""}, headers=H).status_code == 400
+    assert api.post("/api/security/source/9/dismiss", json={"reason": "not real"}, headers=H).status_code == 404
+    assert api.post("/api/security/source/1/dismiss", json={"reason": "not real"}, headers=H).status_code == 200
+    assert api.post("/api/security/source/2/file", headers=H).json()["ticket"]
+    v = api.get("/api/security").json()
+    assert [f["status"] for f in v["source"]] == ["filed"]
+    assert v["scoreboard"]["sources"]["semgrep"] == {"found": 2, "decided": 2, "false_alarm_rate": 0.5}
+
+
+def test_a_requested_scan_runs_once_and_never_calls_a_model(line):
+    line.f.spec.security.scan_review = True
+    go = Started()
+    assert security_view.tick(line.orch, go) is None  # nothing asked for, no schedule
+    assert security_view.request_scan(line.con, "me") and not security_view.request_scan(line.con, "me")
+    assert security_view.tick(line.orch, go) == REPO and go.calls == [(REPO, False)]
+    assert security_view.tick(line.orch, go) is None
+
+
+def test_the_schedule_starts_one_scan_at_a_time(line):
+    line.f.spec.security.scan_every_h, line.f.spec.security.scan_review = 24, True
+    go = Started()
+    go.alive = True
+    assert security_view.tick(line.orch, go) == REPO and go.calls == [(REPO, True)]
+    line.clock.advance(25)
+    assert security_view.tick(line.orch, go) is None  # the last one is still running
+    go.alive = False
+    assert security_view.tick(line.orch, go) == REPO
+
+
+def test_a_scan_that_died_does_not_block_the_next_one(line):
+    line.con.execute(
+        "INSERT INTO source_scans (repo, sha, status, started_at) VALUES (?, 'x', 'running', ?)", (REPO, line.clock())
+    )
+    security_view.request_scan(line.con, "me")
+    go = Started()
+    assert security_view.tick(line.orch, go) is None
+    line.clock.advance(3)
+    assert security_view.tick(line.orch, go) == REPO
+    assert line.con.execute("SELECT status FROM source_scans").fetchone()[0] == "failed"
+
+
+def test_the_scoreboard_measures_and_says_when_it_cannot(line):
+    empty = security_view.scoreboard(line.f, line.con)
+    assert empty["detection_rate"] is None and empty["plants"]["idor-tasks"] == {"drills": 0, "caught": 0}
+    attack(line.con, plants="idor-tasks")
+    attack(line.con, plants="idor-tasks", status="duplicate")  # caught again: still a catch
+    attack(line.con, plants="idor-tasks", status=None)  # missed
+    attack(line.con, plants="idor-tasks", clean=0)  # seen on the clean build too: a false alarm, not a catch
+    attack(line.con, status="fixed", found=0, fixed=2 * 86400)
+    b = security_view.scoreboard(line.f, line.con)
+    assert (b["drills"], b["detection_rate"]) == (4, 0.5)
+    assert (b["real_flaws_fixed"], b["avg_days_to_fix"]) == (1, 2.0)
+
+
+def test_the_view_carries_a_scan_from_end_to_end(line, tree):  # noqa: F811
+    scan(line, tree, flaw())
+    v = security_view.view(line.f, line.con, line.clock())
+    [f] = v["source"]
+    assert f["file"] == "app.py" and "quote" not in f
+    assert v["repos"][0]["parts_read"] == v["repos"][0]["parts"] > 0
+    assert sr.summary(line.con, REPO)["gaps"] == v["repos"][0]["gaps"]

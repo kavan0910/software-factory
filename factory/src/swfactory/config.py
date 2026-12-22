@@ -490,6 +490,11 @@ class SecuritySpec(Strict):
 
     enabled: bool = False
     block: list[Literal["critical", "high", "medium", "low"]] = ["critical", "high"]
+    # Source scans by the runner (source_review.py). 0: only on request. The review calls a model, so it is off here
+    # unless asked for, and stops at its cap.
+    scan_every_h: float = Field(0, ge=0)
+    scan_review: bool = False
+    scan_max_usd: float = Field(5, gt=0)
 
 
 class FactorySpec(Strict):
