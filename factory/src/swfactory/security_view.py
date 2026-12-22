@@ -1,18 +1,23 @@
 """Security Lab phases 6 and 7: everything known about a repo's security in one place, a scoreboard that measures the
 lab itself, and scans on a schedule or on request.
 
-Open flaws are for administrators only, and a proof is never in this view: the operations and outcomes are enough to
-decide with, and the proof itself is a working attack.
+Open flaws are for administrators only. The view never holds a proof: the operations and outcomes are enough to decide
+with, and a proof is a working attack. An administrator can open one finding's proof in the console, which is recorded;
+the MCP server and the assistant have no way to.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
+from pathlib import Path
 
 from . import db, source_review
+from .harness import HarnessContext, run_agent
+from .redteam import surface
 
 STUCK_S = 2 * 3600  # a scan that has run this long died without saying so
 WANTED = "security_scan_wanted"
@@ -36,6 +41,7 @@ def view(f, con, now: float) -> dict:
             )
         ],
         "scoreboard": scoreboard(f, con),
+        "coverage": surface.coverage(con),
     }
 
 
@@ -53,6 +59,69 @@ def attacks(con) -> list[dict]:
         about = {"repo": r["target"], "ops": ops, "drill": bool(r["plants"]), "proven": proven}
         out.append({**{k: r[k] for k in keep}, **about})
     return out
+
+
+HIDE = re.compile(r"(?i)pass(word|wd)?|token|secret|authorization|cookie")
+
+
+def _masked(v):
+    """The accounts in a proof are throwaway ones, but a password or token on screen is a bad habit either way."""
+    if isinstance(v, dict):
+        return {k: "…" if HIDE.search(k) else _masked(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_masked(x) for x in v]
+    if isinstance(v, str) and v[:1] in "{[":
+        try:
+            return json.dumps(_masked(json.loads(v)), ensure_ascii=False)
+        except ValueError:  # cut short when it was recorded, so its keys cannot be told apart
+            return re.sub(r'(?i)("[^"]*(?:pass|token|secret)[^"]*"\s*:\s*)"[^"]*"?', r'\1"…"', v)
+    return v
+
+
+def proof(f, con, fid: int, by: str, now: float) -> dict:
+    """What was sent and what came back when a flaw was proven, beside the legitimate requests it was compared with.
+    A working attack, so it is asked for one finding at a time and each look is recorded."""
+    row = con.execute("SELECT id, title, chain_dir, ops_json FROM redteam_findings WHERE id = ?", (fid,)).fetchone()
+    if row is None:
+        raise KeyError(f"no finding {fid}")
+    runs, home = [], f.path(f.spec.paths.runs).resolve()
+    folder = Path(row["chain_dir"]).resolve()
+    mine = set(json.loads(row["ops_json"]).get("ops", []))
+    for file in sorted(folder.glob("proofs-*.json")) if home in folder.parents else []:
+        for r in json.loads(file.read_text()):
+            op, res = r["proof"]["op"], r["fresh"]
+            if op in mine:
+                runs.append(
+                    {
+                        "op": op,
+                        "outcome": res["outcome"],
+                        "reason": res["reason"],
+                        "attack": _masked(res.get("attack", [])),
+                        "control": _masked(res.get("control", [])),
+                    }
+                )
+    db.event(con, None, "security_proof_viewed", now, finding=fid, by=by)
+    return {"id": fid, "title": row["title"], "runs": runs, "missing": sorted(mine - {r["op"] for r in runs})}
+
+
+CHAT = "security-chat"
+
+
+def ask(ctx: HarnessContext, question: str, history: list[dict]) -> dict:
+    """Answer a question from what is already known. It reads; a person starts scans, dismisses and files."""
+    v = view(ctx.factory, ctx.con, ctx.clock())
+    keep = ("id", "severity", "title", "cwe", "file", "line", "status", "ticket", "repo", "source")
+    known = {
+        "repos": v["repos"],
+        "findings": [{k: r[k] for k in keep} for r in v["source"][:60]],
+        "proven_flaws": [r for r in v["attacks"] if not r["drill"]][:30],
+        "checks_on_changes": v["checks"][:20],
+        "scoreboard": v["scoreboard"],
+        "attack_coverage": v["coverage"],
+    }
+    asked = {"question": question.strip()[:1000], "earlier": history[-6:], "known": known}
+    out, usage = run_agent(ctx, ticket=CHAT, role="security-assistant", stage=CHAT, inputs=asked, budgeted=False)
+    return {**out.model_dump(), "cost_usd": usage.cost_usd, "scripted": ctx.harness.name == "fake"}
 
 
 def goal(con, repo: str, severity: str) -> dict:

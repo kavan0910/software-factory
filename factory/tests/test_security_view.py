@@ -68,7 +68,7 @@ def api(factory_root):
 
 def test_only_an_administrator_may_see_or_act_on_open_flaws():
     routes = {k: v for k, v in policy.ROUTES.items() if k[1].startswith("/api/security")}
-    assert len(routes) == 4 and set(routes.values()) == {"admin"}
+    assert len(routes) == 6 and set(routes.values()) == {"admin"}
 
 
 def test_the_view_shows_flaws_and_gaps_but_never_a_proof(api):

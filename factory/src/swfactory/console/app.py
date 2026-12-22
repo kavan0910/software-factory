@@ -18,16 +18,18 @@ import threading
 import time
 from collections import deque
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .. import alerts, bench, benchviz, changes, credentials, db, projects, rag, retry, security_view, source_review
 from .. import metrics as M
 from ..config import Factory, load_factory
+from ..harness import AgentOutputInvalid, DailyBudgetExceeded, HarnessContext, RealCallsDisabled, make_harness
 from ..hooks import runs as hook_runs
 from ..missions import view as mission_view
 from ..service import Operator
@@ -139,6 +141,16 @@ class ByoBody(BaseModel):
 
 class ReasonBody(BaseModel):
     reason: str
+
+
+class ChatTurn(BaseModel):
+    who: Literal["you", "assistant"]
+    text: str = Field(max_length=2000)
+
+
+class AskBody(BaseModel):
+    question: str = Field(max_length=1000)
+    history: list[ChatTurn] = Field(default=[], max_length=20)
 
 
 class AnswerBody(BaseModel):
@@ -869,6 +881,23 @@ def create_app(
         started = security_view.request_scan(con, by=who(request))
         ops.wake()
         return {"ok": True, "already_asked": not started}
+
+    @app.get("/api/security/proof/{fid}")
+    def security_proof(fid: int, request: Request):
+        try:
+            return security_view.proof(f, con, fid, by=who(request), now=time.time())
+        except KeyError as e:
+            raise HTTPException(404, e.args[0]) from None
+
+    @app.post("/api/security/ask")
+    def security_ask(body: AskBody):
+        if len(body.question.strip()) < 3:
+            raise HTTPException(400, "ask a question first")
+        ctx = HarnessContext(f, con, make_harness(f))
+        try:
+            return security_view.ask(ctx, body.question, [m.model_dump() for m in body.history])
+        except (RealCallsDisabled, DailyBudgetExceeded, AgentOutputInvalid) as e:
+            raise HTTPException(409, str(e)) from None
 
     @app.post("/api/security/source/{fid}/dismiss")
     def security_dismiss(fid: int, body: ReasonBody, request: Request):

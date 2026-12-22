@@ -51,6 +51,8 @@ ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/log"): "admin",
     ("GET", "/api/security"): "admin",  # flaws that are not fixed yet
     ("POST", "/api/security/scan"): "admin",
+    ("POST", "/api/security/ask"): "admin",  # its answers come from the same open flaws
+    ("GET", "/api/security/proof/{fid}"): "admin",
     ("POST", "/api/security/source/{fid}/dismiss"): "admin",
     ("POST", "/api/security/source/{fid}/file"): "admin",
     ("POST", "/api/hold/release"): "settings",
