@@ -41,7 +41,7 @@ export function usePages() {
   const { user, can } = useAuth();
   return PAGES.filter((p) =>
     p.id === "users" ? !!user && can.admin
-    : p.id === "benchmarks" || p.id === "definition" ? can.admin
+    : p.id === "benchmarks" || p.id === "definition" || p.id === "security" ? can.admin
     : p.id === "knowledge" || p.id === "settings" ? can.settings
     : true);
 }

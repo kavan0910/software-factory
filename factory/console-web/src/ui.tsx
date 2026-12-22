@@ -47,6 +47,7 @@ const ICONS = {
   back: "M15 6l-6 6 6 6",
   next: "M9 6l6 6-6 6",
   side: "M4 5h16v14H4zM9.5 5v14",
+  shield: "M12 3l7.5 3v5.5c0 4.4-3 8-7.5 9.5-4.5-1.5-7.5-5.1-7.5-9.5V6zM9 12l2.2 2.2L15.2 10",
   book: "M12 6.5C10.5 5 8 4.5 3 4.5v13c5 0 7.5.5 9 2 1.5-1.5 4-2 9-2v-13c-5 0-7.5.5-9 2zM12 6.5v13",
 } as const;
 export type IconName = keyof typeof ICONS;

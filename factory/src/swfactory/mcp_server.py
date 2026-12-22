@@ -10,11 +10,12 @@ and wakes the one runner (`factory run` / `factory console --run`), so nothing r
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 
-from . import brevity
+from . import brevity, security_view
 from .config import load_factory
 from .service import Operator
 
@@ -139,6 +140,19 @@ def build_server(root: str | Path = ".") -> MCPServer:
         """Releases on staging (canary results, rolled back or released) and incidents (open, mitigated, resolved,
         with MTTR, the failing requests and the hot-fix ticket)."""
         return out({"releases": ops.releases(), "incidents": ops.incidents()})
+
+    @server.tool()
+    def security() -> str:
+        """Security: each repo's last source scan (with what it did not cover), open flaws, and the scoreboard. Read
+        only: dismissing a flaw or making it a ticket is a person's decision, in the console or the CLI."""
+        v = security_view.view(ops.f, ops.con, time.time())
+        return out({k: v[k] for k in ("scanning", "repos", "attacks", "source", "scoreboard")})
+
+    @server.tool()
+    def scan_security() -> str:
+        """Ask the runner to scan every repo with gitleaks, semgrep and trivy. No model is called."""
+        started = security_view.request_scan(ops.con, by="mcp")
+        return out({"ok": True, "already_asked": not started})
 
     @server.tool()
     def charters() -> str:

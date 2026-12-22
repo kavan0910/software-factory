@@ -634,3 +634,8 @@ dialog.drawer .dialog-in { height: 100%; overflow-y: auto; overscroll-behavior: 
 
 /* the first-ticket invitation sits above the line, a card apart */
 .empty + .line { margin-top: var(--gap); }
+
+/* ================================================================== Security */
+.tag.sev-critical, .tag.sev-high { background: var(--person-soft); color: var(--person-text); font-weight: 500; }
+.findings .more-in { overflow-wrap: anywhere; }
+.finding-acts { display: flex; flex-wrap: wrap; gap: 8px; }
