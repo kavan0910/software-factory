@@ -210,6 +210,34 @@ class TriageReport(Out):
     fix: str = Field(max_length=600)
 
 
+class SourceFinding(Out):
+    severity: Literal["critical", "high", "medium", "low"]
+    cwe: str = Field(pattern=r"^CWE-\d{1,5}$")
+    title: str = Field(min_length=10, max_length=160)
+    quote: str = Field(min_length=8, max_length=600, description="The lines at fault, copied exactly from the file")
+    why: str = Field(max_length=600)
+    fix: str = Field(default="", max_length=600)
+
+
+class SourceReport(Out):
+    """Source review: one part of a repo's code."""
+
+    findings: list[SourceFinding] = Field(default=[], max_length=10)
+
+
+class SourceDefence(Out):
+    """Source review: the case that a reported flaw is not one."""
+
+    case: str = Field(min_length=5, max_length=1200)
+
+
+class SourceVerdict(Out):
+    """Source review: the decision on one reported flaw."""
+
+    verdict: Literal["confirmed", "rejected", "unsure"]
+    reason: str = Field(min_length=5, max_length=600)
+
+
 class SealedScenario(Out):
     """One hidden acceptance scenario: a test file QA writes from one spec criterion. The Dev never sees it."""
 
@@ -313,6 +341,9 @@ SCHEMAS: dict[str, type[Out]] = {
         ReconReport,
         ExploitPlan,
         TriageReport,
+        SourceReport,
+        SourceDefence,
+        SourceVerdict,
         SealedScenarios,
         MissionPlan,
         CharterActions,

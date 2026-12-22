@@ -33,3 +33,21 @@ Every finding keeps the proofs that found it. With `security.enabled` in `factor
 After the merge the ticket's own proofs run once more on main. Only then is the finding marked fixed; until then the ticket stays in monitor, and the check is repeated every `monitor.check_every_h`.
 
 Each run is recorded in the `security_checks` table. The pull request shows counts only, since it may be public. These checks run on the factory's own changes; a pull request a person opens without the factory is not covered.
+
+## Reading the source
+
+`factory security scan` reads a repo's whole default branch (`swfactory/source_review.py`) with three scanners and three agents:
+
+- **gitleaks** (secrets), **semgrep** (code patterns) and **trivy** (dependencies and configuration) run in throwaway containers that get the tracked files, read-only, and nothing else. They need the network for their rules and advisories.
+- **The review** cuts every source file into parts. A reviewer reads each one; a finding must quote the file exactly or it is dropped; a defender argues against it; a judge decides. Severity has a floor per kind of weakness, set in code. An unsure verdict stays listed for a person.
+
+The result says what was **not** looked at: files with no reviewer and why, scanners that failed or read nothing, replies that could not be used. A gap never closes a finding. `--max-usd` (default 5) stops the review; running it again on the same commit goes on from there.
+
+| Command | What it does |
+|---|---|
+| `factory security scan --no-review` | scanners only, no model calls |
+| `factory security scan --fail-on high` | for CI: exit 1 on a finding at that severity, 3 when part of the scan did not run |
+| `factory security findings` | what is open |
+| `factory security file N` | make finding N a ticket (refused when the issue repo is public) |
+| `factory security dismiss N --reason "..."` | the reason is kept, and later scans respect it |
+| `factory security export --format sarif` | also `md` and `json`; GitHub code scanning reads SARIF |

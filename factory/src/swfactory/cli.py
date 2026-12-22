@@ -22,6 +22,8 @@ factory handoff KEY · factory resume KEY --handoff   hand a ticket to your own 
 factory report KEY                                the ticket's final report
 factory console [--port 8787] [--run]             the local console (and, with --run, the runner)
 factory mcp                                       the MCP server over stdio (see ../.mcp.json)
+factory security scan [--repo R] [--no-review] [--max-usd N] [--fail-on S] | findings | dismiss ID --reason R |
+                file ID | export [--format md|json|sarif]   source review and scanners
 factory redteam run [--plant P] [--no-file] | verify FINDING | status   red team on an isolated staging replica
 factory mission KEY [--recheck | --refile CHILD]  a mission's milestones and children; re-run checks or refile a child
 factory charter [list] | beat NAME | pause NAME | resume NAME   charter managers (standing goals on a heartbeat)
@@ -880,6 +882,45 @@ def cmd_console(args) -> int:  # pragma: no cover - server loop
     return 0
 
 
+def cmd_security(args) -> int:
+    from . import source_review as sr
+
+    orch = _orch(args)
+    f, con = orch.f, orch.con
+    if args.scmd in ("dismiss", "file"):
+        try:
+            if args.scmd == "dismiss":
+                sr.dismiss(con, args.finding, args.reason, by="operator")
+                print(f"finding {args.finding} dismissed")
+            else:
+                print(sr.file_ticket(f, con, orch.tracker, args.finding))
+        except (KeyError, ValueError) as e:
+            print(e.args[0], file=sys.stderr)
+            return 2
+        return 0
+    repo = args.repo or next(iter(f.spec.repos))
+    if repo not in f.spec.repos:
+        print(f"unknown repo {repo!r}: {', '.join(f.spec.repos)}", file=sys.stderr)
+        return 2
+    if args.scmd == "export":
+        print(sr.export(sr.findings(con, repo), args.format))
+        return 0
+    if args.scmd == "scan":
+        spec = f.spec.repos[repo]
+        tree = orch.workspace.base_checkout(spec.url, spec.default_branch, name=f"_scan-{repo}")
+        res = sr.scan(orch.ctx, repo, tree, review=not args.no_review, max_usd=args.max_usd)
+        print(json.dumps(res, indent=2))
+    rows = sr.findings(con, repo)
+    for r in rows:
+        where = f"{r['file']}:{r['line']}" if r["line"] else r["file"]
+        print(f"#{r['id']:<4} {r['severity']:<8} {r['status']:<8} {r['source']:<8} {where}  {r['title']}")
+    if args.scmd == "scan" and args.fail_on:
+        if res["gaps"]:  # a check that did not run must not turn a CI job green
+            return 3
+        return 1 if sr.failing(rows, args.fail_on) else 0
+    return 0
+
+
 def cmd_redteam(args) -> int:
     from .redteam import campaign as rt
 
@@ -1056,6 +1097,26 @@ def main(argv: list[str] | None = None) -> int:
     ho.add_argument("--by", default="operator")
     ho.set_defaults(fn=cmd_handoff)
     sub.add_parser("mcp", help="the factory MCP server over stdio").set_defaults(fn=cmd_mcp)
+    se = sub.add_parser("security", help="source review and scanners over a repo's whole code")
+    sesub = se.add_subparsers(dest="scmd", required=True)
+    ss = sesub.add_parser("scan")
+    ss.add_argument("--repo")
+    ss.add_argument("--no-review", action="store_true", help="scanners only: no model calls")
+    ss.add_argument("--max-usd", type=float, default=5.0, help="stop the review at this spend; run again to go on")
+    ss.add_argument(
+        "--fail-on",
+        choices=["critical", "high", "medium", "low"],
+        help="exit 1 at this severity or over; 3 when part of the scan did not run",
+    )
+    sesub.add_parser("findings").add_argument("--repo")
+    sd = sesub.add_parser("dismiss")
+    sd.add_argument("finding", type=int)
+    sd.add_argument("--reason", required=True)
+    sesub.add_parser("file", help="make a finding a ticket").add_argument("finding", type=int)
+    sx = sesub.add_parser("export")
+    sx.add_argument("--repo")
+    sx.add_argument("--format", choices=["md", "json", "sarif"], default="md")
+    se.set_defaults(fn=cmd_security)
     rt = sub.add_parser("redteam", help="red-team campaigns against an isolated staging replica")
     rtsub = rt.add_subparsers(dest="rcmd", required=True)
     rr = rtsub.add_parser("run")
