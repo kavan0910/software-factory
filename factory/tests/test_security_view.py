@@ -1,9 +1,11 @@
 """Security Lab phases 6 and 7: the console's security view, scans on request and on a schedule, and the scoreboard."""
 
+import asyncio
 import json
 
 import pytest
 from fastapi.testclient import TestClient
+from mcp import Client
 from test_source_review import flaw, scan, tree  # noqa: F401 - tree is a fixture
 
 from swfactory import db, security_view
@@ -11,6 +13,7 @@ from swfactory import source_review as sr
 from swfactory.config import load_factory
 from swfactory.console import policy
 from swfactory.console.app import create_app
+from swfactory.mcp_server import build_server
 
 H = {"X-Factory": "1"}
 REPO = "pilot-tasktracker"
@@ -74,6 +77,30 @@ def test_the_view_shows_flaws_and_gaps_but_never_a_proof(api):
     assert v.status_code == 200 and "SEALED" not in v.text
     assert v.json()["attacks"][0]["ops"] == ["GET /x/{id}"]
     assert v.json()["repos"] == [{"repo": REPO, "status": "never scanned"}]  # not "no findings"
+
+
+def test_a_report_that_did_not_hold_up_is_not_called_proven(line):
+    for status in ("open", "regressed", "unverified", "duplicate"):
+        attack(line.con, status=status)
+    got = {a["status"]: a["proven"] for a in security_view.attacks(line.con)}
+    assert got == {"open": True, "regressed": True, "unverified": False}
+
+
+def test_a_session_can_read_security_and_ask_for_a_scan_but_not_decide(api, factory_root):
+    attack(api.con)
+
+    async def go():
+        async with Client(build_server(factory_root)) as c:
+            names = {t.name for t in (await c.list_tools()).tools}
+            read = (await c.call_tool("security", {})).content[0].text
+            asks = [json.loads((await c.call_tool("scan_security", {})).content[0].text) for _ in range(2)]
+            return names, read, asks
+
+    names, read, asks = asyncio.run(go())
+    assert "SEALED" not in read and json.loads(read)["attacks"][0]["proven"]
+    assert [a["already_asked"] for a in asks] == [False, True]
+    assert db.get_control(api.con, security_view.WANTED, "") == "mcp"
+    assert not {n for n in names if "dismiss" in n or "file" in n}
 
 
 def test_dismiss_and_file_from_the_console(api):

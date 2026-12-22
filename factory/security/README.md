@@ -58,6 +58,6 @@ The result says what was **not** looked at: files with no reviewer and why, scan
 
 *Scan now* asks the runner for the three scanners; no model is called. `security.scan_every_h` runs them on a schedule, and `security.scan_review` adds the paid source review to scheduled scans, up to `security.scan_max_usd`. Each scan is its own process, one at a time, so the line does not wait for it. It needs a running runner (`factory run` or `factory console --run`).
 
-The scoreboard measures the lab: planted flaws caught over drills run, the share of each source's findings a person dismissed, and changes stopped. With no data it says so, instead of showing 0% or 100%.
+The scoreboard measures the lab: planted flaws caught over drills run, the share of each source's findings a person dismissed, and how many checks stopped a change (one change can fail several). With no data it says so, instead of showing 0% or 100%.
 
 The MCP server has `security` (read only) and `scan_security`. Dismissing a flaw or making it a ticket stays with a person.

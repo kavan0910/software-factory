@@ -2,9 +2,10 @@
 
     factory mcp          # stdio; registered for this repo in ../.mcp.json
 
-Tools: start_ticket, status, steer, pause, resume, report, answer, metrics, run_benchmark. Each is a thin call into
-`service.Operator`, so the MCP server, the CLI and the console behave the same. The server never ticks: it writes
-and wakes the one runner (`factory run` / `factory console --run`), so nothing runs twice.
+Tools: start_ticket, status, steer, pause, resume, report, answer, metrics, run_benchmark, security, scan_security and
+more. Each is a thin call into `service.Operator` (or the module the console uses), so the MCP server, the CLI and the
+console behave the same. The server never ticks: it writes and wakes the one runner (`factory run` / `factory console
+--run`), so nothing runs twice.
 """
 
 from __future__ import annotations
@@ -23,7 +24,9 @@ INSTRUCTIONS = (
     "Drive the Software Factory: an agent team that takes tickets from the tracker to a reviewed pull request. "
     "Use start_ticket to start a ticket (by key, or create one with a title), status to see where tickets are, "
     "steer to send a note the next agent reads, pause/resume to stop or restart a ticket or the whole line, report "
-    "for a ticket's final report, answer to reply to a ticket's questions on the local tracker. Approvals (/approve, "
+    "for a ticket's final report, answer to reply to a ticket's questions on the local tracker, security "
+    "to read open flaws and what the last scan did not "
+    "cover, scan_security to ask for a new scan. Dismissing a flaw stays with a person. Approvals (/approve, "
     "/approve-plan, /approve-mission) and /trust must come from a person in the tracker or the console, never from "
     "this server. The factory never merges; a person reviews every PR."
 )
