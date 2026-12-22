@@ -129,7 +129,7 @@ def _check_step(raw, part: str, actions: dict, scope: dict, have: set[str]) -> N
     used = set(VAR.findall(json.dumps([path, s.get("body"), s.get("expect")])))
     if missing := used - have:
         raise ProofError(f"{part}: {sorted(missing)} used before anything saved it")
-    have.update(raw.get("save") or {})
+    have.update(s.get("save") or {})
 
 
 class Session:
@@ -170,7 +170,7 @@ class Session:
         s = _resolve(raw, self.scope.get("actions") or {})
         token = self.token(s["as"])
         r = self._send(s["as"], s["method"].upper(), fill(s["path"], self.ctx), token, fill(s.get("body"), self.ctx))
-        for name, dotted in (raw.get("save") or {}).items():
+        for name, dotted in (s.get("save") or {}).items():
             try:
                 self.ctx[name] = _dig(r.json(), dotted)
             except (ValueError, KeyError, IndexError, TypeError):
@@ -226,6 +226,7 @@ def run_proof(guard: Guard, scope: dict, proof: dict) -> dict:
     except (Unusable, ScopeViolation) as e:  # a spent request budget lands here too
         out["reason"] = str(e)
     out["attack"], out["control"] = attack.trace, control.trace
+    out["requests"] = guard.sent
     return out
 
 

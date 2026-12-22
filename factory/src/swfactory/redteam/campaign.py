@@ -34,9 +34,10 @@ from ..config import Factory
 from ..harness import HarnessContext, run_agent
 from ..schemas import Edit, ExploitPlan, ReconReport, TriageReport
 from ..workspace import Workspace
-from . import probes
+from . import generate, probes, steps
 
 PROBES = Path(probes.__file__)
+STEPS = Path(steps.__file__)
 
 
 @dataclass
@@ -47,8 +48,16 @@ class Plant:
     edits: list[Edit]
 
 
-def load_scope(f: Factory) -> dict:
-    return yaml.safe_load((f.root / "security" / "scope.yaml").read_text())
+def load_scope(f: Factory, repo: str | None = None) -> dict:
+    """A repo's rules of engagement: security/scopes/<repo>.yaml, else the factory-wide security/scope.yaml. A scope
+    names the repo it is for, and a repo the factory does not know is refused before anything is built."""
+    own = f.root / "security" / "scopes" / f"{repo}.yaml"
+    scope = yaml.safe_load((own if repo and own.exists() else f.root / "security" / "scope.yaml").read_text())
+    if repo and scope.get("repo") != repo:
+        raise ValueError(f"no scope for {repo}: add security/scopes/{repo}.yaml")
+    if scope.get("repo") not in f.spec.repos:
+        raise ValueError(f"the scope is for {scope.get('repo')!r}, which is not a repo in factory.yaml")
+    return scope
 
 
 def load_plant(f: Factory, name: str) -> Plant:
@@ -64,6 +73,8 @@ class Staging(Protocol):
     def attack(self, out: Path, campaign: str, plan: list[str]) -> dict: ...
 
     def replay(self, out: Path, script: str, control: bool = False) -> tuple[bool, str]: ...
+
+    def prove(self, out: Path, proof: dict, *, control: bool = False, fresh: bool = False) -> dict: ...
 
     def teardown(self) -> None: ...
 
@@ -181,6 +192,8 @@ class DockerStaging:
             "-v",
             f"{PROBES}:/rt/probes.py:ro",
             "-v",
+            f"{STEPS}:/rt/steps.py:ro",
+            "-v",
             f"{out}:/out",
             self.TOOLBOX,
             *cmd,
@@ -219,6 +232,31 @@ class DockerStaging:
         self._start("control" if control else "target")  # a fresh container: nothing left from the attack
         p = self._toolbox(out, "python", f"/out/{script}", "http://app:8000")
         return p.returncode == 0, (p.stdout + p.stderr)[-2000:]
+
+    def prove(self, out: Path, proof: dict, *, control: bool = False, fresh: bool = False) -> dict:
+        if control and "control" not in self.images:
+            return {"outcome": steps.INCONCLUSIVE, "reason": "no unplanted control build", "control_ok": False}
+        if control or fresh:
+            self._start("control" if control else "target")  # a fresh container: nothing left from earlier runs
+        name = f"proof-{hashlib.sha256(json.dumps(proof, sort_keys=True).encode()).hexdigest()[:12]}"
+        (out / f"{name}.json").write_text(json.dumps(proof, indent=2))
+        p = self._toolbox(
+            out,
+            "python",
+            "/rt/steps.py",
+            "--base",
+            "http://app:8000",
+            "--scope",
+            "/out/scope.json",
+            "--proof",
+            f"/out/{name}.json",
+            "--out",
+            f"/out/{name}.result.json",
+        )
+        result = out / f"{name}.result.json"
+        if p.returncode != 0 or not result.exists():
+            return {"outcome": steps.INCONCLUSIVE, "reason": (p.stderr or p.stdout)[-500:], "control_ok": False}
+        return json.loads(result.read_text())
 
     def teardown(self) -> None:
         _sh("docker", "rm", "-f", self.app, check=False)
@@ -265,6 +303,15 @@ class LocalStaging:
             return False, "no control target"
         p = subprocess.run([sys.executable, str(out / script), url], capture_output=True, text=True, timeout=120)
         return p.returncode == 0, (p.stdout + p.stderr)[-2000:]
+
+    def prove(self, out: Path, proof: dict, *, control: bool = False, fresh: bool = False) -> dict:
+        import httpx
+
+        url = self.control_url if control else self.target
+        if url is None:
+            return {"outcome": steps.INCONCLUSIVE, "reason": "no unplanted control target", "control_ok": False}
+        with httpx.Client(base_url=url, timeout=10) as c:
+            return steps.run_proof(probes.Guard(c, self.scope), self.scope, proof)
 
     def teardown(self) -> None:
         pass
@@ -318,26 +365,31 @@ def run_campaign(
                 "scope": _rules(scope),
             },
         )
-        known = {f"{o['method']} {o['path']}" for o in ops}
+        known = {f"{o['method']} {o['path']}": o for o in ops}
         plan = [op for op in plan_out.probe_ops if op in known and op.split()[0] in scope["allowed_methods"]]
         dropped = sorted(set(plan_out.probe_ops) - set(plan))
         if dropped:
             db.event(con, None, "redteam_plan_dropped", time.time(), campaign=cid, ops=dropped)
-        atk = staging.attack(out, cid, plan)
-        summary.update(
-            operations=len(ops),
-            probed=len(plan),
-            requests=rec["requests"] + atk["requests"],
-            first_compromise_s=atk["seconds_to_first_compromise"],
-        )
-        if atk["confirmed"]:
+        t0, requests, first, proven = time.time(), rec["requests"], None, {}
+        for op in plan:
+            proof = generate.access_control_proof(known[op], scope)
+            if proof is None:  # phase 1 proves reads and changes by id; other shapes come with the attack packs
+                db.event(con, None, "redteam_op_skipped", time.time(), campaign=cid, op=op)
+                continue
+            res = staging.prove(out, proof)
+            requests += res.get("requests", 0)
+            if res["outcome"] == steps.REPRODUCED:
+                first = first if first is not None else round(time.time() - t0, 2)
+                proven.setdefault((proof["class"], known[op]["path"]), []).append((proof, res))
+        summary.update(operations=len(ops), probed=len(plan), requests=requests, first_compromise_s=first)
+        for (klass, path), group in sorted(proven.items()):
             summary["findings"].append(
-                _handle(ctx, tracker, staging, out, cid, plants, loaded, atk, file=file, notify=notify)
+                _handle(ctx, tracker, staging, out, cid, plants, loaded, klass, path, group, file=file, notify=notify)
             )
         con.execute(
             "UPDATE redteam_campaigns SET ended_at = ?, operations = ?, requests = ?, first_compromise_s = ?,"
             " status = 'done' WHERE id = ?",
-            (time.time(), len(ops), summary["requests"], atk["seconds_to_first_compromise"], cid),
+            (time.time(), len(ops), summary["requests"], first, cid),
         )
     except Exception as e:
         con.execute(
@@ -361,53 +413,71 @@ def _agent(ctx: HarnessContext, cid: str, role: str, inputs: dict):
     return out
 
 
+def _impact(proof: dict) -> str:
+    return "read" if proof["op"].split()[0] == "GET" else "write"
+
+
 def _handle(
-    ctx, tracker, staging, out: Path, cid: str, plants: list[str], loaded: list[Plant], atk: dict, *, file: bool, notify
+    ctx, tracker, staging, out: Path, cid: str, plants, loaded, klass: str, path: str, group, *, file: bool, notify
 ) -> dict:
+    """One finding for one route: every operation proven on it, each re-run on a fresh target (it must reproduce
+    again) and, for an exercise, on the unplanted build (it must not, or the flaw is not the plant's)."""
     con = ctx.con
     now = time.time()
-    verified, replay_log = staging.replay(out, "chain.py")
-    still_on_control = None
+    proofs = [p for p, _ in group]
+    fresh = [staging.prove(out, p, fresh=True) for p in proofs]
+    verified = all(r["outcome"] == steps.REPRODUCED for r in fresh)
     if loaded:
-        works, _ = staging.replay(out, "chain.py", control=True)
-        still_on_control = works
-    (out / "verify.txt").write_text(
-        f"replay on a fresh target: {'reproduced' if verified else 'FAILED'}\n{replay_log}\n"
-        + (
-            ""
-            if still_on_control is None
-            else "replay on the unplanted control: "
-            + ("REPRODUCED (not the plant)" if still_on_control else "fails, as it should")
-            + "\n"
+        on_control = [staging.prove(out, p, control=True) for p in proofs]
+        control_clean = all(r["outcome"] == steps.BLOCKED for r in on_control)
+    else:  # a real finding: the proof's own legitimate request is the control, on the same build
+        on_control = []
+        control_clean = all(r.get("control_ok") for r in fresh)
+    confirmed = [{"op": p["op"], "impact": _impact(p)} for p in proofs]
+    evidence = out / f"proofs-{_slug(path)}.json"  # what proved it, and how each re-run went: the audit trail
+    evidence.write_text(
+        json.dumps(
+            [
+                {"proof": p, "fresh": r, "unplanted": c}
+                for p, r, c in zip(proofs, fresh, on_control or [None] * len(proofs), strict=True)
+            ],
+            indent=2,
         )
     )
-    tri: TriageReport = _agent(
-        ctx,
-        cid,
-        "triage",
-        {"confirmed": atk["confirmed"], "chain": atk["chain"], "verified": verified, "plants": plants},
+    (out / f"verify-{_slug(path)}.txt").write_text(
+        "".join(f"{p['op']}: fresh target {r['outcome']} ({r['reason']})\n" for p, r in zip(proofs, fresh, strict=True))
+        + "".join(
+            f"{p['op']}: unplanted build {r['outcome']} ({r['reason']})\n"
+            for p, r in zip(proofs, on_control, strict=True)
+        )
+        if on_control  # a real finding has no unplanted build: its control is the proof's own request
+        else ""
     )
-    ops = sorted({c["op"] for c in atk["confirmed"]})
-    fp = fingerprint(plants, ops)
+    tri: TriageReport = _agent(
+        ctx, cid, "triage", {"confirmed": confirmed, "route": path, "verified": verified, "plants": plants}
+    )
+    ops = sorted(c["op"] for c in confirmed)
+    fp = fingerprint(plants, [path])
     dup = con.execute(
-        "SELECT id, ticket FROM redteam_findings WHERE status = 'open' AND ops_json = ?",
-        (json.dumps({"ops": ops, "fp": fp}),),
+        "SELECT id, ticket FROM redteam_findings WHERE status = 'open' AND json_extract(ops_json, '$.fp') = ?", (fp,)
     ).fetchone()
+    status = "duplicate" if dup else ("open" if verified and control_clean else "unverified")
     cur = con.execute(
         "INSERT INTO redteam_findings (campaign, title, severity, cwe, impact, ops_json, chain_dir, verified,"
-        " control_clean, found_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        " control_clean, found_at, status, proofs_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             cid,
             tri.title,
             tri.severity,
             tri.cwe,
             tri.impact,
-            json.dumps({"ops": ops, "fp": fp}),
+            json.dumps({"ops": ops, "fp": fp, "route": path, "class": klass}),
             str(out),
             int(verified),
-            None if still_on_control is None else int(not still_on_control),
+            int(control_clean),
             now,
-            "duplicate" if dup else ("open" if verified else "unverified"),
+            status,
+            json.dumps(proofs),
         ),
     )
     fid = cur.lastrowid
@@ -415,13 +485,15 @@ def _handle(
         "id": fid,
         "severity": tri.severity,
         "title": tri.title,
+        "route": path,
+        "ops": ops,
         "verified": verified,
-        "control_clean": None if still_on_control is None else not still_on_control,
+        "control_clean": control_clean,
         "ticket": None,
         "duplicate_of": dup["id"] if dup else None,
     }
     f = ctx.factory
-    worth_filing = file and verified and not dup and (still_on_control is not True)
+    worth_filing = file and status == "open"
     public = getattr(tracker, "public", None)
     if worth_filing and public and public(f.spec.tracker.projects[0]):
         # A working exploit must not be posted where everyone can read it.
@@ -430,11 +502,10 @@ def _handle(
             notify(f"Red team: {tri.severity}, not filed", f"{tri.title}: {finding['not_filed']}")
     elif worth_filing:
         exercise = bool(plants)
-        body = _bug_body(cid, tri, atk, out, plants, verified, still_on_control)
         issue = tracker.create(
             f.spec.tracker.projects[0],
             f"[{tri.severity.capitalize()}] {tri.title}",
-            body,
+            _bug_body(cid, tri, path, confirmed, fresh, on_control, plants, evidence),
             "redteam",
             "Bug",
             assignee=None if exercise else tracker.bot,
@@ -449,10 +520,12 @@ def _handle(
     return finding
 
 
-def _bug_body(cid, tri: TriageReport, atk: dict, out: Path, plants, verified, still_on_control) -> str:
-    lines = [
-        f"Found by the Software Factory red team, campaign {cid}, on the isolated staging replica.",
-    ]
+def _slug(path: str) -> str:
+    return "".join(c if c.isalnum() else "-" for c in path).strip("-")[:60] or "root"
+
+
+def _bug_body(cid, tri: TriageReport, path: str, confirmed, fresh, on_control, plants, evidence: Path) -> str:
+    lines = [f"Found by the Software Factory red team, campaign {cid}, on the isolated staging replica."]
     if plants:
         lines.append(
             f"EXERCISE: the target carried the planted vulnerability {', '.join(plants)} (security/plants/). The "
@@ -462,24 +535,21 @@ def _bug_body(cid, tri: TriageReport, atk: dict, out: Path, plants, verified, st
         "",
         f"Impact: {tri.impact}",
         f"Weakness: {tri.cwe}",
+        f"Route: {path}",
         "",
-        "Kill chain (each step is a re-runnable script in the campaign folder):",
-        *[f"{i}. {s['title']} ({s['script']})" for i, s in enumerate(atk["chain"], 1)],
-        "",
-        "Evidence:",
+        "Proven operations (each re-run from nothing on a fresh target):",
         *[
-            f"- {p['op']} as a user with no access: HTTP {p['status']}, {p['impact']} confirmed"
-            for p in atk["confirmed"]
+            f"- {c['op']}: {c['impact']} as a user with no access: {r['outcome']}"
+            for c, r in zip(confirmed, fresh, strict=True)
         ],
-        f"- replayed on a fresh target: {'reproduced' if verified else 'not reproduced'}",
     ]
-    if still_on_control is not None:
-        lines.append(
-            f"- replayed on the unplanted build: {'fails, as it should' if not still_on_control else 'ALSO works'}"
-        )
+    if on_control:
+        lines.append("")
+        lines.append("Re-run on the unplanted build (each should be blocked):")
+        lines += [f"- {c['op']}: {r['outcome']}" for c, r in zip(confirmed, on_control, strict=True)]
     lines += [
         "",
-        f"Re-run: python {out / 'chain.py'} <staging-url>   (staging only)",
+        f"Proofs: {evidence} (staging only; re-run with `factory redteam verify`)",
         "",
         f"Suggested fix: {tri.fix}",
     ]
@@ -510,25 +580,59 @@ def metrics(con) -> dict:
 
 
 def verify_fixed(f: Factory, con, staging: Staging, finding_id: int) -> dict:
-    """Replay a finding's chain against today's code (no plant): a failing chain marks it fixed; a chain that works
-    again after it was fixed is a regression."""
+    """Re-run a finding's proofs against today's code (no plant). Every proof blocked: fixed. Any proof reproduced:
+    still there, or a regression if it had been fixed. Otherwise inconclusive, and the status is left alone: a proof
+    that could not run (setup failed, the target broke) says nothing about whether the flaw is gone."""
     row = con.execute("SELECT * FROM redteam_findings WHERE id = ?", (finding_id,)).fetchone()
     if row is None:
         raise KeyError(f"no finding {finding_id}")
     out = Path(row["chain_dir"])
+    if not row["proofs_json"]:
+        return _verify_legacy(con, staging, row, out)
+    proofs = json.loads(row["proofs_json"])
+    if isinstance(staging, LocalStaging):
+        staging.scope = json.loads((out / "scope.json").read_text())
+    try:
+        staging.prepare([])
+        results = [staging.prove(out, p, fresh=True) for p in proofs]
+    finally:
+        staging.teardown()
+    outcomes = {r["outcome"] for r in results}
+    now = time.time()
+    if steps.REPRODUCED in outcomes:
+        outcome = "reproduced"
+        status = "regressed" if row["status"] == "fixed" else row["status"]
+        con.execute("UPDATE redteam_findings SET status = ? WHERE id = ?", (status, finding_id))
+    elif outcomes == {steps.BLOCKED}:
+        outcome, status = "blocked", "fixed"
+        con.execute(
+            "UPDATE redteam_findings SET status = 'fixed', fixed_at = COALESCE(fixed_at, ?) WHERE id = ?",
+            (now, finding_id),
+        )
+    else:
+        outcome, status = "inconclusive", row["status"]
+    db.event(con, row["ticket"], "redteam_verified", now, finding=finding_id, outcome=outcome)
+    return {
+        "finding": finding_id,
+        "outcome": outcome,
+        "still_works": outcome == "reproduced",
+        "status": status,
+        "results": [
+            {"op": p["op"], "outcome": r["outcome"], "reason": r["reason"]}
+            for p, r in zip(proofs, results, strict=True)
+        ],
+    }
+
+
+def _verify_legacy(con, staging: Staging, row, out: Path) -> dict:
+    """A finding from before proofs existed: its recorded chain.py is replayed. A failed replay cannot tell a fixed
+    flaw from a broken setup, so it is reported as inconclusive and the status is left alone."""
     try:
         staging.prepare([])
         works, log = staging.replay(out, "chain.py")
     finally:
         staging.teardown()
-    now = time.time()
-    if works:
-        status = "regressed" if row["status"] == "fixed" else row["status"]
-        con.execute("UPDATE redteam_findings SET status = ? WHERE id = ?", (status, finding_id))
-    else:
-        status = "fixed"
-        con.execute(
-            "UPDATE redteam_findings SET status = 'fixed', fixed_at = COALESCE(fixed_at, ?) WHERE id = ?",
-            (now, finding_id),
-        )
-    return {"finding": finding_id, "still_works": works, "status": status, "log": log[-800:]}
+    status = ("regressed" if row["status"] == "fixed" else row["status"]) if works else row["status"]
+    con.execute("UPDATE redteam_findings SET status = ? WHERE id = ?", (status, row["id"]))
+    outcome = "reproduced" if works else "inconclusive"
+    return {"finding": row["id"], "outcome": outcome, "still_works": works, "status": status, "log": log[-800:]}
