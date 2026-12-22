@@ -131,6 +131,9 @@ def questions_comment(questions: list[tuple[str, list[str]]], round_no: int) -> 
 def render_spec(spec: Spec) -> list[str]:
     lines = [f"Spec: {spec.summary}", "Acceptance criteria:"]
     lines += [f"{i}. Given {c.given}, when {c.when}, then {c.then}." for i, c in enumerate(spec.criteria, 1)]
+    if spec.abuse_cases:
+        lines.append("Must be refused:")
+        lines += [f"- {a}" for a in spec.abuse_cases]
     if spec.assumptions:
         lines.append("Assumptions (correct any that are wrong):")
         lines += [f"- {a}" for a in spec.assumptions]
@@ -140,7 +143,8 @@ def render_spec(spec: Spec) -> list[str]:
 
 
 def fit_spec(spec: Spec) -> tuple[Spec, bool]:
-    """Trim a spec to MAX_SPEC_LINES (out of scope first, then assumptions, then trailing criteria)."""
+    """Trim a spec to MAX_SPEC_LINES (out of scope first, then assumptions, abuse cases after the
+    first, then trailing criteria)."""
     s, trimmed = spec.model_copy(deep=True), False
     while len(render_spec(s)) > MAX_SPEC_LINES:
         trimmed = True
@@ -148,6 +152,8 @@ def fit_spec(spec: Spec) -> tuple[Spec, bool]:
             s.out_of_scope = []
         elif s.assumptions:
             s.assumptions = s.assumptions[:-1]
+        elif len(s.abuse_cases) > 1:
+            s.abuse_cases = s.abuse_cases[:-1]
         elif len(s.criteria) > 1:
             s.criteria = s.criteria[:-1]
         else:

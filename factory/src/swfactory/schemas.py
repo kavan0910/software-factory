@@ -65,6 +65,9 @@ class Spec(Out):
     criteria: list[Criterion] = Field(min_length=1, max_length=8)
     assumptions: list[str] = Field(default=[], max_length=5)
     out_of_scope: list[str] = Field(default=[], max_length=3)
+    abuse_cases: list[str] = Field(
+        default=[], max_length=3, description="What the change must refuse, when someone could misuse it. Often empty."
+    )
 
 
 Owner = Literal["dev", "qa", "e2e", "perf", "security"]

@@ -161,7 +161,7 @@ def create_app(
     public_urls = [public_url] if isinstance(public_url, str) else list(public_url or [])
     public_url = public_urls[0] if public_urls else None  # sign-in and the setup token key off "served publicly"
     f = load_factory(root)
-    con = db.connect(f.path(f.spec.paths.state_db))
+    con = db.connect_per_thread(f.path(f.spec.paths.state_db))  # request handlers run in many threads
     ops = Operator(f, con=con)
     projects.seed_default(con, f.spec)  # the first start after the upgrade: one `default` project holds what exists
     projects.apply_repos(f, con)  # repos an admin added from the console

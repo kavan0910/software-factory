@@ -55,6 +55,40 @@ def attacks(con) -> list[dict]:
     return out
 
 
+def goal(con, repo: str, severity: str) -> dict:
+    """The standing goal "no open flaws": how many there are, and the ones nobody has made a ticket for yet. Titles
+    and places only, since this goes into a model's input and a ticket."""
+    bad = [s for s, n in source_review.RANK.items() if n >= source_review.RANK[severity]]
+    marks = ",".join("?" * len(bad))
+    proven = con.execute(
+        "SELECT count(*) FROM redteam_findings f JOIN redteam_campaigns c ON c.id = f.campaign WHERE c.target = ?"
+        f" AND c.plants = '' AND f.status IN ('open', 'regressed') AND f.severity IN ({marks})",
+        (repo, *bad),
+    ).fetchone()[0]
+    source = [r for r in source_review.findings(con, repo, ("open", "filed")) if r["severity"] in bad]
+    return {
+        "value": proven + len(source),
+        "evidence": [
+            {
+                "signal": f"finding:{r['id']}",
+                "title": r["title"],
+                "detail": f"{r['severity']} {r['cwe']} in {r['file']}: {r['title']}. {r['fix']}"[:500],
+            }
+            for r in source
+            if r["status"] == "open"
+        ][:10],
+    }
+
+
+def filed_by_goal(con, signal: str, ticket: str) -> None:
+    kind, _, fid = (signal or "").partition(":")
+    if kind == "finding" and fid.isdigit():
+        con.execute(
+            "UPDATE source_findings SET status = 'filed', ticket = ? WHERE id = ? AND status = 'open'",
+            (ticket, int(fid)),
+        )
+
+
 def scoreboard(f, con) -> dict:
     """How well the lab itself does. Every rate has the count behind it; no data is None, never 0%."""
     plants = {}

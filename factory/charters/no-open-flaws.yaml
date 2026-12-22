@@ -1,0 +1,21 @@
+# The security standing goal: no critical or high flaw stays open without a ticket. Flaws the red team proves file their
+# own tickets; this one picks up what the source scans found. Shipped disabled: set `enabled: true` to let it file.
+# On a public issue tracker it counts, and files nothing.
+name: no-open-flaws
+title: No open critical or high security flaws
+owner: alice
+repo: pilot-tasktracker
+enabled: false
+heartbeat_min: 720
+max_rejected_in_a_row: 3
+objectives:
+  - id: no-high-flaws
+    desc: No open critical or high security flaws in the pilot
+    kind: security
+    severity: high
+    target: 0
+scope:
+  issue_type: Bug
+  paths: [backend/, frontend/src/]
+  max_open_tickets: 2
+  budget_usd_per_heartbeat: 1.0

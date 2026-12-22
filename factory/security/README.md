@@ -71,3 +71,11 @@ An operation served by a file with an open source finding is attacked first. `se
 A ticket's fix is also tried on up to 8 similar routes. One that the change opened stops it, like a standing check; one that main already had is advice.
 
 `factory redteam run --scanners` also points nuclei and ZAP at the running copy, on the campaign's network. They only look: nuclei uses its exposure and misconfiguration templates, and ZAP's active scan is off. Neither signs in. What they report sits with the source findings.
+
+## Before and after the line
+
+**Planning.** When a change touches accounts, other people's records, money, files or outside input, the PM lists up to 3 `abuse_cases` in the spec: what the system must refuse. QA writes a sealed scenario for each, and Security checks them in the diff.
+
+**Lessons.** A real flaw that was fixed becomes a pending lesson for the repo. It names the check that was missing, never the proof. A person approves it before every ticket sees it.
+
+**Standing goal.** `charters/no-open-flaws.yaml` (off by default) counts open critical and high flaws and makes tickets for the ones the source scans found. On a public tracker it only counts.

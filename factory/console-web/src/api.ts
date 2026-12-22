@@ -58,7 +58,7 @@ function message(body: { detail?: unknown; error?: string }): string {
   return body.error ?? "";
 }
 
-/** Reads try again quietly when the server stumbles (parallel reads now and then trip its one database connection). */
+/** Reads try again quietly when the server stumbles, for example while it restarts. */
 export async function get<T>(path: string): Promise<T> {
   for (let tries = 0; ; tries++) {
     try { return await request<T>(path); } catch (e) {

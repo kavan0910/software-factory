@@ -327,7 +327,7 @@ def test_phase9_done_when_a_charter_files_and_lands_a_fix_on_its_own_heartbeat(f
     line.clock.advance(1)  # the next heartbeat
     line.tick()
     assert sentry.issues() == []  # the stand-in marks the issue resolved by the merged fix
-    status = C.status(line.f, line.con)[0]
+    [status] = [c for c in C.status(line.f, line.con) if c["name"] == "sentry-clean"]
     assert status["objectives"][0]["met"] and status["beats"] == 2
     assert status["tickets"][0]["outcome"] == "landed"
     assert [h["met"] for h in status["history"]] == [0, 1]
@@ -497,7 +497,7 @@ def test_operator_console_and_metrics_show_missions_and_charters(factory_root):
     line.con.execute(f"VACUUM INTO '{path}'")
     api = TestClient(create_app(line.f.root))
     assert api.get(f"/api/tickets/{parent}").json()["mission"]["milestones"][0]["id"] == "M1"
-    assert api.get("/api/charters").json()[0]["name"] == "sentry-clean"
+    assert "sentry-clean" in [c["name"] for c in api.get("/api/charters").json()]
     assert api.post("/api/charters/sentry-clean/pause").status_code == 403  # write guard
     assert api.post("/api/charters/nope/pause", headers={"X-Factory": "1"}).status_code == 404
     lay = api.get("/api/blueprint").json()

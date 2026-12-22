@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from collections.abc import Callable
 from pathlib import Path
 
@@ -526,6 +527,36 @@ def connect(path: str | Path) -> sqlite3.Connection:
     con.executescript(SCHEMA)
     migrate(con)
     return con
+
+
+class PerThread:
+    """A connection for code that many threads call, such as the console's request handlers: each thread gets its own.
+
+    One sqlite3 connection used by two threads at once fails now and then with "bad parameter or other API misuse",
+    or gives one request another one's rows. `open_` makes a connection; `:memory:` cannot be shared this way."""
+
+    def __init__(self, open_: Callable[[], sqlite3.Connection]):
+        self._open, self._local = open_, threading.local()
+        self._con()  # now, so a bad path fails at start-up and migrations run once
+
+    def _con(self) -> sqlite3.Connection:
+        con = getattr(self._local, "con", None)
+        if con is None:
+            con = self._local.con = self._open()
+        return con
+
+    def __getattr__(self, name: str):
+        return getattr(self._con(), name)
+
+    def __enter__(self):
+        return self._con().__enter__()
+
+    def __exit__(self, *exc):
+        return self._con().__exit__(*exc)
+
+
+def connect_per_thread(path: str | Path) -> sqlite3.Connection | PerThread:
+    return connect(path) if str(path) == ":memory:" else PerThread(lambda: connect(path))
 
 
 def event(con: sqlite3.Connection, ticket: str | None, kind: str, at: float, **detail) -> None:
