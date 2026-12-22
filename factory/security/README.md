@@ -54,7 +54,9 @@ The result says what was **not** looked at: files with no reviewer and why, scan
 
 ## The console page, the schedule and the scoreboard
 
-**Security** in the console (administrators only) lists open flaws, what the last scan did not cover, and each check run on a change. A finding can be made a ticket or dismissed with a reason. Proofs are never shown: a proof is a working attack.
+**Security** in the console (administrators only) lists open flaws, what the last scan did not cover, and each check run on a change. Findings can be filtered, made a ticket, or dismissed with a reason. *See the proof* opens what was sent and what came back for one flaw, with passwords and tokens hidden. A proof is a working attack, so each look is recorded, and neither the MCP server nor the assistant can open one.
+
+The **attack map** shows every operation of the last campaign and what became of it, live while one runs. **Ask** answers questions from the same data; each answer is a model call within the daily budget. It can suggest a scan, and a person starts it.
 
 *Scan now* asks the runner for the three scanners; no model is called. `security.scan_every_h` runs them on a schedule, and `security.scan_review` adds the paid source review to scheduled scans, up to `security.scan_max_usd`. Each scan is its own process, one at a time, so the line does not wait for it. It needs a running runner (`factory run` or `factory console --run`).
 

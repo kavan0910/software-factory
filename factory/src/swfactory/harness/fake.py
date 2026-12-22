@@ -522,6 +522,16 @@ class FakeHarness:
     def _source_judge_source_judge(self, inputs: dict) -> dict:
         return {"verdict": "unsure", "reason": "The scripted model does not judge code."}
 
+    def _security_assistant_security_chat(self, inputs: dict) -> dict:
+        known = inputs.get("known", {})
+        n = len(known.get("findings", [])) + sum(r["proven"] for r in known.get("proven_flaws", []))
+        gaps = [g for r in known.get("repos", []) for g in r.get("gaps", [])]
+        gaps += [f"{r['repo']} was never scanned" for r in known.get("repos", []) if r["status"] == "never scanned"]
+        return {
+            "answer": f"The scripted model only counts: {n} open findings. Not covered: {'; '.join(gaps)}."[:1500],
+            "suggest_scan": any(r.get("status") == "never scanned" for r in known.get("repos", [])),
+        }
+
     def _triage_triage(self, inputs: dict) -> dict:
         impacts = {f["impact"] for f in inputs.get("confirmed", [])}
         ops = sorted({f["op"] for f in inputs.get("confirmed", [])})

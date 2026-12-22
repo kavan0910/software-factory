@@ -241,6 +241,13 @@ class SourceVerdict(Out):
     reason: str = Field(min_length=5, max_length=600)
 
 
+class SecurityAnswer(Out):
+    """Security Assistant: a short answer from what the Security Lab already knows."""
+
+    answer: str = Field(min_length=2, max_length=1500)
+    suggest_scan: bool = False
+
+
 class SealedScenario(Out):
     """One hidden acceptance scenario: a test file QA writes from one spec criterion. The Dev never sees it."""
 
@@ -347,6 +354,7 @@ SCHEMAS: dict[str, type[Out]] = {
         SourceReport,
         SourceDefence,
         SourceVerdict,
+        SecurityAnswer,
         SealedScenarios,
         MissionPlan,
         CharterActions,
