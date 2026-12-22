@@ -490,6 +490,7 @@ class SecuritySpec(Strict):
 
     enabled: bool = False
     block: list[Literal["critical", "high", "medium", "low"]] = ["critical", "high"]
+    attackers: int = Field(1, ge=1, le=6)  # red-team agents that plan and attack at once, sharing one request budget
     # Source scans by the runner (source_review.py). 0: only on request. The review calls a model, so it is off here
     # unless asked for, and stops at its cap.
     scan_every_h: float = Field(0, ge=0)

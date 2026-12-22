@@ -1,9 +1,11 @@
 """Security Lab phases 4 and 5: the stored proofs of known flaws, re-run on a change before anyone reviews it.
 
-Two kinds of check run on a ticket's branch:
+Three kinds of check run on a ticket's branch:
   own       the finding this ticket fixes: every proof must come back blocked, or the change goes back to the Dev
   standing  flaws fixed earlier in the same repo: one that works again on the branch, and not on main, was brought
             back by this change; at a blocking severity that stops it, otherwise it is shown as advice
+  sibling   the same attack on routes like the one this ticket fixes: a flaw is often on more than one. One the
+            change opened stops it like a standing flaw; one main already had is advice, not this ticket's to fix
 
 A proof that cannot run proves nothing. If it also cannot run on main the environment is at fault (a person looks);
 if it runs on main, the change broke the ordinary use of the route, which is the Dev's to repair.
@@ -19,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import db
-from . import steps
+from . import generate, steps
 from .campaign import load_scope
 
 
@@ -29,7 +31,7 @@ class Check:
     title: str
     severity: str
     op: str
-    kind: str  # own | standing
+    kind: str  # own | standing | sibling
     outcome: str
     reason: str
     main: str | None = None  # the outcome on main, when it was needed to tell who is at fault
@@ -57,6 +59,11 @@ class Result:
             elif c.kind == "own":
                 why = "The flaw this ticket reports still works on the branch. The server must check, on this "
                 why += "operation, that the caller has access to the record."
+            elif c.kind == "sibling":
+                why = (
+                    "This change opens, on a similar operation, the flaw this ticket is about; main does not have it. "
+                )
+                why += "The server must check there too that the caller has access to the record."
             else:
                 why = "This change brings back a flaw that was fixed before; main does not have it. Restore the check."
             out.append({"check": f"security check ({c.severity})", "output_tail": f"{c.op}: {why}"})
@@ -68,6 +75,7 @@ class Result:
         return {
             "own": sum(c.kind == "own" for c in self.checks),
             "standing": sum(c.kind == "standing" for c in self.checks),
+            "similar_routes": sum(c.kind == "sibling" for c in self.checks),
             "passed": n("pass"),
             "blocked_the_change": n("block"),
             "advice": n("advice"),
@@ -103,6 +111,24 @@ def _wanted(con, ticket: str, repo: str) -> list[tuple[dict, str, dict]]:
     return out
 
 
+SIBLINGS = 8
+
+
+def _family(path: str) -> set[str]:
+    """What makes routes alike: the id they take, or the kind of record they name."""
+    return {p for p in path.split("/") if p and p != "api" and not (p[0] == "v" and p[1:].isdigit())}
+
+
+def _siblings(ops: list[dict], scope: dict, own, done: set[str]) -> list[dict]:
+    """Proofs for the operations most like the ones the finding is on, that no other check already covers."""
+    mine: set[str] = set()
+    for op in json.loads(own["ops_json"]).get("ops", []):
+        mine |= _family(op.split(" ", 1)[1])
+    alike = sorted(ops, key=lambda o: -len(mine & _family(o["path"])))
+    proofs = [generate.access_control_proof(o, scope) for o in alike if mine & _family(o["path"])]
+    return [p for p in proofs if p and p["op"] not in done][:SIBLINGS]
+
+
 def run(f, con, make_staging, ticket: str, repo: str, tree: Path, out: Path, now: float) -> Result:
     """Run the checks for `ticket` on the code in `tree`. `make_staging(tree, scope)` builds the throwaway target."""
     wanted = _wanted(con, ticket, repo)
@@ -112,8 +138,17 @@ def run(f, con, make_staging, ticket: str, repo: str, tree: Path, out: Path, now
     res, on_main, staging = Result(), False, None
     block_at = f.spec.security.block
     try:
-        staging = make_staging(tree, load_scope(f, repo))
+        scope = load_scope(f, repo)
+        staging = make_staging(tree, scope)
         staging.prepare([])
+        if own := own_finding(con, ticket):
+            (out / "scope.json").write_text(json.dumps(scope, indent=2))
+            try:
+                ops = staging.recon(out)["operations"]
+                alike = _siblings(ops, scope, own, {p["op"] for _, _, p in wanted})
+                wanted += [(dict(own), "sibling", p) for p in alike]
+            except Exception as e:  # noqa: BLE001 - the ticket's own check still decides; the gap is recorded
+                db.event(con, ticket, "security_siblings_error", now, error=f"{type(e).__name__}: {e}"[:300])
         for row, kind, proof in wanted:
             r = staging.prove(out, proof)
             res.checks.append(

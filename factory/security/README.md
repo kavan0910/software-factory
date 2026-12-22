@@ -61,3 +61,13 @@ The result says what was **not** looked at: files with no reviewer and why, scan
 The scoreboard measures the lab: planted flaws caught over drills run, the share of each source's findings a person dismissed, and how many checks stopped a change (one change can fail several). With no data it says so, instead of showing 0% or 100%.
 
 The MCP server has `security` (read only) and `scan_security`. Dismissing a flaw or making it a ticket stays with a person.
+
+## What was attacked, and what was not
+
+`factory redteam coverage` lists every operation of the last campaign that was not a drill. Only `reproduced` and `blocked` are answers. The rest say why nobody knows: `inconclusive`, `skipped` (no proof exists for that shape), `not-chosen`, `out-of-scope`, or `undocumented` (the source declares the route, the API description leaves it out).
+
+An operation served by a file with an open source finding is attacked first. `security.attackers` lets up to 6 agents plan and attack at once; they share one request budget and rate limit.
+
+A ticket's fix is also tried on up to 8 similar routes. One that the change opened stops it, like a standing check; one that main already had is advice.
+
+`factory redteam run --scanners` also points nuclei and ZAP at the running copy, on the campaign's network. They only look: nuclei uses its exposure and misconfiguration templates, and ZAP's active scan is off. Neither signs in. What they report sits with the source findings.

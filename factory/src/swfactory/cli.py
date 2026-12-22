@@ -923,6 +923,7 @@ def cmd_security(args) -> int:
 
 def cmd_redteam(args) -> int:
     from .redteam import campaign as rt
+    from .redteam import surface
 
     orch = _orch(args)
     f, con = orch.f, orch.con
@@ -939,6 +940,17 @@ def cmd_redteam(args) -> int:
                 f"  ticket={r['ticket'] or '-'}  {r['title']}"
             )
         return 0
+    if args.rcmd == "coverage":
+        cov = surface.coverage(con)
+        if cov is None:
+            print("no campaign has recorded its coverage yet")
+            return 1
+        print(f"{cov['campaign']} ({cov['status']}): {cov['answered']} of {len(cov['ops'])} operations answered")
+        for o in cov["ops"]:
+            print(f"  {o['status']:<13} {o['op']}  {o['why']}")
+        for g in cov["gaps"]:
+            print(f"  not covered: {g}")
+        return 0
     cid = time.strftime("rt-%Y%m%d-%H%M%S")
     staging = rt.DockerStaging(f, orch.workspace, cid, rt.load_scope(f, getattr(args, "repo", None)))
     if args.rcmd == "verify":
@@ -953,6 +965,7 @@ def cmd_redteam(args) -> int:
         notify=orch.notify,
         campaign=cid,
         repo=args.repo,
+        scanners=args.scanners,
     )
     print(json.dumps(res, indent=2, default=str))
     return 0
@@ -1123,6 +1136,8 @@ def main(argv: list[str] | None = None) -> int:
     rr.add_argument("--plant", action="append", help="a planted vulnerability from security/plants/ (exercise)")
     rr.add_argument("--no-file", action="store_true", help="don't file bugs in the tracker")
     rr.add_argument("--repo", help="attack this repo, with its own rules in security/scopes/<repo>.yaml")
+    rr.add_argument("--scanners", action="store_true", help="also run nuclei and ZAP on the running copy")
+    rtsub.add_parser("coverage", help="what became of every operation in the last campaign")
     rtsub.add_parser("verify").add_argument("finding", type=int)
     rtsub.add_parser("status")
     rt.set_defaults(fn=cmd_redteam)
