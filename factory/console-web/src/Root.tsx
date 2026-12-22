@@ -12,10 +12,11 @@ import consoleCss from "./styles.css?inline";
 import authCss from "./auth.css?inline";
 import sideCss from "./sidebar.css?inline";
 import overviewCss from "./overview/overview.css?inline";
+import howCss from "./overview/how.css?inline";
 
 const SHEETS = {
-  overview: [overviewCss, shell].join("\n"),
-  console: [shell, consoleCss, authCss, sideCss].join("\n"),
+  overview: [overviewCss, howCss, shell].join("\n"),
+  console: [consoleCss, authCss, sideCss].join("\n"),
 };
 const TITLES = { overview: "Software Factory — tickets in, reviewed pull requests out", console: "Software Factory console" };
 

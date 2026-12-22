@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { get, useLive } from "../api";
-import { Icon, Skeleton } from "../ui";
+import { Failed, More, PageHead, Skeleton, TabPanel, Tabs } from "../ui";
 
 type Def = {
   files: string[];
@@ -8,67 +8,62 @@ type Def = {
   agents: { role: string; title: string; model: string; stages: string[]; skills: string[]; tools: string[] }[];
 };
 
+/** The factory's own files, to read. Changing them is a pull request's job. */
 export function Definition() {
-  const { data, error } = useLive<Def>("/api/definition", "static");
+  const { data, error, reload } = useLive<Def>("/api/definition", "static");
   const [path, setPath] = useState("factory.yaml");
+  const [tab, setTab] = useState<"files" | "team">("files");
   const [text, setText] = useState<string | null>(null);
   useEffect(() => {
     setText(null);
     get<{ text: string }>(`/api/definition/file?path=${encodeURIComponent(path)}`).then((r) => setText(r.text), (e) => setText(String(e)));
   }, [path]);
-  if (error) return <div className="empty" role="alert"><h2>The console can't read the definition</h2><p>{error}</p></div>;
-  if (!data) return <div className="card"><Skeleton lines={8} /></div>;
+  if (error && !data) return <><PageHead title="Definition" /><Failed what="the definition" error={error} retry={reload} /></>;
+  if (!data) return <><PageHead title="Definition" /><div className="card" aria-busy="true"><Skeleton lines={8} /></div></>;
   const groups = new Map<string, string[]>();
   for (const f of data.files) {
     const g = f.includes("/") ? f.split("/").slice(0, f.startsWith("benchmarks") ? 2 : 1).join("/") : "factory";
     groups.set(g, [...(groups.get(g) ?? []), f]);
   }
+  const group = [...groups.entries()].find(([, fs]) => fs.includes(path))?.[0];
+  const short = (f: string) => (f.endsWith("SKILL.md") ? f.split("/").slice(-2)[0] : f.split("/").slice(-1)[0].replace(/\.yaml$/, ""));
   const s = data.summary;
-  const lines = text?.split("\n").length ?? 0;
+  const picker = [...groups.entries()].map(([g, files]) => files.length === 1 ? (
+    <button key={g} type="button" className="fileb top" aria-current={files[0] === path ? "true" : undefined} onClick={() => setPath(files[0])} title={files[0]}>{g[0].toUpperCase() + g.slice(1)}</button>
+  ) : (
+    <More key={g} open={g === group} label={<>{g[0].toUpperCase() + g.slice(1)}<small className="faint">{files.length}</small></>}>
+      {files.map((f) => <button key={f} type="button" className="fileb" aria-current={f === path ? "true" : undefined} onClick={() => setPath(f)} title={f}>{short(f)}</button>)}
+    </More>
+  ));
   return (
     <>
-      <section className="head">
-        <div>
-          <p className="page">Definition</p>
-          <h1>The factory, as code</h1>
-          <p className="lede">Read-only here. Change it through a pull request; the improver does the same.</p>
-        </div>
-        <div className="right counts" aria-label="What the definition declares">
-          {(["states", "transitions", "agents", "scorers", "skills"] as const).map((k) => (
-            <div key={k}><b>{s[k] ?? 0}</b><span>{k}</span></div>
-          ))}
-        </div>
-      </section>
-      <div className="grid">
-        <nav className="card span-4" aria-label="Definition files">
-          <div className="files">
-            {[...groups.entries()].map(([g, files]) => (
-              <div key={g}>
-                <h2>{g}</h2>
-                {files.map((f) => (
-                  <button key={f} type="button" aria-current={f === path ? "true" : undefined} onClick={() => setPath(f)} title={f}>
-                    <Icon name="doc" size={14} />
-                    <span>{f.endsWith("SKILL.md") ? f.split("/").slice(-2).join("/") : f.split("/").slice(-1)[0]}</span>
-                  </button>
-                ))}
-              </div>
-            ))}
+      <PageHead title="Definition" sub="The factory as code. Change it with a pull request." />
+      <Tabs id="def" label="Definition sections" value={tab} onChange={setTab} options={[{ id: "files", label: "Files", count: data.files.length }, { id: "team", label: "Team", count: data.agents.length }]} />
+      <TabPanel id="def" tab={tab}>
+        {tab === "files" ? (
+          <div className="defs">
+            <nav aria-label="Definition files">{picker}</nav>
+            <select aria-label="File" value={path} onChange={(e) => setPath(e.target.value)}>
+              {[...groups.entries()].map(([g, files]) => <optgroup key={g} label={g}>{files.map((f) => <option key={f} value={f}>{f}</option>)}</optgroup>)}
+            </select>
+            <section className="card" aria-label={path}>
+              <h2><code>{path}</code>{text !== null && <small>{text.split("\n").length} lines</small>}</h2>
+              {text === null ? <Skeleton lines={10} /> : <pre className="block" tabIndex={0} aria-label={`${path}, read-only`}>{text}</pre>}
+            </section>
           </div>
-        </nav>
-        <section className="card span-8" aria-label={path} style={{ alignSelf: "start" }}>
-          <h2><span className="mono" style={{ fontWeight: 500 }}>{path}</span>{text !== null && <small>{lines} lines, read-only</small>}</h2>
-          {text === null ? <Skeleton lines={10} /> : <pre className="block code" tabIndex={0} aria-label={`${path}, read-only`} style={{ maxHeight: 680 }}>{text}</pre>}
-        </section>
-        <section className="card span-12">
-          <h2>The team</h2>
-          <div className="table-wrap"><table className="stacked">
-            <thead><tr><th>Agent</th><th>Model</th><th>Stages</th><th>Skills</th><th>Tools</th></tr></thead>
-            <tbody>{data.agents.map((a) => (
-              <tr key={a.role}><td style={{ fontWeight: 500 }} data-label="Agent">{a.title}</td><td className="mono faint" data-label="Model">{a.model.replace("claude-", "")}</td><td data-label="Stages">{a.stages.join(", ")}</td><td className="faint" data-label="Skills">{a.skills.join(", ") || "–"}</td><td className="faint" data-label="Tools">{a.tools.join(", ") || "–"}</td></tr>
-            ))}</tbody>
-          </table></div>
-        </section>
-      </div>
+        ) : (
+          <section className="card">
+            <p className="faint intro">{(["states", "transitions", "agents", "scorers", "skills"] as const).map((k) => `${s[k] ?? 0} ${k}`).join(", ")} declared.</p>
+            <ul className="rows">
+              {data.agents.map((a) => (
+                <li key={a.role}><More label={<><b>{a.title}</b><span className="faint">{a.model.replace("claude-", "")}</span></>}>
+                  <dl className="kv"><dt>Stages</dt><dd>{a.stages.join(", ") || "None"}</dd><dt>Skills</dt><dd>{a.skills.join(", ") || "None"}</dd><dt>Tools</dt><dd>{a.tools.join(", ") || "None"}</dd></dl>
+                </More></li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </TabPanel>
     </>
   );
 }

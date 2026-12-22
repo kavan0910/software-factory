@@ -1,8 +1,13 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent as RKeyboardEvent, type ReactNode } from "react";
+import { AnimatePresence, motion, type Transition } from "motion/react";
+import { station } from "./stations";
 
-/* The console's shared parts. One icon set (24px grid, stroke 1.6), the ticket plate (the signature: a ticket key on
-   a small signage plate, teal while the factory works on it, amber while it waits on a person), figures that tween
-   from their last value, and the charts. */
+/* The console's shared parts: one icon set (24px grid), page heads, tabs and segmented controls whose selection glides,
+   rows, status words, dialogs and drawers, figures that tween from their last value, and the charts. */
+
+/** One spring for everything that glides, one curve for everything that arrives. */
+export const GLIDE: Transition = { type: "spring", stiffness: 420, damping: 36, mass: 0.8 };
+export const EASE = [0.22, 1, 0.36, 1] as const;
 
 const ICONS = {
   home: "M3 10.5 12 3l9 7.5M5 9v11h5v-6h4v6h5V9",
@@ -22,6 +27,7 @@ const ICONS = {
   terminal: "M4 6l5 5-5 5M12 18h8",
   sun: "M12 4V2M12 22v-2M4 12H2M22 12h-2M5.6 5.6 4.2 4.2M19.8 19.8l-1.4-1.4M5.6 18.4l-1.4 1.4M19.8 4.2l-1.4 1.4M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
   moon: "M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z",
+
   auto: "M4 5h16v11H4zM9 20h6M12 16v4",
   hold: "M12 3l9 16H3zM12 10v4M12 17v.5",
   send: "M4 12l16-8-6 16-3-7z",
@@ -36,6 +42,11 @@ const ICONS = {
   repo: "M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9",
   logout: "M10 4H5.5A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20H10M15 8l4 4-4 4M19 12H9",
   settings: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z",
+  search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4",
+  clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3.5 2",
+  back: "M15 6l-6 6 6 6",
+  next: "M9 6l6 6-6 6",
+  side: "M4 5h16v14H4zM9.5 5v14",
   book: "M12 6.5C10.5 5 8 4.5 3 4.5v13c5 0 7.5.5 9 2 1.5-1.5 4-2 9-2v-13c-5 0-7.5.5-9 2zM12 6.5v13",
 } as const;
 export type IconName = keyof typeof ICONS;
@@ -50,9 +61,9 @@ export function Icon({ name, size = 18, label }: { name: IconName; size?: number
   );
 }
 
-/** A ticket key on its plate. `tone` says who acts: the factory (line) or a person. */
-export function Plate({ k, tone = "line", quiet }: { k: string; tone?: "line" | "person" | "done"; quiet?: boolean }) {
-  return <span className={`plate ${tone}${quiet ? " quiet" : ""}`}>{k}</span>;
+/** A ticket key: real identifiers are the one place in a row that uses the mono face. */
+export function Plate({ k }: { k: string; tone?: "line" | "person" | "done" }) {
+  return <span className="key">{k}</span>;
 }
 
 const reduced = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -82,7 +93,7 @@ export function Figure({ value, format, delay = 0 }: { value: number; format: (n
     if (start === value) return;
     let raf = 0;
     const t0 = performance.now() + delay;
-    const dur = 760;
+    const dur = 480;
     const step = (t: number) => {
       const p = Math.min(1, Math.max(0, (t - t0) / dur));
       const e = 1 - Math.pow(1 - p, 3);
@@ -99,7 +110,6 @@ export function Figure({ value, format, delay = 0 }: { value: number; format: (n
 
 /** Spend per day, drawn small: the open day (today) is marked hollow because it is still filling. */
 export function Spark({ points, label, openLast }: { points: number[]; label: string; openLast?: boolean }) {
-  const id = useId().replace(/:/g, "");
   if (points.length < 2) return null;
   const W = 120, H = 32, max = Math.max(...points, 1e-9);
   const xy = points.map((p, i) => [(i / (points.length - 1)) * (W - 4) + 2, H - 3 - (p / max) * (H - 8)] as const);
@@ -107,12 +117,6 @@ export function Spark({ points, label, openLast }: { points: number[]; label: st
   const [lx, ly] = xy[xy.length - 1];
   return (
     <svg className="spark" width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
-      <defs>
-        <linearGradient id={`sg${id}`} x1="0" x2="0" y1="0" y2="1">
-          <stop offset="0" stopColor="var(--ink)" stopOpacity="0.28" />
-          <stop offset="1" stopColor="var(--ink)" stopOpacity="0" />
-        </linearGradient>
-      </defs>
       <path d={d} className="spark-line" />
       <circle cx={lx} cy={ly} r={3} className={openLast ? "spark-open" : "spark-dot"} />
     </svg>
@@ -153,12 +157,9 @@ export function AreaChart({ data, format, height = 240, caption }: { data: Serie
         onPointerLeave={() => setHover(null)}>
         <defs>
           <linearGradient id={`ag${id}`} x1="0" x2="0" y1="0" y2="1">
-            <stop offset="0" stopColor="var(--ink)" stopOpacity="0.26" />
+            <stop offset="0" stopColor="var(--ink)" stopOpacity="0.12" />
             <stop offset="1" stopColor="var(--ink)" stopOpacity="0" />
           </linearGradient>
-          <filter id={`gl${id}`} x="-10%" y="-40%" width="120%" height="180%">
-            <feGaussianBlur stdDeviation="4" />
-          </filter>
         </defs>
         {ticks.map((t) => (
           <g key={t}>
@@ -170,7 +171,6 @@ export function AreaChart({ data, format, height = 240, caption }: { data: Serie
           <text key={d.label} x={x(i)} y={height - 10} textAnchor="middle" className="tick">{d.label}</text>
         ) : null)}
         <path d={area} fill={`url(#ag${id})`} className="area" />
-        <path d={line} className="series glow" filter={`url(#gl${id})`} />
         <path d={line} className="series" />
         <line x1={x(h)} x2={x(h)} y1={T} y2={height - B} className="cursor" />
         {data.map((d, i) => (
@@ -250,11 +250,11 @@ export function MiniLine({ bp, state }: { bp: LineShape | null; state: string })
   const n = bp.layout.nodes.find((x) => x.id === state);
   const off = bp.layout.globals.includes(state);
   const human = bp.states[state]?.human;
-  if (off) return <span className="mini-off">off the line</span>;
-  const pos = n ? (n.rank / Math.max(1, bp.layout.ranks - 1)) * 100 : 0;
+  if (off || !n) return null; // blocked, escalated…: the status word already says so
+  const pos = (n.rank / Math.max(1, bp.layout.ranks - 1)) * 100;
   return (
-    <span className={`mini${human ? " person" : ""}${off ? " off" : ""}`} aria-hidden="true">
-      <span className="done" style={{ width: `${pos}%` }} />
+    <span className={`mini${human ? " person" : ""}`} aria-hidden="true">
+      <span className="done" style={{ transform: `scaleX(${pos / 100})` }} />
       <i style={{ left: `${pos}%` }} />
     </span>
   );
@@ -322,5 +322,196 @@ export function Switch({ checked, onChange, disabled, label, describedBy }: { ch
       className="switch" onClick={() => onChange(!checked)}>
       <span className="knob" />
     </button>
+  );
+}
+
+/* ------------------------------------------------------------------ words for where a ticket is */
+
+export function StateChip({ state, human, terminal, paused, held }: { state: string; human: boolean; terminal?: boolean; paused?: boolean; held?: boolean }) {
+  const waits = (human || !!held) && !terminal;
+  return (
+    <span className={`status${waits ? " person" : terminal ? " over" : ""}`} title={`${state}: ${held ? "it kept failing here, so it stopped for a person" : waits ? "waits on a person" : terminal ? "finished" : "the factory is working on it"}`}>
+      {waits ? <Icon name="person" size={14} label="waits on a person" /> : terminal ? <Icon name={state === "rejected" ? "x" : "check"} size={14} /> : <i aria-hidden="true" />}
+      {held ? `${station(state)} stopped` : station(state)}
+      {paused && <span className="status person"><Icon name="pause" size={13} />Paused</span>}
+    </span>
+  );
+}
+
+/** A check result: always a word with its icon, never colour alone. */
+export function Result({ ok, children }: { ok: boolean; children: ReactNode }) {
+  return <span className={`result ${ok ? "pass" : "fail"}`}><Icon name={ok ? "check" : "x"} size={14} />{children}</span>;
+}
+
+/* ------------------------------------------------------------------ page head, empty and error states */
+
+export function PageHead({ title, sub, children }: { title: ReactNode; sub?: ReactNode; children?: ReactNode }) {
+  return (
+    <header className="phead">
+      <div>
+        <h1>{title}</h1>
+        {sub && <p>{sub}</p>}
+      </div>
+      {children && <div className="phead-acts">{children}</div>}
+    </header>
+  );
+}
+
+/** `page` when it stands for the whole page, so the page still has its one h1. */
+export function Empty({ title, children, action, alert, page }: { title: string; children?: ReactNode; action?: ReactNode; alert?: boolean; page?: boolean }) {
+  return (
+    <div className="empty" role={alert ? "alert" : undefined}>
+      {page ? <h1>{title}</h1> : <h2>{title}</h2>}
+      {children}
+      {action && <div className="row">{action}</div>}
+    </div>
+  );
+}
+
+/** A browser's words for "nothing answered" mean little to people. */
+export const plain = (error: string) => (/failed to fetch|networkerror|load failed/i.test(error) ? "The factory isn't answering. It may be stopped or restarting." : error);
+
+/** The server said no: what failed, its own words, and a way to try again. */
+export function Failed({ what, error, retry }: { what: string; error: string; retry?: () => void }) {
+  return (
+    <Empty alert title={`The console can't read ${what}`} action={retry && <button className="btn" onClick={retry}>Try again</button>}>
+      <p>{plain(error)}</p>
+    </Empty>
+  );
+}
+
+/* ------------------------------------------------------------------ segmented control and tabs: the selection glides */
+
+type Opt<T extends string> = { id: T; label: ReactNode; count?: number | string; name?: string };
+
+export function Seg<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: Opt<T>[]; onChange: (v: T) => void }) {
+  const id = useId();
+  return (
+    <div className="segm" role="group" aria-label={label}>
+      {options.map((o) => (
+        <button key={o.id} type="button" aria-pressed={o.id === value} aria-label={o.name} title={o.name} onClick={() => onChange(o.id)}>
+          {o.id === value && <motion.span layoutId={`seg${id}`} className="segm-pill" transition={GLIDE} />}
+          <span className="lbl">{o.label}{o.count !== undefined && <small>{o.count}</small>}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Tabs with arrow keys. The panel is the caller's: `<TabPanel id tab>`. */
+export function Tabs<T extends string>({ id, label, value, options, onChange }: { id: string; label: string; value: T; options: Opt<T>[]; onChange: (v: T) => void }) {
+  const move = (e: RKeyboardEvent<HTMLDivElement>) => {
+    const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    if (!d) return;
+    e.preventDefault();
+    const i = options.findIndex((o) => o.id === value);
+    const n = options[(i + d + options.length) % options.length];
+    onChange(n.id);
+    document.getElementById(`${id}-${n.id}`)?.focus();
+  };
+  return (
+    <div className="tabs" role="tablist" aria-label={label} onKeyDown={move}>
+      {options.map((o) => (
+        <button key={o.id} type="button" role="tab" id={`${id}-${o.id}`} aria-selected={o.id === value} aria-controls={`${id}-panel`} tabIndex={o.id === value ? 0 : -1} onClick={() => onChange(o.id)}>
+          {o.label}{o.count !== undefined && <small>{o.count}</small>}
+          {o.id === value && <motion.span layoutId={`tab-${id}`} className="tab-ink" transition={GLIDE} />}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function TabPanel({ id, tab, children }: { id: string; tab: string; children: ReactNode }) {
+  return (
+    <motion.div key={tab} role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${tab}`} className="tabpanel"
+      initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.16, ease: EASE }}>
+      {children}
+    </motion.div>
+  );
+}
+
+/* ------------------------------------------------------------------ figures, disclosure */
+
+export function Stat({ label, value, note }: { label: string; value: ReactNode; note?: string }) {
+  return (
+    <div className="fig-stat">
+      <dt title={note}>{label}</dt>
+      <dd>{value}</dd>
+    </div>
+  );
+}
+
+export function More({ label, children, open }: { label: ReactNode; children: ReactNode; open?: boolean }) {
+  return <details className="more" open={open}><summary><Icon name="next" size={14} />{label}</summary><div className="more-in">{children}</div></details>;
+}
+
+/* ------------------------------------------------------------------ dialog and drawer: the native element (focus trap,
+   Escape, inert page), opened and closed by CSS transitions so both can be turned round halfway */
+
+export function Dialog({ open, onClose, title, lede, children, kind = "dialog", busy }: {
+  open: boolean; onClose: () => void; title: ReactNode; lede?: ReactNode; children: ReactNode; kind?: "dialog" | "drawer"; busy?: boolean;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const id = useId();
+  const [lingers, setLingers] = useState(open);
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (open) {
+      setLingers(true);
+      if (!d.open) d.showModal();
+      d.querySelector<HTMLElement>("[data-autofocus]")?.focus(); // now, never a frame later: someone may already be typing
+      return;
+    }
+    if (d.open) d.close();
+    const t = window.setTimeout(() => setLingers(false), 320);
+    return () => window.clearTimeout(t);
+  }, [open]);
+  return (
+    <dialog ref={ref} className={kind} aria-labelledby={id}
+      onCancel={(e) => { e.preventDefault(); if (!busy) onClose(); }}
+      onClose={() => { if (open) onClose(); }}
+      onMouseDown={(e) => { if (e.target === ref.current && !busy) onClose(); }}>
+      {(open || lingers) && (
+        <div className="dialog-in">
+          <div className="dhead">
+            <h2 id={id}>{title}</h2>
+            <button type="button" className="iconbtn" aria-label="Close" disabled={busy} onClick={onClose}><Icon name="x" /></button>
+            {lede && <p>{lede}</p>}
+          </div>
+          <div className="dbody">{children}</div>
+        </div>
+      )}
+    </dialog>
+  );
+}
+
+/** A small panel that grows out of the button that opened it. Escape or a click outside closes it. */
+export function Popover({ button, label, children, className = "", place = "up" }: {
+  button: (p: { "aria-expanded": boolean; "aria-haspopup": "dialog"; onClick: () => void }) => ReactNode; label: string; children: (close: () => void) => ReactNode; className?: string; place?: "up" | "down";
+}) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: Event) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setOpen(false); box.current?.querySelector<HTMLElement>("button")?.focus(); } };
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", esc, true);
+    return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", esc, true); };
+  }, [open]);
+  return (
+    <div className={`pop-box ${className}`} ref={box}>
+      {button({ "aria-expanded": open, "aria-haspopup": "dialog", onClick: () => setOpen((o) => !o) })}
+      <AnimatePresence>
+        {open && (
+          <motion.div className={`pop ${place}`} role="dialog" aria-label={label}
+            initial={{ opacity: 0, scale: 0.96, y: place === "up" ? 6 : -6 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.98, transition: { duration: 0.1 } }}
+            transition={{ duration: 0.18, ease: EASE }}>
+            {children(() => setOpen(false))}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
   );
 }

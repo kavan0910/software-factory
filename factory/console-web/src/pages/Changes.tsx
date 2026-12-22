@@ -1,7 +1,6 @@
 import { useState } from "react";
-import "../changes.css";
 import { useLive } from "../api";
-import { Icon, Skeleton } from "../ui";
+import { More, Result, Skeleton } from "../ui";
 
 type Line = [sign: "+" | "-" | " ", old: number | null, now: number | null, text: string];
 type File = {
@@ -26,65 +25,62 @@ const OPEN_UP_TO = 400; // lines: longer files start closed, so the page opens o
 /** The code change beside what it was checked against: a reviewer reads the spec, the results and the diff in one place. */
 export function Changes({ ticketKey, version, checked, prUrl }: { ticketKey: string; version?: string; checked: Checked; prUrl?: string }) {
   const { data, error } = useLive<Data>(`/api/tickets/${encodeURIComponent(ticketKey)}/changes`, version);
-  if (error) return <p className="muted" role="alert">The change could not be read: {error}</p>;
+  if (error && !data) return <p className="muted" role="alert">The change could not be read: {error}</p>;
   if (!data) return <Skeleton lines={8} />;
   if (!data.files.length) return <p className="muted">No code yet: the change shows here once the Dev has written it and the checks have started.</p>;
   const findings = checked.verify?.security?.findings ?? [];
   const placed = new Set(data.files.map((f) => f.path));
   return (
     <div className="changes">
-      <aside aria-label="What it was checked against"><Results checked={checked} loose={findings.filter((x) => !placed.has(x.file))} /></aside>
-      <div className="diffs">
-        <p className="total">
-          {data.files.length} {data.files.length === 1 ? "file" : "files"} <Count added={data.added} removed={data.removed} />
-          {prUrl && <a href={prUrl} target="_blank" rel="noreferrer">Review it on the pull request</a>}
-        </p>
-        {data.files.map((f) => <FileDiff key={f.path} f={f} findings={findings.filter((x) => x.file === f.path)} />)}
-      </div>
+      <Results checked={checked} loose={findings.filter((x) => !placed.has(x.file))} />
+      <p className="total">
+        <span>{data.files.length} {data.files.length === 1 ? "file" : "files"}</span><Count added={data.added} removed={data.removed} />
+        {prUrl && <a href={prUrl} target="_blank" rel="noreferrer">Review it on the pull request</a>}
+      </p>
+      {data.files.map((f) => <FileDiff key={f.path} f={f} findings={findings.filter((x) => x.file === f.path)} />)}
     </div>
   );
 }
 
 const Count = ({ added, removed }: { added: number; removed: number }) => (
-  <span className="count"><span className="add" aria-label={`${added} lines added`}>+{added}</span> <span className="del" aria-label={`${removed} lines removed`}>−{removed}</span></span>
+  <span className="lines-n"><span className="pass">+{added}</span><span className="sr"> lines added,</span> <span className="fail">−{removed}</span><span className="sr"> lines removed</span></span>
 );
 
-function Mark({ ok, word }: { ok: boolean | null; word: string }) {
-  return <span className={`chip ${ok === null ? "quiet" : ok ? "pass" : "fail"}`}>{ok !== null && <Icon name={ok ? "check" : "x"} size={13} />}{word}</span>;
-}
+const Unknown = ({ children }: { children: string }) => <span className="faint">{children[0].toUpperCase() + children.slice(1)}</span>;
 
+type Row = { key: string; ok: boolean | null; word: string; what: string; why?: string };
+
+/** What it was checked against. What failed is on show; what passed is one line until someone asks. */
 function Results({ checked, loose }: { checked: Checked; loose: Finding[] }) {
   const v = checked.verify;
-  const criteria = checked.spec?.criteria ?? [];
-  const sealed = v?.sealed;
+  const criteria: Row[] = (checked.spec?.criteria ?? []).map((c, i) => {
+    const r = v?.criteria?.find((x) => x.index === i + 1);
+    return { key: `c${i}`, ok: r?.status === "pass" ? true : r?.status === "fail" ? false : null, word: r?.status ?? "not checked", what: `Given ${c.given}, when ${c.when}, then ${c.then}.`, why: r?.evidence };
+  });
+  const word = (ok: boolean) => (ok ? "pass" : "fail");
+  const checks: Row[] = v ? [
+    ...(v.suites ?? []).map((s) => ({ key: s.name, ok: s.ok, word: word(s.ok), what: checkName(s.name) })),
+    ...(v.perf ? [{ key: "perf", ok: v.perf.ok, word: word(v.perf.ok), what: "Speed against main" }] : []),
+    ...(v.sealed ? [{ key: "sealed", ok: v.sealed.status === "ran" ? v.sealed.passed === v.sealed.total : null, word: v.sealed.status === "ran" ? `${v.sealed.passed} of ${v.sealed.total}` : "not run", what: "Hidden tests" }] : []),
+  ] : [];
+  const n = (rows: Row[], ok: boolean) => rows.filter((r) => r.ok === ok).length;
+  const failing = [...criteria, ...checks].filter((r) => r.ok === false);
+  const list = (rows: Row[]) => (
+    <ul className="rows results">
+      {rows.map((r) => <li key={r.key} className="rowline">{r.ok === null ? <Unknown>{r.word}</Unknown> : <Result ok={r.ok}>{r.word[0].toUpperCase() + r.word.slice(1)}</Result>}<span className="main"><span className="ink">{r.what}</span>{r.why && <span>{r.why}</span>}</span></li>)}
+    </ul>
+  );
+  const parts = [
+    criteria.length ? (v?.criteria?.length ? `${n(criteria, true)} of ${criteria.length} criteria pass` : `${criteria.length} criteria, not checked yet`) : "No spec on this ticket",
+    ...(checks.length ? [`${n(checks, true)} of ${checks.length} checks pass`] : []),
+  ];
   return (
-    <>
-      <h3>Acceptance criteria</h3>
-      <ol className="crit">
-        {criteria.map((c, i) => {
-          const r = v?.criteria?.find((x) => x.index === i + 1);
-          return (
-            <li key={i}>
-              <Mark ok={r?.status === "pass" ? true : r?.status === "fail" ? false : null} word={r?.status ?? "not checked"} />
-              <span>Given {c.given}, when {c.when}, then {c.then}.</span>
-            </li>
-          );
-        })}
-        {!criteria.length && <li className="muted">No spec on this ticket.</li>}
-      </ol>
-      {v && (
-        <>
-          <h3>Checks</h3>
-          <ul className="suites">
-            {(v.suites ?? []).map((s) => <li key={s.name}>{checkName(s.name)}<Mark ok={s.ok} word={s.ok ? "pass" : "fail"} /></li>)}
-            {v.perf && <li>Speed against main<Mark ok={v.perf.ok} word={v.perf.ok ? "pass" : "fail"} /></li>}
-            {sealed && <li>Hidden tests{sealed.status === "ran" ? <Mark ok={sealed.passed === sealed.total} word={`${sealed.passed} of ${sealed.total}`} /> : <Mark ok={null} word="not run" />}</li>}
-          </ul>
-          {!!v.security?.unreviewed_chars && <p className="muted">The change is very long: security did not read its last {v.security.unreviewed_chars.toLocaleString()} characters.</p>}
-        </>
-      )}
-      {loose.length > 0 && <><h3>Security notes</h3>{loose.map((x, i) => <Note key={i} x={x} />)}</>}
-    </>
+    <section className="checked" aria-label="What it was checked against">
+      {failing.length > 0 && list(failing)}
+      {loose.map((x, i) => <Note key={i} x={x} />)}
+      {!!v?.security?.unreviewed_chars && <p className="muted">The change is very long: security did not read its last {v.security.unreviewed_chars.toLocaleString()} characters.</p>}
+      {criteria.length + checks.length > 0 ? <More label={parts.join(", ")}>{list([...criteria, ...checks])}</More> : <p className="muted">{parts[0]}.</p>}
+    </section>
   );
 }
 
@@ -93,7 +89,7 @@ const checkName = (n: string) => n === "e2e" ? "Browser tests" : n.startsWith("t
 
 type Finding = { severity: string; file: string; issue: string; fix: string };
 const Note = ({ x }: { x: Finding }) => (
-  <p className="finding"><span className={`chip ${x.severity === "low" || x.severity === "medium" ? "quiet" : "fail"}`}>{x.severity}</span> {x.issue}{x.fix && <span className="muted"> Fix: {x.fix}</span>}</p>
+  <p className="finding"><b className={x.severity === "low" || x.severity === "medium" ? undefined : "fail"}>Security, {x.severity}:</b> {x.issue}{x.fix && <span className="muted"> Fix: {x.fix}</span>}</p>
 );
 
 function FileDiff({ f, findings }: { f: File; findings: Finding[] }) {
@@ -102,9 +98,9 @@ function FileDiff({ f, findings }: { f: File; findings: Finding[] }) {
   return (
     <details className="file" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
-        <code>{f.old_path ? `${f.old_path} → ${f.path}` : f.path}</code>
-        {WORD[f.status] && <span className="chip quiet">{WORD[f.status]}</span>}
-        {findings.length > 0 && <span className="chip quiet">{findings.length === 1 ? "1 security note" : `${findings.length} security notes`}</span>}
+        <code>{f.old_path ? `${f.old_path} to ${f.path}` : f.path}</code>
+        {WORD[f.status] && <span className="tag">{WORD[f.status]}</span>}
+        {findings.length > 0 && <span className="tag">{findings.length === 1 ? "1 security note" : `${findings.length} security notes`}</span>}
         <Count added={f.added} removed={f.removed} />
       </summary>
       {open && (

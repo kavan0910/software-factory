@@ -3,6 +3,7 @@
 .venv
 .venv.nosync/
 .factory-state.nosync/
+.factory-backups.nosync/
 runs.nosync/
 __pycache__/
 .pytest_cache/

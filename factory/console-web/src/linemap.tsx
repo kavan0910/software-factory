@@ -1,0 +1,248 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { label } from "./api";
+import type { Go } from "./App";
+
+export type BP = {
+  start: string;
+  states: Record<string, { desc: string; human: boolean; terminal: boolean; global: boolean; built: boolean }>;
+  transitions: { from: string; to: string; when: string | null }[];
+  layout: { nodes: { id: string; rank: number; lane: number }[]; globals: string[]; ranks: number };
+  tickets: Record<string, { key: string; title: string; paused: boolean }[]>;
+  recent: { id: number; ticket: string; from_state: string | null; to_state: string; why: string; at: number }[];
+};
+let seenOnce = false; // the line draws itself once per visit
+
+// The map is drawn at the card's real pixel width (never a scaled viewBox), so type and plates keep one size.
+export const MIN_W = 980; // below this the map scrolls sideways (phones), as decided in the backlog
+const PADL = 76;
+const PADR = 108; // room for the turn between the rows
+const TURN = 52; // the radius of each quarter of the turn
+const TOKEN_W = 80;
+const TOKEN_H = 26;
+const STEP_Y = 34;
+const STACK = 3; // plates shown per station; more collapse into "+n more"
+const LANE_GAP = 112;
+
+type Pos = { x: number; y: number; row: 0 | 1 | 2; lane: number; order: number };
+
+/** The line runs left to right on the top row, turns, and runs back on the second, like a transit map. The
+ *  mission and reject siding (lanes 1+) gets its own band between the rows; the stations every ticket can fall
+ *  into sit on a row of their own below. Positions come from the blueprint's ranks, so a new state places itself,
+ *  and the bands size themselves from how many plates really stack at a station. */
+export function geometry(bp: BP, W: number) {
+  const perRow = Math.ceil(bp.layout.ranks / 2);
+  const step = (W - PADL - PADR) / Math.max(1, perRow - 1);
+  const nodes = bp.layout.nodes;
+  const rowOf = (rank: number): 0 | 1 => (rank < perRow ? 0 : 1);
+  const colOf = (rank: number) => (rank < perRow ? rank : perRow - 1 - (rank - perRow));
+  const slots = (id: string) => Math.min(STACK + 1, bp.tickets[id]?.length ?? 0);
+  const spine = nodes.filter((n) => n.lane === 0);
+  const s1 = Math.max(2, ...spine.filter((n) => rowOf(n.rank) === 0).map((n) => slots(n.id)));
+  const s2 = Math.max(2, ...spine.filter((n) => rowOf(n.rank) === 1).map((n) => slots(n.id)));
+  const maxLane = Math.max(0, ...nodes.map((n) => n.lane));
+
+  const ROW1 = 20 + 46 + (s1 - 1) * STEP_Y;
+  const laneY = (lane: number, row: 0 | 1, row2: number) =>
+    row === 0 ? ROW1 + 108 + (lane - 1) * LANE_GAP : row2 - 108 - (lane - 1) * LANE_GAP;
+  const sidingBottom = maxLane ? ROW1 + 108 + (maxLane - 1) * LANE_GAP + 60 : ROW1 + 56;
+  const ROW2 = Math.max(sidingBottom + 58, ROW1 + 2 * TURN + 20);
+  const row2Bottom = ROW2 + 20 + s2 * STEP_Y - 8;
+
+  const pos: Record<string, Pos> = {};
+  const byRank = [...nodes].sort((a, b) => a.rank - b.rank || a.lane - b.lane);
+  byRank.forEach((n, i) => {
+    const row = rowOf(n.rank);
+    pos[n.id] = {
+      x: PADL + colOf(n.rank) * step,
+      y: n.lane === 0 ? (row === 0 ? ROW1 : ROW2) : laneY(n.lane, row, ROW2),
+      row, lane: n.lane, order: i,
+    };
+  });
+
+  const g = bp.layout.globals;
+  const labelY = row2Bottom + 34;
+  const dividerY = labelY + 12;
+  const GY = dividerY + 40 + 46;
+  const gstep = (W - PADL - PADR - 80) / Math.max(1, g.length - 1);
+  g.forEach((id, i) => (pos[id] = { x: PADL + 40 + i * gstep, y: GY, row: 2, lane: 0, order: byRank.length + i }));
+  const H = g.length ? GY + 52 : row2Bottom + 24;
+
+  // Spine track: across, a turn made of two quarter arcs, and back.
+  const sorted = spine.sort((a, b) => a.rank - b.rank);
+  const first = pos[sorted[0].id];
+  const turn = pos[sorted[Math.min(perRow - 1, sorted.length - 1)].id];
+  const last = pos[sorted[sorted.length - 1].id];
+  const track = sorted.length > perRow
+    ? `M ${first.x} ${ROW1} H ${turn.x} A ${TURN} ${TURN} 0 0 1 ${turn.x + TURN} ${ROW1 + TURN} V ${ROW2 - TURN} A ${TURN} ${TURN} 0 0 1 ${turn.x} ${ROW2} H ${last.x}`
+    : `M ${first.x} ${ROW1} H ${turn.x}`;
+  const len = sorted.length > perRow
+    ? turn.x - first.x + Math.PI * TURN + (ROW2 - ROW1 - 2 * TURN) + (turn.x - last.x)
+    : turn.x - first.x;
+
+  // The siding: each branch station is reached from its nearest earlier station (so the band reads as one track).
+  const sidings: string[] = [];
+  for (const n of nodes.filter((x) => x.lane > 0)) {
+    const sources = bp.transitions
+      .filter((t) => t.to === n.id && pos[t.from] && !bp.states[t.from]?.global)
+      .map((t) => nodes.find((x) => x.id === t.from)!)
+      .filter((s) => s && s.rank < n.rank);
+    const best = Math.max(...sources.map((s) => s.rank));
+    for (const s of sources.filter((x) => x.rank === best)) {
+      const a = pos[s.id], b = pos[n.id];
+      sidings.push(a.y === b.y
+        ? `M ${a.x} ${a.y} H ${b.x}`
+        : `M ${a.x} ${a.y} C ${a.x + (b.x - a.x) * 0.55} ${a.y}, ${a.x + (b.x - a.x) * 0.45} ${b.y}, ${b.x} ${b.y}`); // leaves sideways, so it never crosses the station's own name
+    }
+  }
+
+  return { pos, track, len, sidings, H, labelY, dividerY, perRow };
+}
+
+/** A callback ref: the card mounts only after the blueprint has loaded, so an effect on mount would miss it. */
+export function useWidth() {
+  const [w, setW] = useState(0);
+  const ro = useRef<ResizeObserver | null>(null);
+  const ref = useCallback((el: HTMLElement | null) => {
+    ro.current?.disconnect();
+    if (!el) return;
+    ro.current = new ResizeObserver(([e]) => setW(Math.round(e.contentRect.width)));
+    ro.current.observe(el);
+  }, []);
+  return { ref, w };
+}
+
+export function LineMap({ bp, geo, W, go, fresh, live }: { bp: BP; geo: ReturnType<typeof geometry>; W: number; go: Go; fresh: Set<number>; live: boolean }) {
+  const { pos, track, len, sidings, H, labelY, dividerY } = geo;
+  const arrivals = new Set(bp.recent.filter((x) => fresh.has(x.id)).map((x) => x.ticket));
+  const [drawn] = useState(() => { const first = !seenOnce; seenOnce = true; return first; });
+  const prev = useRef<Record<string, string>>({});
+  const svgRef = useRef<SVGSVGElement>(null);
+  const stationOf: Record<string, string> = {};
+  for (const [state, list] of Object.entries(bp.tickets)) for (const t of list) stationOf[t.key] = state;
+  const movedNow = new Set(Object.keys(stationOf).filter((k) => prev.current[k] && prev.current[k] !== stationOf[k]));
+  useEffect(() => {
+    prev.current = stationOf;
+  });
+  // A ticket glides only for a moment after its own station or stack slot changes. Resizes, theme switches and
+  // re-renders never animate a token, so a plate can never be caught between two layouts.
+  const slot = useRef<Record<string, string>>({});
+  const glideUntil = useRef<Record<string, number>>({});
+
+  // On a phone the map scrolls: open it on the first station where a person is needed.
+  useEffect(() => {
+    const scroller = svgRef.current?.parentElement;
+    if (!scroller || scroller.scrollWidth <= scroller.clientWidth) return;
+    const xs = Object.entries(bp.tickets)
+      .filter(([s, l]) => l.length && bp.states[s]?.human && pos[s] && pos[s].row !== 2)
+      .map(([s]) => pos[s].x);
+    // Every amber station on the top row sits inside the first screen at 980px, so the line opens at its start.
+    if (xs.length) scroller.scrollLeft = Math.max(0, Math.min(...xs) - 320);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const tokens: { key: string; title: string; paused: boolean; state: string; x: number; y: number; o: number; extra?: number }[] = [];
+  const more: { state: string; n: number; x: number; y: number; keys: string[] }[] = [];
+  let o = 0;
+  for (const [state, list] of Object.entries(bp.tickets)) {
+    const p = pos[state];
+    if (!p) continue;
+    const xy = (i: number) =>
+      p.row === 2 ? { x: p.x - TOKEN_W / 2 + i * (TOKEN_W + 8), y: p.y - 46 } // above its own ring, then to the right
+        : p.lane > 0 ? { x: p.x - TOKEN_W / 2, y: p.y - 46 } // the siding holds one plate; more show as a count on it
+        : p.row === 0 ? { x: p.x - TOKEN_W / 2, y: p.y - 46 - i * STEP_Y } // newest nearest the line
+        : { x: p.x - TOKEN_W / 2, y: p.y + 20 + i * STEP_Y }; // the return row hangs below its stations
+    const cap = p.lane > 0 ? 1 : STACK;
+    list.slice(0, cap).forEach((t, i) => tokens.push({ ...t, state, ...xy(i), o: o++, extra: p.lane > 0 && i === 0 && list.length > 1 ? list.length - 1 : undefined }));
+    if (p.lane === 0 && list.length > STACK) more.push({ state, n: list.length - STACK, ...xy(STACK), keys: list.slice(STACK).map((t) => t.key) });
+  }
+
+  return (
+    <svg ref={svgRef} className={`line-map${live ? "" : " idle"}`} width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="group"
+      aria-label="The blueprint as a line: stations and the tickets at them">
+      {sidings.map((d, i) => <path key={i} d={d} className="siding" />)}
+      <path d={track} className="track" />
+      <path d={track} className="track glow" />
+      <path d={track} className={`track lit${drawn ? " drawn" : ""}`} style={{ ["--len" as string]: len }} />
+      {live && (
+        // The runner is ticking: one light travels the line now and then. It stops the moment the line does.
+        <g className="runner-light" style={{ offsetPath: `path('${track}')` }} aria-hidden="true">
+          <circle r={9} className="glow" /><circle r={3.5} className="core" />
+        </g>
+      )}
+      {bp.layout.globals.length > 0 && (
+        <>
+          <text className="row-label" x={PADL - 24} y={labelY}>From any station, when needed</text>
+          <line className="divider" x1={PADL - 24} x2={W - PADR + 60} y1={dividerY} y2={dividerY} />
+        </>
+      )}
+
+      {Object.entries(pos).map(([id, p]) => {
+        const s = bp.states[id];
+        if (!s) return null;
+        const n = bp.tickets[id]?.length ?? 0;
+        const cls = ["station", s.human && "person", !s.built && "unbuilt", s.terminal && "terminal", n && "busy"].filter(Boolean).join(" ");
+        const above = p.row === 1 && p.lane === 0; // the return row carries its names above the line
+        return (
+          <g key={id} className={cls} style={{ ["--o" as string]: p.order }}>
+            <title>{`${label(id)}${s.human ? " (a person acts)" : ""}: ${s.desc}`}</title>
+            {n > 0 && <circle className="halo" cx={p.x} cy={p.y} r={16} />}
+            <circle className="ring" cx={p.x} cy={p.y} r={id === bp.start ? 7 : 6} />
+            <StationLabel x={p.x} y={above ? p.y - 24 : p.y + 28} up={above} text={label(id)} />
+          </g>
+        );
+      })}
+
+      {tokens.map((t) => {
+        const person = bp.states[t.state]?.human;
+        const mover = movedNow.has(t.key);
+        const here = `${t.state}:${t.o}:${t.y}`;
+        const was = slot.current[t.key];
+        if (was && was.split(":")[0] !== t.state) glideUntil.current[t.key] = Date.now() + 1400;
+        else if (was && was !== here && was.split(":")[2] !== String(t.y)) glideUntil.current[t.key] = Date.now() + 700;
+        slot.current[t.key] = here;
+        const glide = (glideUntil.current[t.key] ?? 0) > Date.now();
+        const w = t.extra ? TOKEN_W + 28 : TOKEN_W;
+        return (
+          <g key={t.key} className={`token${person ? " person" : ""}${t.paused ? " paused" : ""}${glide ? " glide" : ""}${mover ? " mover" : ""}${arrivals.has(t.key) ? " arrived" : ""}`}
+            style={{ transform: `translate(${t.extra ? t.x - 14 : t.x}px, ${t.y}px)` }}
+            tabIndex={0} role="link"
+            aria-label={`${t.key} at ${label(t.state)}${person ? ", waiting on a person" : ""}${t.paused ? ", paused" : ""}${t.extra ? `, and ${t.extra} more here` : ""}`}
+            onClick={() => go("runs", t.key)}
+            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go("runs", t.key); } }}>
+            <title>{`${t.key}: ${t.title}`}</title>
+            <g className="token-in" style={{ ["--o" as string]: t.o }}>
+              <rect className="hit" x={-4} y={-9} width={w + 8} height={44} fill="transparent" />
+              {/* water-drop ring: the plate's own border travels out and fades. Drawn first, so the plate covers it. */}
+              {!t.paused && !bp.states[t.state]?.terminal && (
+                <rect className="ripple" width={w} height={TOKEN_H} rx={6} aria-hidden="true"
+                  style={{ ["--sx" as string]: (w + 14) / w, ["--sy" as string]: (TOKEN_H + 14) / TOKEN_H }} />
+              )}
+              <rect width={w} height={TOKEN_H} rx={6} />
+              <text x={TOKEN_W / 2} y={17.5} textAnchor="middle">{t.key}</text>
+              {t.extra ? <text className="extra" x={TOKEN_W + 12} y={17.5} textAnchor="middle">+{t.extra}</text> : null}
+            </g>
+          </g>
+        );
+      })}
+      {more.map((m) => (
+        <g key={m.state} className="token more" style={{ transform: `translate(${m.x}px, ${m.y}px)` }}>
+          <title>{m.keys.join(", ")}</title>
+          <rect width={TOKEN_W} height={TOKEN_H} rx={6} />
+          <text x={TOKEN_W / 2} y={17.5} textAnchor="middle">+{m.n} more</text>
+        </g>
+      ))}
+    </svg>
+  );
+}
+
+/** Long station names wrap onto two lines so neighbours never collide. Above the line, they stack upward. */
+function StationLabel({ x, y, text, up }: { x: number; y: number; text: string; up?: boolean }) {
+  const words = text.split(" ");
+  const lines = words.length > 2 ? [words.slice(0, words.length - 2).join(" "), words.slice(-2).join(" ")] : [text];
+  const top = up ? y - (lines.length - 1) * 16 : y;
+  return (
+    <text x={x} y={top} textAnchor="middle">
+      {lines.map((l, i) => <tspan key={i} x={x} dy={i ? 16 : 0}>{l}</tspan>)}
+    </text>
+  );
+}
+

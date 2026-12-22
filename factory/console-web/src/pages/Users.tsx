@@ -1,8 +1,8 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { ago, del, patch, post, useLive } from "../api";
 import { Avatar, ROLES, accountKind, aRole, generatePassword, projectRoleName, roleHelp, roleName, useAuth, type ProjectRole, type Role } from "../auth";
 import { ConfirmDialog, type Ask } from "../confirm";
-import { Icon, Skeleton } from "../ui";
+import { Dialog, Failed, Icon, More, PageHead, Result, Skeleton, TabPanel, Tabs } from "../ui";
 
 type Account = { id: string; email: string; name: string; role: Role; disabled: boolean; created_at: number; last_login: number | null; projects: { id: string; name: string; role: ProjectRole }[] };
 type Invite = { id: string; hint: string; role: Role; status: "active" | "used" | "expired" | "revoked"; created_at: number; expires_at: number; used_by: string | null };
@@ -11,7 +11,6 @@ type Fresh = { id: string; code: string; expires_at: number; role: Role };
 
 const say = (e: unknown) => String(e).replace(/^Error: /, "");
 const LIFETIMES: [number, string][] = [[5, "5 minutes"], [10, "10 minutes"], [15, "15 minutes"], [30, "30 minutes"], [60, "1 hour"], [1440, "1 day"]];
-const STATUS_CHIP: Record<string, string> = { active: "line", used: "pass", expired: "quiet", revoked: "quiet" };
 
 async function copy(text: string) {
   try {
@@ -34,7 +33,9 @@ function RoleSelect({ id, value, onChange, disabled, label }: { id?: string; val
 export function Users({ toast }: { toast: (m: string) => void }) {
   const { user: me } = useAuth();
   const { data, error, reload } = useLive<Data>("/api/users", undefined);
-  const createRef = useRef<HTMLDialogElement>(null);
+  const [openRow, setOpenRow] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [tab, setTab] = useState<"accounts" | "invites">("accounts");
   const [panel, setPanel] = useState<{ id: string } | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -45,8 +46,8 @@ export function Users({ toast }: { toast: (m: string) => void }) {
   const [minutes, setMinutes] = useState(30);
   const [copied, setCopied] = useState<string | null>(null);
 
-  if (error) return <div className="empty" role="alert"><h2>The console can't read the accounts</h2><p>{error}</p></div>;
-  if (!data) return <div className="card"><Skeleton lines={6} /></div>;
+  if (error && !data) return <><PageHead title="Users" /><Failed what="the accounts" error={error} retry={reload} /></>;
+  if (!data) return <><PageHead title="Users" /><div className="card" aria-busy="true"><Skeleton lines={6} /></div></>;
 
   async function run(key: string, work: () => Promise<unknown>, done: string) {
     setBusy(key);
@@ -68,33 +69,15 @@ export function Users({ toast }: { toast: (m: string) => void }) {
   const admins = data.users.filter((u) => u.role === "admin" && !u.disabled).length;
 
   return (
-    <div className="stack users">
-      <section className="head">
-        <div>
-          <p className="page">Users</p>
-          <h1>{data.users.length} {data.users.length === 1 ? "account" : "accounts"}</h1>
-          <p className="lede">Who can sign in. What someone may do inside a project is set on that project.</p>
-        </div>
-        <div className="right">
-          <button className="btn primary" onClick={() => createRef.current?.showModal()}>
-            <Icon name="plus" size={16} />Create account
-          </button>
-        </div>
-      </section>
-
-      <ul className="roles" aria-label="Roles and how many people hold each">
-        {ROLES.map((r) => (
-          <li key={r.id}>
-            <span className="rtop"><span className="chip role" data-role={r.id}>{r.name}</span><b className="n">{data.users.filter((u) => accountKind(u.role) === r.id && !u.disabled).length}</b></span>
-            <p>{r.help}.</p>
-          </li>
-        ))}
-      </ul>
-      {problem && <p role="alert" className="error" style={{ margin: 0 }}>{problem}</p>}
-
-      <section className="card flush" aria-labelledby="accounts-h">
-        <h2 id="accounts-h" className="ph">Accounts</h2>
-        <ul className="people">
+    <>
+      <PageHead title="Users">
+        <button className="btn primary lead" onClick={() => setCreating(true)}><Icon name="plus" size={17} />Create account</button>
+      </PageHead>
+      {problem && <p role="alert" className="error problem">{problem}</p>}
+      <Tabs id="us" label="Users sections" value={tab} onChange={setTab} options={[{ id: "accounts", label: "Accounts", count: data.users.length }, { id: "invites", label: "Invites", count: data.invites.filter((i) => i.status === "active").length || undefined }]} />
+      <TabPanel id="us" tab={tab}>
+      {tab === "accounts" && <div className="stack"><section className="card" aria-label="Accounts">
+        <ul className="rows people">
           {data.users.map((u) => {
             const self = u.id === me?.id;
             const open = panel?.id === u.id;
@@ -102,18 +85,11 @@ export function Users({ toast }: { toast: (m: string) => void }) {
             return (
               <li key={u.id} className={u.disabled ? "off" : undefined}>
                 <div className="who">
-                  <Avatar name={u.name} email={u.email} size={40} you={self} />
-                  <div>
-                    <b>{u.name}{self && <span className="chip quiet">you</span>}</b>
-                    <span className="wrap-any">{u.email}</span>
-                    {u.role !== "admin" && (
-                      <span className="inproj">
-                        {u.projects.length
-                          ? u.projects.map((p) => `${p.name} (${projectRoleName(p.role)})`).join(", ")
-                          : "Not in any project yet"}
-                      </span>
-                    )}
-                  </div>
+                  <Avatar name={u.name} email={u.email} size={36} you={self} />
+                  <span className="main">
+                    <b>{u.name}{self ? " (you)" : ""}{u.disabled && <span className="fail"> Disabled</span>}</b>
+                    <span title={u.last_login ? `Signed in ${ago(u.last_login)}` : "Never signed in"}>{u.email}</span>
+                  </span>
                 </div>
                 <div className="prole">
                   <RoleSelect label={`Role for ${u.name}`} value={u.role} disabled={self || busy === u.id || lastAdmin}
@@ -124,11 +100,10 @@ export function Users({ toast }: { toast: (m: string) => void }) {
                       run: () => change(u, { role: r }, `${u.name} is now ${aRole(r)}`),
                     })} />
                 </div>
-                <div className="pstate">
-                  {u.disabled ? <span className="chip fail">Disabled</span> : <span className="chip pass">Active</span>}
-                  <span className="faint">{u.last_login ? `Signed in ${ago(u.last_login)}` : "Never signed in"}</span>
-                </div>
-                <div className="pacts">
+                <button className="iconbtn" aria-expanded={openRow === u.id} aria-label={`More about ${u.name}`} onClick={() => { setOpenRow(openRow === u.id ? null : u.id); setPanel(null); }}><Icon name="chevron" size={17} /></button>
+                {openRow === u.id && <div className="pmore">
+                <p className="muted">{u.last_login ? `Signed in ${ago(u.last_login)}` : "Never signed in"}{u.role !== "admin" ? `. ${u.projects.length ? u.projects.map((p) => `${p.name} (${projectRoleName(p.role)})`).join(", ") : "Not in any project yet"}` : ""}</p>
+                <div className="row">
                   <button className="btn small" disabled={self || busy === u.id || lastAdmin}
                     aria-label={`${u.disabled ? "Enable" : "Disable"} ${u.name}`}
                     title={self ? "You cannot disable yourself" : undefined}
@@ -156,10 +131,10 @@ export function Users({ toast }: { toast: (m: string) => void }) {
                       confirm: "Remove account",
                       danger: true,
                       run: () => run(u.id, () => del(`/api/users/${u.id}`), `${u.name} was removed`),
-                    })}>Remove</button>
+                    })}>Remove account</button>
                 </div>
                 {open && (
-                  <form className="user-panel row" onSubmit={(e) => {
+                  <form className="inline" onSubmit={(e) => {
                     e.preventDefault();
                     const pw = newPw;
                     setAsk({
@@ -175,24 +150,31 @@ export function Users({ toast }: { toast: (m: string) => void }) {
                       },
                     });
                   }}>
-                    <label htmlFor={`pw-${u.id}`}>New password for {u.name}</label>
+                    <label className="sr" htmlFor={`pw-${u.id}`}>New password for {u.name}</label>
                     <input id={`pw-${u.id}`} type="text" value={newPw} onChange={(e) => setNewPw(e.target.value)} minLength={10} required
-                      autoComplete="off" spellCheck={false} autoFocus style={{ flex: "1 1 220px", fontFamily: "var(--mono)" }} />
+                      autoComplete="off" spellCheck={false} autoFocus className="mono" />
                     <button type="button" className="btn small" onClick={() => setNewPw(generatePassword())}>Generate</button>
-                    <button className="btn small primary" disabled={busy === u.id || newPw.length < 10}>Set password</button>
+                    <button className="btn primary" disabled={busy === u.id || newPw.length < 10}>Set password</button>
                     <button type="button" className="btn small ghost" onClick={() => setPanel(null)}>Cancel</button>
-                    <small className="faint" style={{ flexBasis: "100%" }}>At least 10 characters. It is copied when you save; pass it on in person, not in a ticket.</small>
+                    <small className="faint full">At least 10 characters. It is copied when you save; pass it on in person, not in a ticket.</small>
                   </form>
                 )}
+                </div>}
               </li>
             );
           })}
         </ul>
       </section>
 
+      <More label="What each role can do">
+        <dl className="kv">{ROLES.map((r) => <div key={r.id} className="contents"><dt>{r.name}, {data.users.filter((u) => accountKind(u.role) === r.id && !u.disabled).length}</dt><dd>{r.help}.</dd></div>)}</dl>
+        <p className="faint">What someone may do inside a project is set on that project.</p>
+      </More></div>}
+
+      {tab === "invites" && <div className="stack">
       <section className="card" aria-labelledby="invite-h">
         <h2 id="invite-h">Invite someone</h2>
-        <form className="row invite-form" onSubmit={(e) => {
+        <form className="inline invite" onSubmit={(e) => {
           e.preventDefault();
           const role = inviteRole, mins = minutes;
           setAsk({
@@ -213,21 +195,21 @@ export function Users({ toast }: { toast: (m: string) => void }) {
             },
           });
         }}>
-          <label className="af inline"><span>Role</span>
+          <label className="field"><span>Role</span>
             <RoleSelect label="Role" value={inviteRole} onChange={setInviteRole} />
           </label>
-          <label className="af inline"><span>Code works for</span>
+          <label className="field"><span>Code works for</span>
             <select value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}>
               {LIFETIMES.map(([m, n]) => <option key={m} value={m}>{n}</option>)}
             </select>
           </label>
           <button className="btn primary" disabled={busy === "invite"}>{busy === "invite" ? "Making…" : "Generate invite code"}</button>
         </form>
-        <p className="faint" style={{ margin: "8px 0 0", fontSize: 13 }}>{ROLES.find((r) => r.id === inviteRole)?.help}.</p>
+        <p className="faint">{ROLES.find((r) => r.id === inviteRole)?.help}.</p>
 
         {fresh && (
           <div className="fresh" role="status">
-            <p style={{ margin: 0 }}><b>Copy this now: it is shown only once.</b> It expires {new Date(fresh.expires_at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.</p>
+            <p><b>Copy this now: it is shown only once.</b> It expires {new Date(fresh.expires_at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.</p>
             <div className="row">
               <code className="code-big" aria-label="Invite code">{fresh.code}</code>
               <button className="btn small" onClick={async () => setCopied((await copy(fresh.code)) ? "code" : "fail")}>
@@ -235,21 +217,20 @@ export function Users({ toast }: { toast: (m: string) => void }) {
               </button>
               <button className="btn small ghost" aria-label="Hide the code" onClick={() => { setFresh(null); setCopied(null); }}>Done</button>
             </div>
-            <p style={{ margin: 0 }} className="faint">They sign up at <a href={link}>{link}</a>
+            <p className="faint wrap-any">They sign up at <a href={link}>{link}</a>
               {" "}<button className="btn small ghost" onClick={async () => setCopied((await copy(link)) ? "link" : "fail")}>{copied === "link" ? "Copied" : "Copy link"}</button></p>
-            {copied === "fail" && <p className="error" role="alert" style={{ margin: 0 }}>The browser would not copy it. Select the code and copy it by hand.</p>}
+            {copied === "fail" && <p className="error" role="alert">The browser would not copy it. Select the code and copy it by hand.</p>}
           </div>
         )}
 
-        <h3 style={{ margin: "22px 0 8px", fontSize: 14, fontWeight: 600 }}>Invites</h3>
-        {data.invites.length === 0 ? <p className="faint" style={{ margin: 0 }}>No invites yet.</p> : (
-          <ul className="invlist">
+      </section>
+      {data.invites.length > 0 && (
+        <section className="card" aria-label="Invites">
+          <ul className="rows">
             {data.invites.map((i) => (
-              <li key={i.id}>
-                <code className="icode">…{i.hint}</code>
-                <span className="chip role" data-role={i.role}>{roleName(i.role)}</span>
-                <span className={`chip ${STATUS_CHIP[i.status]}`}>{i.status}</span>
-                <span className="faint iwhen">{i.status === "used" ? `Used by ${i.used_by ?? "someone"}` : `Expires ${new Date(i.expires_at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`}</span>
+              <li key={i.id} className="rowline">
+                <span className="main"><b><code>…{i.hint}</code> as {roleName(i.role)}</b><span>{i.status === "used" ? `Used by ${i.used_by ?? "someone"}` : `${i.status === "active" ? "Expires" : "Expiry was"} ${new Date(i.expires_at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`}</span></span>
+                {i.status === "used" ? <Result ok>Used</Result> : <span className="faint">{i.status[0].toUpperCase() + i.status.slice(1)}</span>}
                 {i.status === "active" && (
                   <button className="btn small quiet-danger" disabled={busy === i.id} aria-label={`Revoke invite ending ${i.hint}`}
                     onClick={() => setAsk({
@@ -263,70 +244,60 @@ export function Users({ toast }: { toast: (m: string) => void }) {
               </li>
             ))}
           </ul>
-        )}
-      </section>
+        </section>
+      )}
+      </div>}
+      </TabPanel>
 
       <ConfirmDialog ask={ask} onClose={() => setAsk(null)} />
-      <CreateDialog dialog={createRef} onCreated={(name) => { toast(`${name}'s account is ready`); reload(); }} />
-    </div>
+      <CreateDialog open={creating} onClose={() => setCreating(false)} onCreated={(name) => { toast(`${name}'s account is ready`); reload(); }} />
+    </>
   );
 }
 
-function CreateDialog({ dialog, onCreated }: { dialog: React.RefObject<HTMLDialogElement>; onCreated: (name: string) => void }) {
-  const [pw, setPw] = useState("");
+function CreateDialog({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: (name: string) => void }) {
+  const [v, setV] = useState({ name: "", email: "", password: "" });
   const [role, setRole] = useState<Role>("viewer");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [sure, setSure] = useState<{ name: string; email: string } | null>(null); // second step: "are you sure?" before anything is created
+  const [sure, setSure] = useState(false); // second step: "are you sure?" before anything is created
+  const close = () => { setError(null); setSure(false); setV({ name: "", email: "", password: "" }); onClose(); };
+  const name = v.name.trim(), email = v.email.trim();
   return (
-    <dialog ref={dialog} aria-labelledby="create-title"
-      onClick={(e) => { if (e.target === dialog.current) dialog.current?.close(); }}
-      onClose={() => { setError(null); setPw(""); setSure(null); }}>
-      <form method="dialog" onSubmit={async (e) => {
+    <Dialog open={open} onClose={close} busy={busy} title={sure ? "Create this account?" : "Create account"}
+      lede={sure
+        ? <>An account for <b>{name}</b> ({email}) is created as {aRole(role)}. They can sign in at once with the password you set.</>
+        : "Set a password and pass it on. To let them choose their own, send an invite."}>
+      <form className="form" onSubmit={async (e) => {
         e.preventDefault();
-        const form = e.currentTarget;
-        const fd = new FormData(form);
-        if (!sure) { setSure({ name: String(fd.get("name")).trim(), email: String(fd.get("email")).trim() }); return; }
+        if (!sure) { setSure(true); return; }
         setBusy(true);
         setError(null);
         try {
-          await post("/api/users", { email: String(fd.get("email")).trim(), name: String(fd.get("name")).trim(), password: pw, role });
-          dialog.current?.close();
-          form.reset();
-          setSure(null);
-          onCreated(String(fd.get("name")));
+          await post("/api/users", { email, name, password: v.password, role });
+          close();
+          onCreated(name);
         } catch (err) {
           setError(say(err));
         } finally {
           setBusy(false);
         }
       }}>
-        <div className="dhead">
-          <h2 id="create-title">{sure ? "Create this account?" : "Create account"}</h2>
-          <p>{sure
-            ? <>An account for <b>{sure.name}</b> ({sure.email}) is created as {aRole(role)}. They can sign in at once with the password you set.</>
-            : "Make the account yourself and pass the password on. Or invite them and let them choose."}</p>
-        </div>
-        <div className="dbody">
-          <div style={{ display: sure ? "none" : "grid", gap: 16 }}>
-          <label>Name<input type="text" name="name" required autoFocus autoComplete="off" /></label>
-          <label>Email<input type="email" name="email" required autoComplete="off" spellCheck={false} /></label>
-          <label>Password (at least 10 characters)
-            <span className="row" style={{ flexWrap: "nowrap" }}>
-              <input type="text" value={pw} onChange={(e) => setPw(e.target.value)} required minLength={10} autoComplete="off" spellCheck={false}
-                style={{ fontFamily: "var(--mono)" }} />
-              <button type="button" className="btn small" onClick={() => setPw(generatePassword())}>Generate</button>
-            </span>
-          </label>
-          <label>Role<RoleSelect label="Role" value={role} onChange={setRole} /></label>
-          </div>
-          {error && <p className="error" role="alert" style={{ margin: 0 }}>{error}</p>}
-          <div className="row" style={{ justifyContent: "flex-end" }}>
-            <button type="button" className="btn ghost" onClick={() => (sure ? setSure(null) : dialog.current?.close())}>{sure ? "Back" : "Cancel"}</button>
-            <button type="submit" className="btn primary" disabled={busy}>{busy ? "Creating…" : sure ? "Yes, create account" : "Create account"}</button>
-          </div>
+        {!sure && <>
+          <label className="field"><span>Name</span><input type="text" value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} required data-autofocus autoComplete="off" /></label>
+          <label className="field"><span>Email</span><input type="email" value={v.email} onChange={(e) => setV({ ...v, email: e.target.value })} required autoComplete="off" spellCheck={false} /></label>
+          <div className="field"><label htmlFor="new-pw">Password</label>
+            <div className="inline"><input id="new-pw" type="text" className="mono" value={v.password} onChange={(e) => setV({ ...v, password: e.target.value })} required minLength={10} autoComplete="off" spellCheck={false} aria-describedby="new-pw-h" />
+              <button type="button" className="btn" onClick={() => setV({ ...v, password: generatePassword() })}>Generate</button></div>
+            <small id="new-pw-h">At least 10 characters</small></div>
+          <label className="field"><span>Role</span><RoleSelect label="Role" value={role} onChange={setRole} /><small>{roleHelp(role)}</small></label>
+        </>}
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="row end">
+          {sure && <button type="button" className="btn ghost" onClick={() => setSure(false)}>Back</button>}
+          <button type="submit" className="btn primary" disabled={busy}>{busy ? "Creating…" : sure ? "Yes, create account" : "Create account"}</button>
         </div>
       </form>
-    </dialog>
+    </Dialog>
   );
 }

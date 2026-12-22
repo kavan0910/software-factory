@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useLive, usd } from "../api";
-import { Icon, Plate, Skeleton } from "../ui";
+import { Failed, More, PageHead, Plate, Result, Seg, Skeleton } from "../ui";
 
 type Run = {
   run_id: string; suite: string; stage: string; scripted: boolean; winner: string; figure: string;
@@ -9,93 +9,59 @@ type Run = {
 type Data = { runs: Run[]; cases: { key: string; title: string; oracle: string[]; base: string }[] };
 
 export function Benchmarks({ version }: { version?: string }) {
-  const { data, error } = useLive<Data>("/api/benchmarks", version);
+  const { data, error, reload } = useLive<Data>("/api/benchmarks", version);
   const [sel, setSel] = useState<string | null>(null);
-  if (error) return <div className="empty" role="alert"><h2>The console can't read the benchmarks</h2><p>{error}</p></div>;
-  if (!data) return <div className="card"><Skeleton lines={6} /></div>;
+  if (error && !data) return <><PageHead title="Benchmarks" /><Failed what="the benchmarks" error={error} retry={reload} /></>;
+  if (!data) return <><PageHead title="Benchmarks" /><div className="card" aria-busy="true"><Skeleton lines={6} /></div></>;
   const latest = new Map<string, Run>();
   for (const r of data.runs) if (!latest.has(r.suite)) latest.set(r.suite, r);
   const ORDER = ["clarify", "spec", "plan", "implement", "review"];
   const suites = [...latest.values()].sort((a, b) => ORDER.indexOf(a.stage) - ORDER.indexOf(b.stage));
-  const scripted = suites.some((r) => r.scripted);
   const run = suites.find((r) => r.run_id === sel) ?? suites.find((r) => r.stage === "implement") ?? suites[0];
   const variants = run ? Object.entries(run.summary).sort((a, b) => b[1].quality - a[1].quality || a[1].cost_per_case_usd - b[1].cost_per_case_usd) : [];
-
   return (
     <>
-      <section className="head">
-        <div>
-          <p className="page">Benchmarks</p>
-          <h1>{suites.length === 0 ? "No benchmark has run yet" : `${suites.length} ${suites.length === 1 ? "stage" : "stages"} benchmarked against ${data.cases.length} past ${data.cases.length === 1 ? "ticket" : "tickets"}`}</h1>
-          <p className="lede">Past tickets replayed against variants of the factory, from the commit before each merge, graded by the tests people accepted.</p>
-        </div>
-      </section>
-      {suites.length === 0 ? (
-        <div className="grid">
-          <div className="empty span-8">
+      <PageHead title="Benchmarks" sub="Past tickets, replayed against variants of the factory" />
+      <div className="stack">
+        {!run ? (
+          <section className="empty">
             <h2>Run the first suite</h2>
-            <p>A suite replays the cases on the right against each variant (a model, a skill switched off) and plots quality against cost per case.</p>
-            <pre className="block code" style={{ width: "100%" }}>factory bench run implement-models</pre>
-          </div>
-          <Cases data={data} />
-        </div>
-      ) : (
-        <div className="grid">
-          <section className="card span-8">
-            <div className="tabs" role="tablist" aria-label="Stage">
-              {suites.map((r) => <button key={r.run_id} role="tab" aria-selected={r === run} onClick={() => setSel(r.run_id)}>{r.stage}</button>)}
-            </div>
-            {run && (
-              <>
-                <h2>{run.suite}</h2>
-                <div className="table-wrap" style={{ marginBottom: 16 }}>
-                  <table>
-                    <thead><tr><th>Variant</th><th className="num">Quality</th><th className="num">Cost per case</th><th className="num">Cases</th></tr></thead>
-                    <tbody>{variants.map(([v, s]) => (
-                      <tr key={v}>
-                        <td>{v}{v === run.winner && <span className="chip pass" style={{ marginLeft: 8 }}><Icon name="check" size={13} />winner</span>}</td>
-                        <td className="num">{s.quality.toFixed(2)}</td><td className="num">{usd(s.cost_per_case_usd, 3)}</td><td className="num">{s.cases}</td>
-                      </tr>
-                    ))}</tbody>
-                  </table>
-                </div>
-                {run.scripted ? (
-                  <details className="more">
-                    <summary>Show the quality and cost plot</summary>
-                    <Figure html={run.figure} />
-                  </details>
-                ) : <Figure html={run.figure} />}
-              </>
-            )}
+            <p>It replays {data.cases.length || "your"} past {data.cases.length === 1 ? "ticket" : "tickets"} against each variant (another model, a skill switched off) and compares quality with cost per case.</p>
+            <pre className="block" tabIndex={0} aria-label="Command">factory bench run implement-models</pre>
           </section>
-          <div className="span-4 stack" style={{ alignContent: "start" }}>
-            <section className="card">
-              <h2>Winner per stage</h2>
-              <ul className="feed wide">
-                {suites.map((r) => <li key={r.run_id}><span className="t">{r.stage}</span><span>{r.winner}</span></li>)}
+        ) : (
+          <section className="card">
+            {suites.length > 1 && <Seg label="Stage" value={run.run_id} onChange={setSel} options={suites.map((r) => ({ id: r.run_id, label: r.stage[0].toUpperCase() + r.stage.slice(1), name: `${r.stage}: ${r.winner} wins` }))} />}
+            <h2 className="bench-h">{run.winner} wins</h2>
+            <p className="faint">{run.suite}</p>
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>Variant</th><th className="num">Quality</th><th className="num">Cost per case</th><th className="num">Cases</th></tr></thead>
+                <tbody>{variants.map(([v, s]) => (
+                  <tr key={v}>
+                    <td><span className="row">{v}{v === run.winner && <Result ok>Winner</Result>}</span></td>
+                    <td className="num">{s.quality.toFixed(2)}</td><td className="num">{usd(s.cost_per_case_usd, 3)}</td><td className="num">{s.cases}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+            {run.scripted && <p className="muted">These runs used the scripted model, so they compare cost only and <code>factory bench promote</code> refuses them.</p>}
+            <More label="Quality against cost, plotted" open={!run.scripted}><Figure html={run.figure} /></More>
+          </section>
+        )}
+        <section className="card">
+          <More label={`Cases, ${data.cases.length}`} open={!run}>
+            {data.cases.length === 0 ? <p className="muted">None yet. A merged ticket becomes a case with <code>factory bench case KEY</code>.</p> : (
+              <ul className="rows">
+                {data.cases.map((c) => (
+                  <li key={c.key} className="rowline" title={`Replayed from commit ${c.base}, graded by ${c.oracle.join(", ")}`}><Plate k={c.key} /><span className="main"><b>{c.title}</b><span>Graded by <code>{c.oracle.join(", ")}</code>, from <code>{c.base}</code></span></span></li>
+                ))}
               </ul>
-              {scripted && <p className="note">Scripted model: these runs measure cost only, so <code>factory bench promote</code> refuses them. Real model calls give real winners.</p>}
-            </section>
-            <Cases data={data} card />
-          </div>
-        </div>
-      )}
+            )}
+          </More>
+        </section>
+      </div>
     </>
-  );
-}
-
-function Cases({ data, card }: { data: Data; card?: boolean }) {
-  return (
-    <section className={`card ${card ? "" : "span-4"}`}>
-      <h2>Cases</h2>
-      {data.cases.length === 0 ? <p className="muted" style={{ margin: 0 }}>None yet. A merged ticket becomes a case with <code>factory bench case KEY</code>.</p> : (
-        <ul className="feed wide">
-          {data.cases.map((c) => (
-            <li key={c.key}><span><Plate k={c.key} tone="done" /></span><span>{c.title}<span className="why">from commit <span className="mono">{c.base}</span>; graded by {c.oracle.join(", ")}</span></span></li>
-          ))}
-        </ul>
-      )}
-    </section>
   );
 }
 

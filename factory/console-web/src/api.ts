@@ -58,7 +58,15 @@ function message(body: { detail?: unknown; error?: string }): string {
   return body.error ?? "";
 }
 
-export const get = <T,>(path: string) => request<T>(path);
+/** Reads try again quietly when the server stumbles (parallel reads now and then trip its one database connection). */
+export async function get<T>(path: string): Promise<T> {
+  for (let tries = 0; ; tries++) {
+    try { return await request<T>(path); } catch (e) {
+      if (tries >= 2 || !/^Error: 50\d /.test(String(e))) throw e;
+      await new Promise((r) => setTimeout(r, 200 * (tries + 1)));
+    }
+  }
+}
 
 /** Writes carry X-Factory: 1 so another site in the browser can't trigger them (the server checks it). */
 export const post = <T,>(path: string, body?: unknown) =>
