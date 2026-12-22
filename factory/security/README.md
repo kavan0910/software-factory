@@ -13,11 +13,11 @@ A campaign:
 1. **Builds the target** (plus an unplanted control build when a plant is used).
 2. **Starts it** read-only, with no capabilities, on an internal Docker network with no route to the internet.
 3. **Maps the API** from its OpenAPI document. The recon agent writes hypotheses, and the exploit agent picks the operations to probe; code drops anything the scope forbids.
-4. **Probes** access control as a second user, and records every confirmed step as a re-runnable script under `runs.nosync/redteam/<campaign>/`.
+4. **Proves** each candidate operation with a declarative proof (`swfactory/redteam/steps.py`, built by `generate.py`): the victim makes an object, the attacker reaches it, and the control is the attacker doing the same to their own object. Attack and control run as two independent sessions from nothing. Every request goes through the probe guard, so the scope is enforced by code, not by asking a model. One proof per operation; proofs on the same route become one finding. The proofs and every re-run are kept in `runs.nosync/redteam/<campaign>/proofs-<route>.json`.
 5. **Re-verifies:** replays the chain on a fresh container (it must work) and on the control build (it must fail).
 6. **Triage and filing:** the triage agent writes severity, impact, CWE and fix, and the bug is filed in the tracker with a macOS notification. A campaign with a plant is an exercise: its bug is not assigned to the Factory Bot. A real finding is assigned, so it enters the line.
 
-- `factory redteam verify N` replays finding N against today's code. A chain that fails marks the finding fixed; one that works again after a fix is a regression.
+- `factory redteam verify N` re-runs finding N's proofs against today's code. Three outcomes: every proof **blocked** marks it fixed; any proof **reproduced** means it is still there (a regression if it had been fixed); anything else is **inconclusive** (setup or the control failed, the target broke) and leaves the status alone, so a broken retest is never read as a fix. A finding recorded before proofs existed replays its old `chain.py`, and a failed replay is inconclusive for the same reason.
 - `factory redteam status` shows time to first compromise, open criticals, mean time to fix and regressions caught.
 
 The toolbox has only the HTTP probes so far. semgrep, trivy, gitleaks, nuclei and ZAP are not in it yet.

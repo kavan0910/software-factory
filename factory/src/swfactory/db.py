@@ -436,10 +436,18 @@ def _m4_projects(con: sqlite3.Connection) -> None:
     projects_migrate(con)
 
 
+def _m5_security_proofs(con: sqlite3.Connection) -> None:
+    """Security Lab: the proof documents behind each red-team finding, so a retest re-runs exactly what proved it."""
+    cols = {r[1] for r in con.execute("PRAGMA table_info(redteam_findings)")}
+    if "proofs_json" not in cols:
+        con.execute("ALTER TABLE redteam_findings ADD COLUMN proofs_json TEXT")
+
+
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     2: _m2_lesson_approval,
     3: _m3_knowledge_base,
     4: _m4_projects,
+    5: _m5_security_proofs,
 }
 
 

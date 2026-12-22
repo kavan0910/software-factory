@@ -159,28 +159,26 @@ def test_phase7_done_when_planted_idor_is_found_chained_verified_and_filed(line,
     assert f["severity"] == "critical" and f["verified"] and f["control_clean"] and f["ticket"]
     issue = line.tracker.get_issue(f["ticket"])
     assert issue.issue_type == "Bug" and issue.priority == "critical" and issue.title.startswith("[Critical]")
-    assert (
-        "EXERCISE" in issue.description and "Kill chain" in issue.description and "Suggested fix" in issue.description
-    )
+    assert "EXERCISE" in issue.description and "Proven operations" in issue.description
+    assert "Suggested fix" in issue.description
     assert issue.assignee is None  # a planted exercise is filed, not fed to the line (the real code is fine)
     out = line.f.path(line.f.spec.paths.runs) / "redteam" / res["campaign"]
-    for name in (
-        "chain.py",
-        "step-1-signup.py",
-        "step-2-enumerate.py",
-        "step-3-read.py",
-        "step-4-write.py",
-        "attack.json",
-        "recon.json",
-        "verify.txt",
-        "summary.json",
-    ):
+    for name in ("recon.json", "summary.json", "scope.json"):
         assert (out / name).exists(), name
-    attack = json.loads((out / "attack.json").read_text())
-    impacts = {p["op"]: p["impact"] for p in attack["confirmed"]}
-    assert impacts == {"GET /api/tasks/{task_id}": "read", "PATCH /api/tasks/{task_id}": "write"}
-    assert any(p["op"] == "GET /api/projects/{project_id}" and not p["confirmed"] for p in attack["probes"])
-    assert not any(p["method"] == "DELETE" for p in attack["probes"])  # out of scope: never sent
+    [verify] = out.glob("verify-*.txt")
+    assert "fresh target reproduced" in verify.read_text() and "unplanted build blocked" in verify.read_text()
+    # one finding for the route, carrying both proven operations: reading and changing the victim's task
+    assert f["route"] == "/api/tasks/{task_id}"
+    assert f["ops"] == ["GET /api/tasks/{task_id}", "PATCH /api/tasks/{task_id}"]
+    proofs = json.loads(line.con.execute("SELECT proofs_json FROM redteam_findings").fetchone()[0])
+    assert {p["op"] for p in proofs} == set(f["ops"]) and all(p["class"] == "access-control" for p in proofs)
+    [kept] = out.glob("proofs-*.json")  # each proof is kept beside its run, with how every re-run went
+    assert [e["fresh"]["outcome"] for e in json.loads(kept.read_text())] == ["reproduced", "reproduced"]
+    # a shape phase 1 cannot prove is skipped and recorded, never guessed
+    tried = {
+        json.loads(r[0])["op"] for r in line.con.execute("SELECT detail FROM events WHERE kind = 'redteam_op_skipped'")
+    }
+    assert "POST /api/projects/{project_id}/tasks" in tried
     assert line.notes and "Red team: critical" in line.notes[-1][0]
     m = rt.metrics(line.con)
     assert m["open_criticals"] == 1 and m["time_to_first_compromise_s"] is not None and m["campaigns"] == 1
@@ -195,14 +193,17 @@ def test_a_clean_target_yields_nothing_to_file(line, targets):
     assert line.con.execute("SELECT status FROM redteam_campaigns").fetchone()[0] == "done"
 
 
-def test_the_recorded_chain_replays_on_its_own(line, targets, tmp_path):
-    staging = rt.LocalStaging(targets["planted"], control=targets["clean"])
-    res = campaign(line, staging, file=False)
-    out = res["out"]
-    ok, log = staging.replay(__import__("pathlib").Path(out), "chain.py")
-    assert ok and "kill chain reproduced" in log
-    ok, log = staging.replay(__import__("pathlib").Path(out), "chain.py", control=True)
-    assert not ok  # on the fixed build the chain fails at the read step
+def test_the_stored_proofs_replay_on_their_own(line, targets):
+    """What proved a finding is kept with it and re-runs from nothing: it reproduces on the planted build and is
+    blocked on the fixed one, with no help from the campaign that found it."""
+    from swfactory.redteam import steps
+
+    res = campaign(line, rt.LocalStaging(targets["planted"], control=targets["clean"]), file=False)
+    scope = json.loads((__import__("pathlib").Path(res["out"]) / "scope.json").read_text())
+    proofs = json.loads(line.con.execute("SELECT proofs_json FROM redteam_findings").fetchone()[0])
+    for url, want in ((targets["planted"], "reproduced"), (targets["clean"], "blocked")):
+        with httpx.Client(base_url=url, timeout=10) as c:
+            assert {steps.run_proof(probes.Guard(c, scope), scope, p)["outcome"] for p in proofs} == {want}
 
 
 def test_a_real_finding_enters_the_line(line, targets):

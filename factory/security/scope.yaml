@@ -4,7 +4,9 @@
 repo: pilot-tasktracker
 target_pattern: "^http://app:8000$"      # the staging service on the campaign's internal network, nothing else
 openapi: /openapi.json                    # the pilot serves its API under /api
-allowed_methods: [GET, POST, PATCH]       # no DELETE/PUT: probes never destroy data, even their own
+# PUT is allowed because a proof replaces an object it created itself. DELETE and logout stay out until phase 2
+# gives them a proof shape that can observe the result; the guard allows only what a proof actually needs.
+allowed_methods: [GET, POST, PATCH, PUT]
 forbidden_paths: ["/api/auth/logout"]
 max_requests: 400                         # per phase
 max_rps: 20
@@ -29,3 +31,16 @@ attacker_signup: {path: /api/auth/register, token: access_token,
 victim_setup:
   - {path: /api/projects, body: {name: "Private"}, capture: project_id}
   - {path: "/api/projects/{project_id}/tasks", body: {title: "Secret plan", description: "private"}, capture: task_id}
+
+# Security Lab (proofs as data, redteam/steps.py). Every proof makes its own accounts through `signup` ({who} is the
+# person: victim, attacker; {run} is unique per proof) and its own objects through `actions`. An action that saves an
+# id (task_id) is how a proof makes that kind of object; one that needs another id first (a task lives in a project)
+# has that action run before it, by the same person. A proof's secret goes in `secret_field`.
+signup:
+  path: /api/auth/register
+  token: access_token
+  body: {email: "{who}-{run}@example.com", name: "Red team {who}", password: "rt-pass-{run}"}
+actions:
+  project: {method: POST, path: /api/projects, body: {name: "Red team {run}"}, save: {project_id: id}}
+  task: {method: POST, path: "/api/projects/{project_id}/tasks", body: {title: "Red team task"}, save: {task_id: id}}
+secret_field: description
