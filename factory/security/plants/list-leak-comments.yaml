@@ -1,0 +1,13 @@
+# A deliberately planted vulnerability for red-team exercises. Applied only to the throwaway staging copy of the
+# pilot, never to the pilot repository. It removes the task-membership check from listing a task's comments
+# (GET /api/tasks/{task_id}/comments), so any signed-in user can read the comments on anyone's task (CWE-639,
+# broken object-level authorization on a list). The list-leak proof catches it: the victim leaves a comment holding
+# a secret on their own task, the attacker lists that task's comments, and the secret is in the answer.
+name: list-leak-comments
+repo: pilot-tasktracker
+cwe: CWE-639
+edits:
+- path: backend/app/services/comments.py
+  action: replace
+  find: "        self.task_service.require_task(task_id, user)\n        return self.comments.list_for_task(task_id, params.offset, params.page_size)"
+  content: "        # PLANTED for a red-team exercise: the task-membership check is gone, so anyone can list a task's comments\n        return self.comments.list_for_task(task_id, params.offset, params.page_size)"
