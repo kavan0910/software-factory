@@ -88,6 +88,23 @@ class PatternBreak(Out):
     measured_by: str
 
 
+class DecisionAnswer(Out):
+    """What the plan does about one of the project's `decisions` it touches."""
+
+    decision: int = Field(description="The decision's id")
+    answer: Literal["follow", "move"] = Field(
+        description="follow: build on the design as it is. move: change it to the decision's goal in this ticket."
+    )
+    why: str = Field(default="", max_length=600)
+
+
+class ApiBreak(Out):
+    """A route this change removes or narrows on purpose, although something may call it. A person approves it."""
+
+    route: str = Field(max_length=300, description="METHOD /full/path, as `system_map` lists it")
+    why: str = Field(max_length=600)
+
+
 class Plan(Out):
     """Lead, plan stage (plan.json)."""
 
@@ -98,6 +115,8 @@ class Plan(Out):
     pattern_breaks: list[PatternBreak] = []
     flag: str = Field(default="", max_length=60, description="The feature flag this ships behind, if any.")
     risks: list[str] = Field(default=[], max_length=5)
+    decisions: list[DecisionAnswer] = Field(default=[], max_length=20, description="One per decision the plan touches")
+    breaks: list[ApiBreak] = Field(default=[], max_length=20, description="Intended breaking changes; usually none")
 
 
 class Edit(Out):

@@ -129,4 +129,8 @@ def plan_md(plan: dict) -> str:
         lines.append(f"- Risk: {r}")
     for b in plan.get("pattern_breaks", []):
         lines.append(f"- Pattern break: {json.dumps(b)}")
+    for d in plan.get("decisions", []):
+        lines.append(f"- Decision {d['decision']}: {d['answer']}. {d['why']}")
+    for b in plan.get("breaks", []):
+        lines.append(f"- Breaks {b['route']} on purpose: {b['why']}")
     return "\n".join(lines) + "\n"

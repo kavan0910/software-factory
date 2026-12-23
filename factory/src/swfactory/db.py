@@ -508,6 +508,13 @@ def _m11_flags(con: sqlite3.Connection) -> None:
     flags_migrate(con)
 
 
+def _m12_system_map(con: sqlite3.Connection) -> None:
+    """The system map and the decision records (knowledge/store.py)."""
+    from .knowledge.store import migrate as map_migrate
+
+    map_migrate(con)
+
+
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     2: _m2_lesson_approval,
     3: _m3_knowledge_base,
@@ -519,6 +526,7 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     9: _m9_ticket_indexes,
     10: _m10_knowledge_projects,
     11: _m11_flags,
+    12: _m12_system_map,
 }
 
 
