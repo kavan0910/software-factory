@@ -119,7 +119,8 @@ def check(line, t, ctx) -> Check | None:
     old, new = detect.scan(source.Source(ctx.path, base)), detect.scan(source.Source(ctx.path, tree))
     scope = Scope(con, t.project, t.repo)
     routes, others = served(old), [n for n in scope.names if n != t.repo]
-    if not routes and not (others and (old.gaps or old.declared.get("serves"))):
+    needed = any(n in scope.map.repos and scope.map.depends(n, t.repo) for n in others)  # a library has no routes
+    if not routes and not needed and not (others and (old.gaps or old.declared.get("serves"))):
         return None  # it serves nobody
     me = Repo(t.repo, base, "", None, about(old), routes, new.calls, set())
     scope.map.repos[t.repo] = me
@@ -182,9 +183,11 @@ def check(line, t, ctx) -> Check | None:
                     "output_tail": f"It passes with this repo as it was, and fails with this change:\n{r['tail']}",
                 }
             )
-    said = _line(uses, broken, excused, holds, gaps, new, ran)
+    elsewhere = sum(scope.map.repos[n].about.get("unread_calls_total", 0) for n in others if n in scope.map.repos)
+    said = _line(uses, broken, excused, holds, gaps, new, ran, elsewhere)
     failed = evidence or any(r["result"] == "fail" for r in ran)
-    status = "fail" if failed else "advice" if holds else "not checked" if gaps else "pass"
+    unsure = gaps or any(r["result"] == "not run" for r in ran)
+    status = "fail" if failed else "advice" if holds else "not checked" if unsure else "pass"
     data = {
         "routes": len(routes),
         "callers": _names(uses, scope),
@@ -200,7 +203,11 @@ def _gaps(scope: Scope, old: detect.Facts, new: detect.Facts, others: list[str])
     """Why "nothing breaks" would be too much to say. No repo names: this is for the pull request too."""
     unread = sum(1 for n in others if n not in scope.map.repos or not scope.map.repos[n].sha)
     langs = sorted({x for n in others if n in scope.map.repos for x in scope.map.repos[n].cannot_call})
+    known = [r for n in others if (r := scope.map.repos.get(n)) and r.sha]
+    stale, part = sum(1 for r in known if r.error), sum(1 for r in known if r.about.get("notes"))
     out = [f"{unread} other {'repo' if unread == 1 else 'repos'} of this project not read yet"] if unread else []
+    out += [f"{stale} other {'repo' if stale == 1 else 'repos'} could not be read again lately"] if stale else []
+    out += [f"{part} other {'repo was' if part == 1 else 'repos were'} read only in part"] if part else []
     out += [f"routes served with {', '.join(old.gaps)} are not read"] if old.gaps else []
     out += [f"callers written in {', '.join(langs)} are not read"] if langs else []
     out += [f"{len(new.unread_files)} code files could not be read"] if new.unread_files else []
@@ -208,7 +215,7 @@ def _gaps(scope: Scope, old: detect.Facts, new: detect.Facts, others: list[str])
     return out
 
 
-def _line(uses, broken, excused, holds, gaps, new, ran) -> str:
+def _line(uses, broken, excused, holds, gaps, new, ran, elsewhere) -> str:
     n = len({(u.caller, u.call.file, u.call.line) for u in uses})
     parts = []
     if broken:
@@ -220,9 +227,14 @@ def _line(uses, broken, excused, holds, gaps, new, ran) -> str:
     if holds:
         parts.append("a person has to decide")
     if new.unread_calls:
-        parts.append(f"{len(new.unread_calls)} calls in this repo have an address nobody can read")
+        parts.append(f"calls in this repo with an address only known when it runs: {len(new.unread_calls)}")
+    if elsewhere:
+        parts.append(f"calls in other repos with an address only known when it runs: {elsewhere}")
     count = Counter(r["result"] for r in ran)
     words = {"pass": "passed", "fail": "failed", "broken before": "already failed before", "not run": "could not run"}
+    if bare := count["no command"]:
+        whom = "caller" if bare == 1 else "callers"
+        parts.append(f"contract not checked for {bare} {whom} without a contract command")
     parts += [f"{count[k]} contract {'check' if count[k] == 1 else 'checks'} {w}" for k, w in words.items() if count[k]]
     return "; ".join([*parts, *gaps])
 
@@ -246,8 +258,9 @@ def _contracts(line, t, ctx, scope: Scope, uses: list[Use], base: str, tree: str
             out.append({"caller": name, "result": "not run"})
             continue
         if profile is None or not profile.commands.contract:
+            out.append({"caller": name, "result": "no command"})
             continue
-        if len(out) >= MAX_CONTRACTS:
+        if sum("cmd" in r for r in out) >= MAX_CONTRACTS:
             out.append({"caller": name, "result": "not run"})
             continue
         try:

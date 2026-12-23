@@ -24,7 +24,8 @@ from .. import db, projects
 from .detect import line_of_text
 
 STATUSES = ("proposed", "active", "superseded", "retired")
-MAX_OPEN_PROPOSALS = 50  # per project: an agent in a loop must not bury the ones people wrote
+MCP = "an agent, over MCP"  # who proposed it, when no person did
+MAX_OPEN_PROPOSALS = 20  # by agents, per project: one in a loop must not bury the ones people wrote, nor stop people
 
 
 class DecisionError(ValueError):
@@ -111,9 +112,9 @@ def propose(
         raise DecisionError("30 paths at most: use a pattern such as src/auth/**")
     if supersedes is not None and get(con, project, supersedes, now)["status"] != "active":
         raise DecisionError("only an active decision can be superseded")
-    waiting = "SELECT COUNT(*) FROM decisions WHERE project = ? AND status = 'proposed'"
-    if (n := con.execute(waiting, (project,)).fetchone()[0]) >= MAX_OPEN_PROPOSALS:
-        raise DecisionError(f"{n} proposals are already waiting for a person in this project", 409)
+    waiting = "SELECT COUNT(*) FROM decisions WHERE project = ? AND status = 'proposed' AND proposed_by = ?"
+    if by == MCP and (n := con.execute(waiting, (project, MCP)).fetchone()[0]) >= MAX_OPEN_PROPOSALS:
+        raise DecisionError(f"{n} proposals by agents are already waiting for a person in this project", 409)
     cur = con.execute(
         "INSERT INTO decisions (project, repo, title, context, temporary, target, review_by, review_when, paths_json,"
         " supersedes, proposed_by, proposed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",

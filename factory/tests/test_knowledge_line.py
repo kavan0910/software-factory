@@ -382,7 +382,10 @@ def test_a_route_another_repo_calls_cannot_be_removed(world):
     [e] = second.inputs["failing_evidence"]
     assert "GET /api/tasks/{task_id} is gone" in e["output_tail"] and "web-app (src/api.ts:1)" in e["output_tail"]
     assert line.state(key) == "awaiting-review"
-    assert "| known callers | pass: no break found for the 2 known calls to its routes |" in pr_of(line)
+    assert (
+        "| known callers | pass: no break found for the 2 known calls to its routes; calls in other repos with an"
+        " address only known when it runs: 1; contract not checked for 1 caller without a contract command |"
+    ) in pr_of(line)
     assert "web-app" not in pr_of(line)  # the repo is in two projects, and its pull request is read by both
 
 
@@ -509,6 +512,69 @@ def test_a_contract_that_fails_on_a_break_the_plan_declared_is_a_question(world)
     key = drive(line)
     assert line.state(key) == "escalated"
     assert any("contract check of web-app fails with this change" in c for c in line.bot_comments(key))
+
+
+def test_a_contract_that_cannot_run_is_not_a_pass(world):
+    broken = {**web_with_contract(), ".factory/profile.yaml": CONTRACT.replace("install: {}", "install: {x: 'false'}")}
+    line = world({("dev", "implement"): [dev(SUB)]}, web=broken)
+    drive(line)
+    assert "| known callers | not checked: " in pr_of(line) and "1 contract check could not run" in pr_of(line)
+
+
+def test_a_library_without_routes_is_checked_by_the_contract_of_a_repo_that_depends_on_it(world):
+    web = web_with_contract(**{".factory/system.yaml": "depends_on: [pilot-tasktracker]\n", "src/api.ts": "\n"})
+    line = world({("dev", "implement"): [DROP_ADD, {"edits": []}]}, web=web, known=False)
+    change(line.origin, {"service/main.py": None})
+    SM.tick(line.orch)
+    drive(line)
+    second = [c for c in line.harness.calls if c.role == "dev"][1]
+    assert any(e["check"] == "contract of web-app" for e in second.inputs["failing_evidence"])
+
+
+def test_a_caller_that_can_no_longer_be_read_is_not_a_pass(world):
+    line = world({("dev", "implement"): [dev(SUB)]})
+    line.con.execute("UPDATE map_repos SET error = 'gone', checked_at = ? WHERE repo = 'web-app'", (line.clock(),))
+    drive(line)
+    assert "| known callers | not checked: " in pr_of(line) and "could not be read again lately" in pr_of(line)
+
+
+def test_a_sandbox_that_replaces_the_worktrees_git_folder_runs_nothing_on_the_host(world, tmp_path):
+    from swfactory.knowledge import source
+
+    line = world({("dev", "implement"): [dev(SUB)]}, hold=("implement",))
+    line.workspace.checkout("EVIL-1", str(line.origin), "main")
+    path, marker = line.workspace.worktree("EVIL-1"), tmp_path / "ran"
+    (path / ".git").unlink()
+    subprocess.run(["git", "init", "-q", str(path)], check=True)
+    subprocess.run(["git", "-C", str(path), "config", "filter.x.clean", f"touch {marker}; cat"], check=True)
+    subprocess.run(["git", "-C", str(path), "config", "filter.x.smudge", f"touch {marker}; cat"], check=True)
+    (path / ".gitattributes").write_text("* filter=x\n")
+    (path / "calc/__init__.py").write_text("def add(a, b): ...\n")
+    source.git(path, "add", "-A")
+    tree = source.git(path, "write-tree").decode().strip()
+    source.export(path, tree, tmp_path / "out" / "branch")
+    assert (tmp_path / "out/branch/calc/__init__.py").exists() and not marker.exists()
+
+
+def test_what_belonged_to_a_removed_repo_or_project_is_gone(world):
+    line = world()
+    decide(line)
+    del line.f.spec.repos["web-app"]
+    SM.tick(line.orch)
+    assert not line.con.execute("SELECT 1 FROM map_facts WHERE repo = 'web-app'").fetchall()
+    assert "web-app" not in [c["repo"] for c in SM.Scope(line.con, "tasks").view()["components"]]
+    projects.delete_project(line.con, "tasks")
+    assert not line.con.execute("SELECT 1 FROM decisions").fetchall()
+
+
+def test_an_agent_that_proposes_without_end_does_not_stop_people(world):
+    line = world(known=False)
+    say = {"title": "One more", "context": "Something the code does.", "now": line.clock()}
+    for _ in range(D.MAX_OPEN_PROPOSALS):
+        D.propose(line.con, "tasks", by=D.MCP, **say)
+    with pytest.raises(D.DecisionError):
+        D.propose(line.con, "tasks", by=D.MCP, **say)
+    assert D.propose(line.con, "tasks", by="dana", **say)["status"] == "proposed"
 
 
 def test_the_contract_of_a_repo_outside_the_project_is_not_run(world):

@@ -126,7 +126,7 @@ def build_server(root: str | Path, project: str) -> MCPServer:
         return answer(
             lambda: decisions.propose(
                 con, project, title=title, context=context, repo=repo, paths=paths, temporary=temporary, target=target,
-                review_by=review_by, review_when=review_when, by="an agent, over MCP", now=time.time(),
+                review_by=review_by, review_when=review_when, by=decisions.MCP, now=time.time(),
             )
         )  # fmt: skip
 
