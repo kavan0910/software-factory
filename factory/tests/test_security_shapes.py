@@ -77,7 +77,9 @@ def make_target(flaw: str | None) -> FastAPI:
     read with no token at all), 'comment-list' (a task's comment list skips membership), 'member-list' (a project's
     member list skips membership), 'member-add' (adding a member needs only membership, not ownership),
     'member-remove' (removing a member needs only membership), 'comment-author' (a comment's author is taken from the
-    request, not the session). None is the correct build, which guards every route."""
+    request, not the session), 'member-signout' (a member list readable with no token), 'summary-leak' (a task summary
+    skips membership), 'summary-signout' (a task summary readable with no token). None is the correct build, which
+    guards every route."""
     app = FastAPI()
     api = APIRouter(prefix="/api")
     bearer = HTTPBearer(auto_error=False)
@@ -154,13 +156,26 @@ def make_target(flaw: str | None) -> FastAPI:
 
     @api.get("/projects/{project_id}/members")
     def list_members(project_id: int, uid: int | None = Depends(who)):
-        uid = signed_in(uid)
+        if flaw != "member-signout":  # planted: readable with no token at all
+            uid = signed_in(uid)
         p = projects.get(project_id)
         if p is None:
             raise HTTPException(404)
-        if flaw != "member-list" and uid not in p["members"]:  # planted: the membership check is gone
+        if flaw not in ("member-list", "member-signout") and uid not in p["members"]:  # planted: no membership check
             raise HTTPException(404)
         return [{"user": {"id": u, "email": users[u]}, "role": r} for u, r in p["members"].items()]
+
+    @api.get("/projects/{project_id}/tasks/summary")
+    def task_summary(project_id: int, uid: int | None = Depends(who)):
+        if flaw != "summary-signout":  # planted: readable with no token at all
+            uid = signed_in(uid)
+        p = projects.get(project_id)
+        if p is None:
+            raise HTTPException(404)
+        if flaw not in ("summary-leak", "summary-signout") and uid not in p["members"]:  # planted: no membership check
+            raise HTTPException(404)
+        n = len([t for t in tasks.values() if t["project_id"] == project_id])
+        return {"todo": n, "doing": 0, "done": 0, "total": n}
 
     @api.post("/projects/{project_id}/members", status_code=201)
     def add_member(project_id: int, body: Member, uid: int | None = Depends(who)):
@@ -258,7 +273,7 @@ def serve(app: FastAPI) -> str:
 @pytest.fixture(scope="module")
 def urls():
     flaws = (None, "list", "create", "privesc", "signout", "comment-list", "member-list", "member-add",
-             "member-remove", "comment-author")
+             "member-remove", "comment-author", "member-signout", "summary-leak", "summary-signout")
     return {flaw: serve(make_target(flaw)) for flaw in flaws}
 
 
@@ -537,3 +552,31 @@ def test_comment_author_forgery_is_a_forbidden_field_and_the_guarded_build_block
     bad, good = prove(urls["comment-author"], p), prove(urls[None], p)
     assert bad["outcome"] == "reproduced" and bad["control_ok"], bad["reason"]
     assert good["outcome"] == "blocked" and good["control_ok"], good["reason"]
+
+
+SUMMARY = {"method": "GET", "path": "/api/projects/{project_id}/tasks/summary", "params": ["project_id"]}
+
+
+def test_task_summary_leak_is_proven_and_the_guarded_build_blocks_it(urls):
+    # A distinctive task count (victim 3, attacker 1) makes the leaked total unambiguous via a substring.
+    classes = [p["class"] for p in generate.proofs_for(SUMMARY, SCOPE)]
+    assert classes.count("access-control") == 1 and classes.count("signed-out") == 1
+    p = _declared(SUMMARY, "access-control")
+    bad, good = prove(urls["summary-leak"], p), prove(urls[None], p)
+    assert bad["outcome"] == "reproduced" and bad["control_ok"], bad["reason"]
+    assert good["outcome"] == "blocked" and good["control_ok"], good["reason"]
+
+
+def test_task_summary_signed_out_is_proven_and_the_guarded_build_blocks_it(urls):
+    p = _declared(SUMMARY, "signed-out")
+    assert p["cwe"] == "CWE-306" and p["attack"][0]["as"] == "anonymous"
+    bad, good = prove(urls["summary-signout"], p), prove(urls[None], p)
+    assert bad["outcome"] == "reproduced" and bad["control_ok"], bad["reason"]
+    assert good["outcome"] == "blocked" and good["control_ok"], good["reason"]
+
+
+def test_the_member_list_signed_out_proof_reproduces_when_the_list_needs_no_token(urls):
+    # #45 only showed this proof blocking; here it reproduces on a build where the member list needs no sign-in.
+    p = _declared(MEMBERS, "signed-out")
+    bad = prove(urls["member-signout"], p)
+    assert bad["outcome"] == "reproduced" and bad["control_ok"], bad["reason"]
