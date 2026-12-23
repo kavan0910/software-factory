@@ -32,11 +32,13 @@ def test_a_new_flaw_stops_the_change_that_makes_it(build_line, urls):  # noqa: F
     for _ in range(2):
         line.tick()
     got = checks(line, key)
-    assert {(c["op"], c["kind"], c["verdict"]) for c in got[:2]} == {
-        (READ, "changed", "block"),
-        (WRITE, "changed", "block"),
+    # Each reached route gets one check per attack shape. The leak (access by id) blocks the change on both routes;
+    # the signed-out shape passes there (the routes still demand a token), and on the clean re-build every shape does.
+    assert {(c["op"], c["kind"]) for c in got if c["verdict"] == "block"} == {
+        (READ, "changed"),
+        (WRITE, "changed"),
     }
-    assert {c["verdict"] for c in got[2:]} == {"pass"}
+    assert {c["verdict"] for c in got} == {"block", "pass"}
     assert ("verify", "implement") in line.transitions(key) and line.state(key) == "awaiting-review"
     told = [json.dumps(c.inputs) for c in line.harness.calls if (c.role, c.stage) == ("dev", "implement")][1]
     assert "main does not allow that" in told and "{secret}" not in told and "body_contains" not in told
@@ -52,7 +54,8 @@ def test_a_flaw_main_already_has_does_not_stop_the_change(build_line, urls):  # 
     key = drive_to_implement(line)
     for _ in range(2):
         line.tick()
-    assert {c["verdict"] for c in checks(line, key)} == {"advice"} and line.state(key) == "awaiting-review"
+    # The access-by-id leak is advice (main has it too); the signed-out shape passes. Neither blocks the change.
+    assert {c["verdict"] for c in checks(line, key)} == {"advice", "pass"} and line.state(key) == "awaiting-review"
 
 
 def test_a_flaw_on_a_route_main_does_not_have_is_the_changes_own(build_line, urls):  # noqa: F811
@@ -67,8 +70,8 @@ def test_a_flaw_on_a_route_main_does_not_have_is_the_changes_own(build_line, url
     key = drive_to_implement(line)
     for _ in range(2):
         line.tick()
-    first = checks(line, key)[:2]
-    assert {(c["main_outcome"], c["verdict"]) for c in first} == {("inconclusive", "block")}
+    blocks = [c for c in checks(line, key) if c["verdict"] == "block"]
+    assert blocks and {(c["main_outcome"], c["verdict"]) for c in blocks} == {("inconclusive", "block")}
 
 
 def test_staging_that_fails_is_reported_but_holds_nothing_without_a_known_flaw(build_line, urls):  # noqa: F811
