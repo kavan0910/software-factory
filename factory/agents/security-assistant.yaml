@@ -1,6 +1,6 @@
 role: security-assistant
 title: Security Assistant
-model: sonnet
+model: opus
 stages: [security-chat]
 outputs: { security-chat: SecurityAnswer }
 skills: []
