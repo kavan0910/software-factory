@@ -165,12 +165,15 @@ def spec_comment(spec: Spec) -> str:
     return "\n".join(render_spec(spec)) + "\n\nReply /approve to start, or reply with what to change."
 
 
-def plan_comment(plan: Plan, level: str, auto_after_h: float | None = None) -> str:
+def plan_comment(plan: Plan, level: str, auto_after_h: float | None = None, holds: list[str] | None = None) -> str:
     lines = [f"Plan ({plan.size}, {len(plan.subtasks)} steps):"]
     lines += [f"{i}. [{s.owner}] {s.title}" for i, s in enumerate(plan.subtasks[:MAX_PLAN_SUBTASKS], 1)]
     if plan.pattern_breaks:
         lines.append("Pattern breaks: " + "; ".join(f"{b.pattern} ({b.expected_gain})" for b in plan.pattern_breaks))
-    if level == "L2":
+    if holds:  # a person decides, so none of the "starts by itself" endings below may be said
+        lines += ["\nNeeds your decision:", *[f"- {h}" for h in holds]]
+        lines.append("Reply /approve-plan to accept it as it is, or reply with what to change.")
+    elif level == "L2":
         lines.append("\nFor information: work starts now. The pull request is still reviewed by a person.")
     elif auto_after_h is not None:
         lines.append(

@@ -25,7 +25,7 @@ from typing import Any, TypedDict
 
 import httpx
 
-from . import alerts, brevity, clarify, db, projects, rag, retry, scoring, security_view, trust
+from . import alerts, brevity, clarify, db, extras, projects, rag, retry, scoring, security_view, trust
 from . import artifacts as A
 from . import hooks as H
 from .build import BuildHandlers
@@ -107,6 +107,9 @@ class TicketFlags(TypedDict, total=False):
     needs_sensitive: list[str]
     plan_feedback: str | None
     plan_gate: str
+    plan_holds: list[str]  # why a person must approve this plan (extras.py)
+    check_holds: list[str]  # what a check asked a person to decide, waiting on them
+    accepted_holds: list[str]  # decided: the same finding does not stop this ticket again
     plan_level: str
     plan_revisions: int
     plan_trusted: str
@@ -824,6 +827,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         if notes:  # live steering: an operator's note reaches the agent's next turn (never the tracker)
             inputs = {**inputs, "operator_notes": [f"{n['by']}: {n['note']}" for n in notes]}
         inputs = self.with_knowledge(t, role, stage, inputs)
+        inputs = extras.context(self, t, role, stage, inputs)
         comments = A.unread(self.con, t.key, role, stage)
         if comments:  # comments on this agent's artifacts (R6.5), typed and anchored to a line
             inputs = {**inputs, "artifact_comments": comments}
@@ -1387,12 +1391,19 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
             trust.demote(self.con, t.creator, t.repo, "plan touches a sensitive path", self.clock(), self.f.spec.trust)
             level = trust.get(self.con, t.creator, t.repo, self.f.spec.trust, self.clock())["level"]
         kind, hours = trust.gate(level, plan, self.f.spec.trust)
+        holds = extras.plan_holds(self, t, plan)
+        if holds:  # a person reads this plan, whatever trust or the lane would have allowed
+            kind, hours = "wait", None
         version = flags.get("plan_version", 0) + 1
         self.con.execute("UPDATE tickets SET plan_json = ? WHERE key = ?", (plan.model_dump_json(), t.key))
-        self.set_flags(t, plan_version=version, plan_feedback=None, plan_gate=kind, plan_level=level)
+        self.set_flags(
+            t, plan_version=version, plan_feedback=None, plan_gate=kind, plan_level=level, plan_holds=holds or None
+        )
         A.save(self.con, t.key, "plan", A.plan_md(plan.model_dump()), self.clock())
         self.post(
-            self.ticket(t.key), f"plan:{version}", brevity.plan_comment(plan, level, hours if kind == "veto" else None)
+            self.ticket(t.key),
+            f"plan:{version}",
+            brevity.plan_comment(plan, level, hours if kind == "veto" else None, holds),
         )
         self.transition(self.ticket(t.key), "awaiting-plan-approval", "plan_posted", why=f"plan v{version}, {level}")
         if kind == "info":
@@ -1405,11 +1416,11 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
             self.set_flags(t, plan_feedback=fb, plan_revisions=t.flags.get("plan_revisions", 0) + 1)
             return self.transition(self.ticket(t.key), "plan", "plan_feedback", why="plan artifact comments")
         replies = self.replies(t)
-        if not replies and t.flags.get("preapproved"):
+        if not replies and t.flags.get("preapproved") and not t.flags.get("plan_holds"):
             return self.approve_plan(t, by=t.flags["preapproved"], record_trust=False)
         for c in replies:
             if brevity.command(c.body) == "approve-plan" and self.approval_ok(t, c, "approve-plan"):
-                return self.approve_plan(t, by=c.author)
+                return self.approve_plan(t, by=c.author, person=True)
         feedback = "\n".join(brevity.strip_commands(c.body) for c in replies).strip()
         if feedback:
             self.set_flags(t, plan_feedback=feedback, plan_revisions=t.flags.get("plan_revisions", 0) + 1)
@@ -1420,7 +1431,9 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
             return None
         return self.wait_timers(t)
 
-    def approve_plan(self, t: Ticket, by: str, record_trust: bool = True) -> None:
+    def approve_plan(self, t: Ticket, by: str, record_trust: bool = True, person: bool = False) -> None:
+        if not person and t.flags.get("plan_holds"):  # the one place every automatic approval passes through
+            return self.wait_timers(t)
         if not record_trust:  # no person saw this plan (a mission child): it is not trust evidence
             return self.transition(t, "implement", "plan_approved", why=f"plan approved by {by}")
         if by.startswith(("L1", "L2")):  # approved by earned trust, not by a person: a review rework demotes (LRN-3)
@@ -1456,7 +1469,8 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         with contextlib.suppress(HookBlocked):  # a hook may hold the move; the block is recorded and shown
             origin = t.flags.get("blocked_from")
             if t.state == "escalated" and here and origin in ("plan", "implement", "verify"):
-                self.set_flags(t, rework=0)
+                accepted = sorted({*t.flags.get("accepted_holds", []), *t.flags.get("check_holds", [])})
+                self.set_flags(t, rework=0, accepted_holds=accepted or None, check_holds=None)
                 self.transition(self.ticket(key), origin, "operator_resumed_here", why=f"operator resumed at {origin}")
             elif t.state == "escalated":
                 self.transition(t, "clarify", "operator_resumed", why="operator resumed")
