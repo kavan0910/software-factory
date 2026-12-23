@@ -232,6 +232,7 @@ type Outcome = {
   autonomy_ratio: number | null; shelf_life: { merged: number; still_unchanged: number; median_days_until_changed: number | null };
   incidents: { opened: number; resolved: number; open: number; mttr_h: number | null; time_to_mitigate_h: number | null };
   releases: Record<string, number>; signal_to_release_h: number | null;
+  flags?: { name: string; status: string; percent: number }[];
   by_stage: Breakdown; by_model: Breakdown; by_agent: Breakdown;
 };
 
@@ -257,6 +258,9 @@ function Outcomes({ m }: { m: Metrics }) {
       <section className="card">
         <More label="Spend by model"><Bars rows={rows(o.by_model)} fmt={(v) => usd(v, 3)} /></More>
         <More label="Spend by agent"><Bars rows={rows(o.by_agent)} fmt={(v) => usd(v, 3)} /></More>
+        {!!o.flags?.length && <More label={`Feature flags, ${o.flags.length}`}>
+          <div className="row">{o.flags.map((f) => <span key={f.name} className="tag">{f.name}: {f.status === "off" ? "switched off" : f.status === "held" ? "stopped" : `on for ${f.percent}%`}</span>)}</div>
+        </More>}
         <More label={releases.length ? `Releases, ${releases.reduce((a, [, v]) => a + v, 0)}` : "Releases"}>
           {releases.length ? <div className="row">{releases.map(([k, v]) => <span key={k} className="tag">{v} {k.replace(/_/g, " ")}</span>)}</div> : <p className="muted">None yet.</p>}
           {o.incidents.opened > 0 && <p className="muted">{o.incidents.open} of {o.incidents.opened} incidents still open.</p>}

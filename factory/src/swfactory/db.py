@@ -502,6 +502,12 @@ def _m10_knowledge_projects(con: sqlite3.Connection) -> None:
     migrate_projects(con)
 
 
+def _m11_flags(con: sqlite3.Connection) -> None:
+    from .flags import migrate as flags_migrate
+
+    flags_migrate(con)
+
+
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     2: _m2_lesson_approval,
     3: _m3_knowledge_base,
@@ -512,6 +518,7 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     8: _m8_attack_coverage,
     9: _m9_ticket_indexes,
     10: _m10_knowledge_projects,
+    11: _m11_flags,
 }
 
 

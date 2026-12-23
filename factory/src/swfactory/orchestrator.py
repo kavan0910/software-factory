@@ -41,6 +41,7 @@ from . import (
     trust,
 )
 from . import artifacts as A
+from . import flags as feature_flags
 from . import hooks as H
 from .build import BuildHandlers
 from .charters import CharterHandlers
@@ -285,6 +286,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
             confluence.tick(self)  # wiki pages into the knowledge base, in its own process
         except DailyBudgetExceeded:  # the line is now paused (COST-1); stop this tick here
             return {"new": new, "advanced": 0, "paused": "daily budget"}
+        feature_flags.tick(self)  # one step for each flag on its way
         rows = self.con.execute("SELECT key, state FROM tickets WHERE paused = 0 ORDER BY created_at").fetchall()
         keys = [r["key"] for r in rows if not self.bp.states[r["state"]].terminal]
         workers = min(self.f.spec.concurrency, len(keys)) if self.spawn else 1

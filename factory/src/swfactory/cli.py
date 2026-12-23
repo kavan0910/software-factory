@@ -790,6 +790,23 @@ def cmd_release(args) -> int:
     return 0
 
 
+def cmd_flag(args) -> int:
+    ops = _ops(args)
+    if args.fcmd == "resume":
+        try:
+            print(json.dumps(ops.resume_flag(args.repo, args.name, by="cli"), indent=2))
+        except (KeyError, ValueError) as e:
+            print(e.args[0], file=sys.stderr)
+            return 1
+        return 0
+    rows = ops.feature_flags()
+    for r in rows:
+        print(f"{r['repo']}  {r['name']:<28} {r['status']:<8} {r['percent']:>3}%  {r['ticket']:<9} {r['why']}".rstrip())
+    if not rows:
+        print("No feature flags yet.")
+    return 0
+
+
 def cmd_report(args) -> int:
     r = _ops(args).report(args.key)
     print(r["report"] or json.dumps(r, indent=2, default=str))
@@ -1176,6 +1193,13 @@ def main(argv: list[str] | None = None) -> int:
     rl.add_argument("--plant", help="a planted defect from release/plants/ (exercise)")
     rl.add_argument("--journeys", type=int, help="canary journeys (default: release.journeys)")
     rl.set_defaults(fn=cmd_release)
+    fl = sub.add_parser("flag", help="feature flags: how far each one is rolled out, or start a stopped one again")
+    flsub = fl.add_subparsers(dest="fcmd", required=True)
+    flsub.add_parser("list")
+    flr = flsub.add_parser("resume", help="after a fix: roll the flag out again from the first step")
+    flr.add_argument("repo")
+    flr.add_argument("name")
+    fl.set_defaults(fn=cmd_flag)
     mi = sub.add_parser("mission", help="a mission's milestones and child tickets")
     mi.add_argument("key")
     mi.add_argument("--recheck", action="store_true", help="run the open milestones' sealed checks again")

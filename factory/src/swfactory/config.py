@@ -325,6 +325,16 @@ class ReleaseSpec(Strict):
     p95_ms: float = Field(1500, gt=0)  # and the canary's p95 latency
     journeys: int = Field(10, ge=1, le=500)  # canary journeys (the repo profile's `release.traffic`, n times)
     incident_budget_usd: float = Field(10, gt=0)  # a hot-fix ticket's hard budget (smaller than a feature's)
+    flag_steps: list[int] = [10, 50, 100]  # a feature flag's rollout, percent of users; [] leaves new flags off
+    flag_step_hours: float = Field(1, ge=0)  # the shortest time between two steps
+    flag_cleanup_days: float = Field(14, gt=0)  # fully on for this long: ask for the flag to be removed
+
+    @field_validator("flag_steps")
+    @classmethod
+    def _steps(cls, v: list[int]) -> list[int]:
+        if v and (sorted(set(v)) != v or v[0] < 1 or v[-1] != 100):
+            raise ValueError("release.flag_steps must rise and end at 100, such as [10, 50, 100]")
+        return v
 
 
 class RepoSpec(Strict):

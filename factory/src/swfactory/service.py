@@ -219,6 +219,16 @@ class Operator(KnowledgeOps):  # `kb_...`: the knowledge base, in kb_ops.py
             for r in rows
         ]
 
+    def feature_flags(self) -> list[dict]:
+        from . import flags
+
+        return flags.listing(self.con)
+
+    def resume_flag(self, repo: str, name: str, by: str = "operator") -> dict:
+        from . import flags
+
+        return flags.resume(self.con, repo, name, time.time(), by)
+
     def incidents(self) -> list[dict]:
         out = []
         for r in self.con.execute("SELECT * FROM incidents ORDER BY id DESC").fetchall():

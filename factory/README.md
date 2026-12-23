@@ -51,6 +51,7 @@ uv run factory comment FACT-4 plan 1 "Split the tests out" --line 3   # reaches 
 uv run factory exec verify --ticket FACT-4  # one station, headless (CI-native mode)
 uv run factory release exercise --plant bad-summary   # a canary drill on Docker staging (rolls back)
 uv run factory release                    # releases (canary results) and incidents (MTTR)
+uv run factory flag list                  # feature flags and how far each is rolled out; `flag resume` after a fix
 uv run factory hooks                      # declared hooks, recent runs, tickets a hook is holding
 uv run factory hooks note FACT-4 "Migrate first; no backfill; drop the column to roll back"   # TPM note + retry
 uv run pytest                             # 240 tests
@@ -147,6 +148,24 @@ Every plan carries a forecast (`forecast.py`): cost range, hours to a PR and how
 finished tickets in the same project and repo, plus facts worth a look (schema, sensitive files, files with a history of
 rework). Scripted-model tickets never mix with real ones. `factory metrics` shows how often the real cost landed inside
 the range.
+
+## Feature flags
+
+A repo opts in from its profile (`flags.py`):
+
+```yaml
+flags:
+  file: app/flags.json         # {"new-export": {"default": false}}
+  env: APP_FEATURE_FLAGS       # the app reads {"new-export": 10} from it: on for 10% of users; missing means off
+```
+
+A plan that touches the schema or sensitive files must then name a flag, or a person approves it without one. Verify
+checks that the flag is declared, off and used by the change, runs the repo's suites with it off, and the hidden
+acceptance tests and E2E with it on. The canary judges the release with the flag off. Then the flag goes up in
+`release.flag_steps`, each step sending the profile's `release.traffic` under the same error budget. A breach switches
+the flag off, keeps the release and files a hot-fix; `factory flag resume <repo> <name>` starts again. After
+`flag_cleanup_days` fully on, a ticket asks for the flag to be removed. A step only judges what `release.traffic`
+sends, so add the new feature to it. This works on staging releases; the factory does not deploy to production.
 
 ## Phase 3 in one paragraph
 
