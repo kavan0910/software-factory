@@ -197,6 +197,7 @@ TYPES = {
     "CWE-639": "Another person's record",
     "CWE-269": "A role the member should not have",
     "CWE-306": "Reached with no sign-in",
+    "CWE-915": "A field the caller must not set",
 }
 
 

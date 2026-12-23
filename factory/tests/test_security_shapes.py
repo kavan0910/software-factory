@@ -76,7 +76,8 @@ def make_target(flaw: str | None) -> FastAPI:
     skips membership), 'privesc' (changing a project needs only membership, not ownership), 'signout' (a task can be
     read with no token at all), 'comment-list' (a task's comment list skips membership), 'member-list' (a project's
     member list skips membership), 'member-add' (adding a member needs only membership, not ownership),
-    'member-remove' (removing a member needs only membership). None is the correct build, which guards every route."""
+    'member-remove' (removing a member needs only membership), 'comment-author' (a comment's author is taken from the
+    request, not the session). None is the correct build, which guards every route."""
     app = FastAPI()
     api = APIRouter(prefix="/api")
     bearer = HTTPBearer(auto_error=False)
@@ -107,6 +108,7 @@ def make_target(flaw: str | None) -> FastAPI:
 
     class CommentIn(BaseModel):
         body: str
+        author_id: int | None = None  # accepted by the schema but only honored by the planted build
 
     def who(cred: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]) -> int | None:
         return tokens.get(cred.credentials) if cred else None
@@ -206,6 +208,10 @@ def make_target(flaw: str | None) -> FastAPI:
         member(t["project_id"], signed_in(uid))
         return t
 
+    def comment_out(c: dict) -> dict:
+        a = c["author"]
+        return {"id": c["id"], "task_id": c["task_id"], "author": {"id": a, "email": users.get(a)}, "body": c["body"]}
+
     @api.get("/tasks/{task_id}/comments")
     def list_comments(task_id: int, uid: int | None = Depends(who)):
         t = tasks.get(task_id)
@@ -213,7 +219,7 @@ def make_target(flaw: str | None) -> FastAPI:
             raise HTTPException(404)
         if flaw != "comment-list":  # planted: the membership check is gone
             member(t["project_id"], signed_in(uid))
-        return [c for c in comments.values() if c["task_id"] == task_id]
+        return [comment_out(c) for c in comments.values() if c["task_id"] == task_id]
 
     @api.post("/tasks/{task_id}/comments", status_code=201)
     def create_comment(task_id: int, body: CommentIn, uid: int | None = Depends(who)):
@@ -222,8 +228,10 @@ def make_target(flaw: str | None) -> FastAPI:
             raise HTTPException(404)
         member(t["project_id"], signed_in(uid))
         cid = len(comments) + 1
-        comments[cid] = {"id": cid, "task_id": task_id, "author": uid, **body.model_dump()}
-        return comments[cid]
+        # planted: the caller may set the author; the correct build derives it from the session
+        author = body.author_id if (flaw == "comment-author" and body.author_id is not None) else uid
+        comments[cid] = {"id": cid, "task_id": task_id, "author": author, "body": body.body}
+        return comment_out(comments[cid])
 
     app.include_router(api)
     return app
@@ -249,7 +257,8 @@ def serve(app: FastAPI) -> str:
 
 @pytest.fixture(scope="module")
 def urls():
-    flaws = (None, "list", "create", "privesc", "signout", "comment-list", "member-list", "member-add", "member-remove")
+    flaws = (None, "list", "create", "privesc", "signout", "comment-list", "member-list", "member-add",
+             "member-remove", "comment-author")
     return {flaw: serve(make_target(flaw)) for flaw in flaws}
 
 
@@ -511,5 +520,20 @@ def test_member_remove_is_privilege_escalation_and_the_guarded_build_blocks_it(u
     p = _declared(MEMBER_DEL, "privilege-escalation")
     assert p["cwe"] == "CWE-269"
     bad, good = prove(urls["member-remove"], p), prove(urls[None], p)
+    assert bad["outcome"] == "reproduced" and bad["control_ok"], bad["reason"]
+    assert good["outcome"] == "blocked" and good["control_ok"], good["reason"]
+
+
+COMMENT_CREATE = {"method": "POST", "path": "/api/tasks/{task_id}/comments", "params": ["task_id"]}
+
+
+def test_comment_author_forgery_is_a_forbidden_field_and_the_guarded_build_blocks_it(urls):
+    # The attacker posts a comment on their own task with author_id set to the victim. A build that binds the field
+    # forges a comment from the victim; the correct build ignores it, so the author is the attacker.
+    classes = [p["class"] for p in generate.proofs_for(COMMENT_CREATE, SCOPE)]
+    assert "forbidden-field" in classes  # added alongside the generated cross-tenant-create and signed-out shapes
+    p = _declared(COMMENT_CREATE, "forbidden-field")
+    assert p["cwe"] == "CWE-915"
+    bad, good = prove(urls["comment-author"], p), prove(urls[None], p)
     assert bad["outcome"] == "reproduced" and bad["control_ok"], bad["reason"]
     assert good["outcome"] == "blocked" and good["control_ok"], good["reason"]
