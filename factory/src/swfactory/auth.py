@@ -7,7 +7,7 @@ hashed, so a copy of the database can't be used to sign in.
 Roles
   admin     everything, plus accounts and invite codes
   manager   runs the factory and owns Settings (API keys, integrations), but cannot touch accounts or invites
-  operator  runs the factory: start and steer tickets, approve, upload to the knowledge base, pause the line
+  operator  runs the factory: start and steer tickets, approve, pause the line
   viewer    reads everything, changes nothing
 
 Until the first account exists the console is in open local mode (as it was before accounts existed): fine on a laptop,

@@ -15,13 +15,14 @@ import json
 import time
 from pathlib import Path
 
-from . import db, guardrails, rag, retry
+from . import db, guardrails, retry
 from . import metrics as M
 from .config import Factory
+from .knowledge import KnowledgeOps
 from .tracker import LocalTracker, make_tracker
 
 
-class Operator:
+class Operator(KnowledgeOps):  # `kb_...`: the knowledge base, in knowledge.py
     def __init__(self, f: Factory, con=None, tracker=None, clock=time.time):
         self.f = f
         self.con = con or db.connect(f.path(f.spec.paths.state_db))
@@ -38,48 +39,6 @@ class Operator:
         if row is None:
             raise KeyError(f"no ticket {key} in the factory yet")
         return row
-
-    # ---------------------------------------------------------------- knowledge base and guardrails
-
-    def kb(self) -> rag.Store:
-        spec = self.f.spec
-        return rag.Store(
-            self.con, rag.make_embedder(spec.rag.embedder, spec.rag.dim), spec.rag, spec.guardrails, self.clock
-        )
-
-    def kb_add(self, name: str, data: bytes, by: str = "operator") -> dict:
-        try:
-            doc = self.kb().add(name, data, uploaded_by=by)
-        except rag.KnowledgeError as e:
-            return {"ok": False, "error": str(e)}
-        if not doc["duplicate"]:
-            db.event(self.con, None, "kb_added", self.clock(), doc=doc["id"], name=doc["name"], chunks=doc["chunks"],
-                     masked=doc["masked"])  # fmt: skip
-        return {"ok": True, **doc}
-
-    def kb_list(self) -> dict:
-        store = self.kb()
-        return {
-            "enabled": self.f.spec.rag.enabled,
-            "embedder": store.embedder.id,
-            "stale": store.stale(),
-            "chunks": store.count(),
-            "supported": rag.SUPPORTED,
-            "max_mb": rag.MAX_BYTES / 1e6,
-            "docs": store.docs(),
-        }
-
-    def kb_remove(self, doc: int) -> dict:
-        ok = self.kb().remove(doc)
-        if ok:
-            db.event(self.con, None, "kb_removed", self.clock(), doc=doc)
-        return {"ok": ok, **({} if ok else {"error": f"no document {doc}"})}
-
-    def kb_search(self, query: str, k: int | None = None) -> dict:
-        return {"hits": [{**h.as_input(), "doc": h.doc} for h in self.kb().search(query, k=k)]}
-
-    def kb_reindex(self) -> dict:
-        return {"ok": True, "chunks": self.kb().reindex()}
 
     def guard_preview(self, text: str) -> dict:
         """What the guardrail would send to a model for this text (nothing is stored or logged)."""

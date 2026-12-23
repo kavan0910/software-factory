@@ -58,11 +58,13 @@ ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/api/security/source/{fid}/file"): "member",
     ("POST", "/api/hold/release"): "settings",
     ("POST", "/api/line/{what}"): "settings",
-    ("GET", "/api/knowledge"): "settings",
-    ("POST", "/api/knowledge"): "settings",
-    ("DELETE", "/api/knowledge/{doc}"): "settings",
-    ("POST", "/api/knowledge/search"): "settings",
-    ("POST", "/api/knowledge/reindex"): "settings",
+    # each project's documents: the project is in the query, the body or the document, so the handler asks the role
+    ("GET", "/api/knowledge"): "handler",
+    ("POST", "/api/knowledge"): "handler",
+    ("DELETE", "/api/knowledge/{doc}"): "handler",
+    ("PATCH", "/api/knowledge/{doc}"): "admin",
+    ("POST", "/api/knowledge/search"): "handler",
+    ("POST", "/api/knowledge/reindex"): "handler",
     # projects and repos
     ("GET", "/api/projects"): "member",
     ("POST", "/api/projects"): "admin",

@@ -20,6 +20,9 @@ dependencies = [
 [project.optional-dependencies]
 # Browser proofs (cross-site scripting, swfactory/redteam/browser.py). After installing: `playwright install chromium`.
 browser = ["playwright>=1.66.0"]
+# Search by meaning in the knowledge base and the lessons (swfactory/embedding.py): a small model that runs on this
+# computer. Then set `rag.embedder: fastembed`.
+semantic = ["fastembed>=0.10.0"]
 
 [project.scripts]
 factory = "swfactory.cli:main"

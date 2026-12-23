@@ -9,8 +9,9 @@ that owns "PAY"), and each person has a role in each project they are attached t
 
 An admin (the account role) sees and manages every project, repo and member. A non-admin sees only the projects they
 belong to, and a ticket in any other project does not exist for them: it answers 404, never 403, so ticket keys
-cannot be probed. Whole-factory controls (API keys, integrations, pausing the line, the knowledge base) are not
-project data and stay with the account roles `admin` and `manager`.
+cannot be probed. Whole-factory controls (API keys, integrations, pausing the line) are not project data and stay with
+the account roles `admin` and `manager`. The knowledge base is project data (rag.py): members read and search their
+project's documents, its managers add and remove them, and only an admin shares one with every project.
 
 `ticket_repos` says which repos a ticket may change. It is many-to-many already; the pipeline still works on the
 ticket's primary repo (`tickets.repo`) until it can run one ticket across several.
@@ -31,7 +32,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from . import auth, db
+from . import auth, db, rag
 
 if TYPE_CHECKING:
     from .config import Factory, FactorySpec
@@ -128,6 +129,7 @@ def seed_default(con: sqlite3.Connection, spec: FactorySpec) -> bool:
                     "INSERT INTO project_repos (project, repo, position) VALUES (?, ?, ?)", (DEFAULT_ID, repo, i)
                 )
             con.execute("UPDATE tickets SET project = ? WHERE project IS NULL", (DEFAULT_ID,))
+            rag.adopt(con, DEFAULT_ID)
             con.execute(
                 "INSERT OR IGNORE INTO ticket_repos (ticket, repo) SELECT key, repo FROM tickets",
             )
@@ -347,7 +349,9 @@ def delete_project(con: sqlite3.Connection, pid: str) -> None:
         raise ProjectError(
             f"this project still has {n} ticket{'s' if n != 1 else ''}; a project with history cannot be deleted", 409
         )
-    con.execute("DELETE FROM projects WHERE id = ?", (pid,))
+    with db.transaction(con):
+        rag.release(con, pid)
+        con.execute("DELETE FROM projects WHERE id = ?", (pid,))
 
 
 def get_project(con: sqlite3.Connection, pid: str, *, members: bool = False) -> dict:

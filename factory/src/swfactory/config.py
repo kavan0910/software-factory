@@ -387,15 +387,15 @@ class GuardrailSpec(Strict):
 
 
 class RagSpec(Strict):
-    """Knowledge base (rag.py): uploaded documents retrieved as background for the agents that read requirements."""
+    """Knowledge base (rag.py): a project's documents, retrieved as background for the agents that read requirements."""
 
     enabled: bool = True
-    embedder: Literal["hash"] = "hash"
+    embedder: Literal["hash", "fastembed"] = "hash"  # fastembed: by meaning (`uv sync --extra semantic`), then reindex
     dim: int = Field(512, ge=64, le=4096)
     chunk_chars: int = Field(1200, ge=200)
     overlap_chars: int = Field(150, ge=0)
     top_k: int = Field(4, ge=1, le=20)
-    min_score: float = Field(0.12, ge=0, le=1)
+    min_score: float | None = Field(None, ge=0, le=1)  # none: the embedder's own floor (their scales differ)
     agents: list[str] = ["pm", "tpm", "lead"]  # who gets a `knowledge` input
     max_chars: int = Field(6000, ge=500)  # a ceiling on what one call is given
 

@@ -26,7 +26,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .. import alerts, bench, benchviz, changes, credentials, db, projects, rag, retry, security_view, source_review
+from .. import alerts, bench, benchviz, changes, credentials, db, projects, retry, security_view, source_review
 from .. import metrics as M
 from ..config import Factory, load_factory
 from ..harness import AgentOutputInvalid, DailyBudgetExceeded, HarnessContext, RealCallsDisabled, make_harness
@@ -132,11 +132,6 @@ class CommentBody(BaseModel):
     body: str
 
 
-class UploadBody(BaseModel):
-    name: str
-    content_b64: str  # the file's bytes, base64: JSON keeps the write path the same as every other console action
-
-
 class QueryBody(BaseModel):
     query: str = ""
     text: str = ""
@@ -224,6 +219,9 @@ def create_app(
     from .project_routes import register as register_projects
 
     register_projects(app, con=con, f=f, wake=ops.wake)  # projects, members, repos (rules in policy.py)
+    from .knowledge_routes import register as register_knowledge
+
+    register_knowledge(app, con=con, ops=ops)  # each project's documents
 
     @app.middleware("http")
     async def guard_writes(request: Request, call_next):
@@ -842,35 +840,6 @@ def create_app(
             raise HTTPException(404, str(e)) from None
         db.event(con, None, "byo_key_removed", time.time(), provider=provider)
         return byo_view()
-
-    @app.get("/api/knowledge")
-    def knowledge():
-        return ops.kb_list()
-
-    @app.post("/api/knowledge")
-    def knowledge_add(body: UploadBody):
-        import base64
-        import binascii
-
-        if len(body.content_b64) > rag.MAX_BYTES * 4 // 3 + 16:
-            raise HTTPException(413, f"the limit is {rag.MAX_BYTES / 1e6:.0f} MB")
-        try:
-            data = base64.b64decode(body.content_b64, validate=True)
-        except (binascii.Error, ValueError) as e:
-            raise HTTPException(400, "content_b64 is not valid base64") from e
-        return act_ok(ops.kb_add, body.name, data, by="console")
-
-    @app.delete("/api/knowledge/{doc}")
-    def knowledge_remove(doc: int):
-        return act_ok(ops.kb_remove, doc, refused=404)
-
-    @app.post("/api/knowledge/search")
-    def knowledge_search(body: QueryBody):
-        return act(ops.kb_search, body.query)
-
-    @app.post("/api/knowledge/reindex")
-    def knowledge_reindex():
-        return act(ops.kb_reindex)
 
     @app.post("/api/guardrails/preview")
     def guardrails_preview(body: QueryBody):
