@@ -64,6 +64,12 @@ verify:
   e2e: true
   perf: true                       # Locust p95 on the branch vs main; fail when more than 10% worse
 
+# While a pull request waits for review and main moves: merge main in when it conflicts (the Dev resolves it) or when it
+# changed the same files, then verify again and push to the same pull request. Never a force-push, never a merge of the PR.
+catch_up:
+  enabled: true
+  max_updates: 3                   # per ticket; after that a person is told
+
 # Every known security flaw keeps the proof that found it. A ticket's change is attacked with those proofs, on a
 # throwaway copy with no internet, before anyone reviews it: the flaw it fixes must be gone, and a critical or high
 # flaw it brings back stops it.

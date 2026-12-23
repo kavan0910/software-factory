@@ -25,7 +25,7 @@ from typing import Any, TypedDict
 
 import httpx
 
-from . import alerts, brevity, clarify, db, extras, projects, rag, retry, scoring, security_view, trust
+from . import alerts, brevity, clarify, db, extras, forecast, projects, rag, retry, scoring, security_view, trust
 from . import artifacts as A
 from . import hooks as H
 from .build import BuildHandlers
@@ -107,6 +107,11 @@ class TicketFlags(TypedDict, total=False):
     needs_sensitive: list[str]
     plan_feedback: str | None
     plan_gate: str
+    forecast: dict  # what finished tickets like this one cost, as its approver saw it (forecast.py)
+    catch_up: dict | None  # main merged into the branch, not committed yet (catchup.py)
+    catch_ups: int
+    catch_up_note: str | None
+    main_seen: str
     plan_holds: list[str]  # why a person must approve this plan (extras.py)
     check_holds: list[str]  # what a check asked a person to decide, waiting on them
     accepted_holds: list[str]  # decided: the same finding does not stop this ticket again
@@ -1399,11 +1404,14 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         self.set_flags(
             t, plan_version=version, plan_feedback=None, plan_gate=kind, plan_level=level, plan_holds=holds or None
         )
-        A.save(self.con, t.key, "plan", A.plan_md(plan.model_dump()), self.clock())
+        likely = forecast.forecast(self.con, self.ticket(t.key), plan, self.ctx.harness.name == "fake")
+        self.set_flags(self.ticket(t.key), forecast=likely)
+        said = forecast.lines(likely)
+        A.save(self.con, t.key, "plan", A.plan_md(plan.model_dump()) + "".join(f"\n{x}\n" for x in said), self.clock())
         self.post(
             self.ticket(t.key),
             f"plan:{version}",
-            brevity.plan_comment(plan, level, hours if kind == "veto" else None, holds),
+            brevity.plan_comment(plan, level, hours if kind == "veto" else None, holds, said),
         )
         self.transition(self.ticket(t.key), "awaiting-plan-approval", "plan_posted", why=f"plan v{version}, {level}")
         if kind == "info":

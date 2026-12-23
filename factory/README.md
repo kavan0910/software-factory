@@ -134,6 +134,20 @@ Review comments that request changes go back to the Dev as evidence; a merge mov
 artifacts are excluded from every change, and bytecode is never written during runs (stale `.pyc` files after a
 same-second edit would test old code).
 
+## A pull request that waits, and what a plan will cost
+
+While a PR waits, every poll asks git (in memory, in the host's own clone) whether main still merges cleanly
+(`catchup.py`, `catch_up:` in `factory.yaml`). On a conflict, main is merged into the ticket's worktree and the Dev gets
+the conflicted files whole; if main only changed the same files, the ticket is verified again without the Dev. Either way
+the change is judged against the main that was merged, and lands on the same PR as a merge commit. A file with conflict
+markers left in it is never committed. A person is asked when a file was deleted on one side, when someone else pushed to
+the branch, or after `max_updates`. An approved PR is touched only when it conflicts.
+
+Every plan carries a forecast (`forecast.py`): cost range, hours to a PR and how many needed rework, from at least three
+finished tickets in the same project and repo, plus facts worth a look (schema, sensitive files, files with a history of
+rework). Scripted-model tickets never mix with real ones. `factory metrics` shows how often the real cost landed inside
+the range.
+
 ## Phase 3 in one paragraph
 
 When a PR opens, and again at merge, every scorer grades the run. The run is first condensed from the run store

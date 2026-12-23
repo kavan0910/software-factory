@@ -19,7 +19,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 from typing import NamedTuple
 
-from . import alerts, clarify, db, extras, security_view, trust
+from . import alerts, catchup, clarify, db, extras, security_view, trust
 from . import artifacts as A
 from . import report as reports
 from . import sealed as S
@@ -476,6 +476,7 @@ class BuildHandlers:
                 path, change.edits, profile.sensitive_paths, allow_sensitive=plan.touches_sensitive, reserved=reserved
             )
             self.format_changed(t, path, changed)
+            catchup.refuse_leftovers(t, path)
         except SensitivePathError as e:
             # Not a Dev mistake: the plan missed a sensitive file. Back to the Lead with it, then a person approves.
             db.event(self.con, t.key, "edit_rejected", self.clock(), error=str(e), sensitive=e.paths)
@@ -513,7 +514,10 @@ class BuildHandlers:
         path, profile = self.ensure_workspace(t)
         timeout = self.f.spec.runner.timeout_s
         spec = json.loads(t.spec_json)
-        diff, changed, since_base = Workspace.snapshot(path, self.ticket(t.key).flags["profile_base"])
+        base = self.ticket(t.key).flags["profile_base"]
+        diff, changed, since_base = Workspace.snapshot(path, base)
+        if t.flags.get("catch_up"):  # main was merged in and is not committed yet: judge the ticket's whole change
+            diff, changed = since_base, Workspace.changed_from(path, base)
         (self.run_dir(t) / "diff.patch").write_text(diff)  # what the scorers read (Redundant Tests, Scope Creep)
         (self.run_dir(t) / "changes.patch").write_text(since_base)  # what people read
         out = V.VerifyOutcome()
@@ -784,9 +788,19 @@ class BuildHandlers:
         path, _ = self.ensure_workspace(t)
         repo = self.repo_spec(t)
         draft = bool(t.flags.get("draft"))
+        try:
+            catchup.refuse_leftovers(t, path)
+        except WorkspaceError as e:  # the Dev gave up on a conflict: the pull request stays as the reviewer saw it
+            self.post(t, f"escalated:conflict:{t.flags.get('catch_ups', 0)}", f"Escalated: {e}", mention=False)
+            return self.transition(self.ticket(t.key), "escalated", why="unresolved merge conflict")
         sha = Workspace.commit(
-            path, f"[{t.key}] {t.title}\n\n{t.flags.get('change_summary', '')}\n\nBuilt by the Software Factory."
+            path,
+            f"[{t.key}] {t.title}\n\n{t.flags.get('change_summary', '')}{catchup.commit_note(t)}"
+            "\n\nBuilt by the Software Factory.",
         )
+        if t.flags.get("catch_up"):
+            self.set_flags(t, catch_up=None)
+            t = self.ticket(t.key)
         if sha is None and not t.flags.get("pr"):
             self.post(t, "escalated:empty", "Escalated: there is nothing to commit for this ticket.", mention=False)
             return self.transition(t, "escalated", why="empty change at PR time")
@@ -937,6 +951,8 @@ class BuildHandlers:
                     )
                     self.set_flags(self.ticket(t.key), trust_demoted_for_review=True)
                 return self.transition(self.ticket(t.key), "implement", "changes_requested", why="review changes")
+        if st.state == "OPEN":
+            return catchup.keep_current(self, self.ticket(t.key), approved=st.review_decision == "APPROVED")
         return None
 
     # ------------------------------------------------------------------ after the merge (Phase 3)

@@ -63,6 +63,8 @@ transitions:
   - { from: report, to: pr }
   - { from: pr, to: awaiting-review }
   - { from: awaiting-review, to: implement, when: changes_requested }
+  - { from: awaiting-review, to: implement, when: main_conflicts }   # main moved and no longer merges: the Dev resolves it
+  - { from: awaiting-review, to: verify, when: main_moved }          # main changed the same files: merged in, checked again
   - { from: awaiting-review, to: merged, when: merged }
   - { from: merged, to: deploy, when: release_lane }
   - { from: deploy, to: monitor, when: no_release_config }    # the repo declares no release (profile `release:`)
