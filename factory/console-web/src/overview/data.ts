@@ -43,7 +43,7 @@ export const REGISTER: { group: string; rows: Row[] }[] = [
     { name: 'Charters', text: 'Standing goals that watch a signal and file tickets. They never edit code.', where: 'charters/*.yaml' },
   ] },
   { group: 'Find and stop flaws', rows: [
-    { name: 'Attacks on a change', text: 'The routes a change can reach are attacked before you review it. A flaw it brought in, proven by the attack, stops it.', where: 'verify · security', isNew: true },
+    { name: 'Attacks on a change', text: 'The routes and pages a change can reach are attacked before you review it, pages in a real browser. A flaw it brought in, proven by the attack, stops it.', where: 'verify · security', isNew: true },
     { name: 'Source review', text: 'Every source file is read for flaws. One agent argues for a finding, one against, and a judge decides. Three scanners run beside it.', where: 'factory security scan', isNew: true, person: true },
     { name: 'Red team and drills', text: 'A separate team attacks a throwaway copy. Drills plant a known flaw first, to check that it would be found.', where: 'factory redteam', isNew: true },
     { name: 'Fixed flaws, tried again', text: 'A flaw closes when its own attack stops working, and later changes to that repo are tried with it again.', where: 'retest', isNew: true },

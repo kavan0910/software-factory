@@ -9,7 +9,7 @@ const ROUTES: { route: string; as: string; main: boolean; change: boolean }[] = 
   { route: 'PATCH /tasks/{id}', as: 'as a person outside the project', main: true, change: true },
   { route: 'GET /projects/{id}', as: 'as a person outside the project', main: true, change: true },
 ]
-const STEPS: [string, string][] = [['Map', 'routes it can reach'], ['Copy', 'a throwaway build'], ['Attack', 'with made-up users'], ['Compare', 'the same on main'], ['Stop', 'before the PR'], ['Retest', 'on later changes']]
+const STEPS: [string, string][] = [['Map', 'routes and pages it touches'], ['Copy', 'a throwaway build'], ['Attack', 'with made-up users'], ['Compare', 'the same on main'], ['Stop', 'before the PR'], ['Retest', 'on later changes']]
 const RULES: [string, string][] = [
   ['Proof, not suspicion', 'Only a critical or high flaw that an attack proves, and that the change brought in, stops the line. The rest is advice in the report.'],
   ['A gap is never a pass', 'An attack that could not run is listed as not checked. It is never counted as clean.'],
