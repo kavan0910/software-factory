@@ -51,6 +51,7 @@ uv run factory comment FACT-4 plan 1 "Split the tests out" --line 3   # reaches 
 uv run factory exec verify --ticket FACT-4  # one station, headless (CI-native mode)
 uv run factory release exercise --plant bad-summary   # a canary drill on Docker staging (rolls back)
 uv run factory release                    # releases (canary results) and incidents (MTTR)
+uv run factory design add FACT-1 mock.png # put a design picture on a ticket (used when design.images is on)
 uv run factory flag list                  # feature flags and how far each is rolled out; `flag resume` after a fix
 uv run factory hooks                      # declared hooks, recent runs, tickets a hook is holding
 uv run factory hooks note FACT-4 "Migrate first; no backfill; drop the column to roll back"   # TPM note + retry
@@ -167,6 +168,28 @@ the flag off, keeps the release and files a hot-fix; `factory flag resume <repo>
 `flag_cleanup_days` fully on, a ticket asks for the flag to be removed. A step only judges what `release.traffic`
 sends, so add the new feature to it. This works on staging releases; the factory does not deploy to production.
 
+## Design input
+
+**Pictures on tickets** (`design.images`, off by default; `design.py`). Images linked in the text, Jira attachments, Figma
+frame links and files added with `factory design add FACT-1 mock.png` go to the PM and the Dev with their call. They are
+fetched over https from `design.hosts` only, redirects included, with no token attached; size and type are checked from
+the bytes. One that can't be used is named to the PM with the reason. A Figma token (read-only) goes in Keychain service
+`factory/figma`, account `api-key`. The Agent SDK and Gemini harnesses send pictures; `claude -p` can't and tells the
+agent so. Tested against mocks only: no real Figma, Jira or model call with pictures has been made yet.
+
+**The page check** (the repo profile's `visual:`). When a change touches the UI, verify opens these pages in the sandbox
+on main and on the branch:
+
+```yaml
+visual:
+  start: npm --prefix web run build && npm --prefix web run preview -- --port {port}
+  pages: [/, /login]
+```
+
+A new serious or critical accessibility problem (axe-core) or a page that no longer opens goes back to the Dev. Problems
+main already has don't block. Pages that look different are shown before and after on the Changes tab; a person judges
+them. Pages are opened signed out, so what sits behind a login is not covered.
+
 ## Phase 3 in one paragraph
 
 When a PR opens, and again at merge, every scorer grades the run. The run is first condensed from the run store
@@ -212,7 +235,8 @@ lived in iCloud-synced `~/Documents` (iCloud skips such folders). The repo now l
 replaced by stable placeholders (`[EMAIL_1]`, `[PHONE_2]`). Covers email, phone, SSN, card numbers (Luhn-checked), IBAN,
 IP, date of birth, credentials in URLs, passwords and tokens, and (best effort, cue-based) names and street addresses.
 Code-carrying inputs (`files`, `diff`, ...) are skipped so edits still anchor. Only counts are logged (`pii_masked`
-event), never values. Preview with `factory guard "text"` or the Knowledge page.
+event), never values. Preview with `factory guard "text"` or the Knowledge page. **Pictures are the exception:** nothing masks
+them, so they reach a model only when `design.images` is switched on (see Design input).
 
 **Knowledge base** (`rag:`). Documents belong to a project. The PM, TPM and Lead get the passages closest to a ticket
 from **its own project's** documents, as a `knowledge` input; no other project's agents, people or searches reach them.

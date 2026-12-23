@@ -35,6 +35,7 @@ class AgentCall:
     attempt: int
     inputs: dict
     schema: type[BaseModel]
+    pictures: list = field(default_factory=list)  # design.Picture: what the ticket shows, in the order `inputs` names
 
 
 @dataclass

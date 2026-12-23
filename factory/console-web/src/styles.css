@@ -546,6 +546,9 @@ dialog.drawer .dialog-in { height: 100%; overflow-y: auto; overscroll-behavior: 
 .changes { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
 .checked { display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr); } .results .main .ink { color: var(--ink); font-size: 1em; }
 .results .rowline { align-items: baseline; } .results .rowline > :first-child { min-width: 74px; }
+.changes .shots { display: grid; gap: 6px 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); margin-bottom: 14px; }
+.changes .shots h3 { grid-column: 1 / -1; } .changes .shots figure { margin: 0; min-width: 0; }
+.changes .shots img { display: block; width: 100%; max-height: 420px; object-fit: cover; object-position: top; border: 1px solid var(--hair); border-radius: 6px; }
 .changes .total { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 6px; } .changes .total a { margin-left: auto; }
 .lines-n { white-space: nowrap; font: 400 0.93em var(--mono); }
 .file { border-radius: var(--r-s); background: var(--surface-2); overflow: hidden; }

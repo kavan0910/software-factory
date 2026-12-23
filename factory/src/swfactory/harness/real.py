@@ -11,6 +11,7 @@ validates it and retries once on a schema error.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import re
 import subprocess
@@ -28,6 +29,20 @@ def task_prompt(call: AgentCall) -> str:
         f"Inputs (JSON):\n{json.dumps(call.inputs, default=str)}\n\n"
         f"Reply with ONE JSON object that matches this JSON Schema, and nothing else:\n{schema}"
     )
+
+
+def _b64(p) -> str:
+    return base64.b64encode(p.data).decode()
+
+
+async def _with_pictures(call: AgentCall):
+    """The one user message of a call that carries pictures (the SDK takes these only as a stream)."""
+    blocks = [
+        {"type": "image", "source": {"type": "base64", "media_type": p.media_type, "data": _b64(p)}}
+        for p in call.pictures
+    ]
+    content = [*blocks, {"type": "text", "text": task_prompt(call)}]
+    yield {"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": None}
 
 
 def parse_reply(text: str) -> dict:
@@ -95,7 +110,8 @@ class SdkHarness:
                 env={"ANTHROPIC_API_KEY": key},
             )
             text, usage, cost, transcript = "", {}, 0.0, []
-            async for msg in query(prompt=task_prompt(call), options=opts):
+            prompt = _with_pictures(call) if call.pictures else task_prompt(call)
+            async for msg in query(prompt=prompt, options=opts):
                 transcript.append({"type": type(msg).__name__, "repr": repr(msg)[:4000]})
                 for block in getattr(msg, "content", []) or []:
                     text += getattr(block, "text", "") or ""
@@ -133,10 +149,13 @@ class ClaudeCliHarness:
     def run(self, call: AgentCall, agent: AgentSpec, model: ModelSpec, system_prompt: str) -> RawResult:
         if not self.allow:
             raise RealCallsDisabled("harness.allow_real_calls is false in factory.yaml")
+        prompt = task_prompt(call)
+        if call.pictures:  # `claude -p` takes text only: say so, or the agent would pretend to have seen them
+            prompt += "\n\nThe pictures named in the inputs could not be shown to you. Say so where it matters."
         cmd = [
             self.binary,
             "-p",
-            task_prompt(call),
+            prompt,
             "--output-format",
             "json",
             "--model",
@@ -229,7 +248,15 @@ class GeminiHarness:
         prompt = task_prompt(call)
         body = {
             "systemInstruction": {"parts": [{"text": system_prompt}]},
-            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [
+                        *({"inlineData": {"mimeType": p.media_type, "data": _b64(p)}} for p in call.pictures),
+                        {"text": prompt},
+                    ],
+                }
+            ],
             "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": self.max_output_tokens},
         }
         client = self._client or httpx.Client(timeout=self.timeout)

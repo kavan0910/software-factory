@@ -154,6 +154,18 @@ class JiraTracker:
     def get_issue(self, key: str) -> Issue:
         return self._issue(self._req("GET", f"/issue/{key}"))
 
+    def pictures(self, key: str, max_bytes: int, most: int) -> list[tuple[str, bytes]]:
+        """The issue's picture attachments (design.py checks their bytes). `redirect=false`: Jira sends the file itself,
+        so the token never follows a redirect to another host."""
+        found = self._req("GET", f"/issue/{key}", params={"fields": "attachment"})["fields"].get("attachment") or []
+        out = []
+        for a in found:
+            if a.get("mimeType", "").startswith("image/") and a.get("size", 0) <= max_bytes and len(out) < most:
+                r = self.client.get(f"/attachment/content/{int(a['id'])}", params={"redirect": "false"})
+                r.raise_for_status()
+                out.append((f"attachment {a.get('filename', '')}"[:100], r.content))
+        return out
+
     def comments(self, key: str, after_id: str | None = None) -> list[Comment]:
         out, start = [], 0
         while True:
