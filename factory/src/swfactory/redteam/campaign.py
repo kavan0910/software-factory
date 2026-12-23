@@ -625,9 +625,17 @@ def _handle(
         "".join(f"{op}: fresh target {r['outcome']} ({r['reason']})\n" for op, r in fresh.items())
         + "".join(f"{op}: unplanted build {r['outcome']} ({r['reason']})\n" for op, r in on_control.items())
     )
+    # The attack shape and its CWE are facts of the proof, not the model's to guess: a privilege-escalation or
+    # signed-out finding must not be titled "broken access control". Pass them in and store the proof's own CWE.
+    cwe = next((p["cwe"] for p in found), "")
     tri: TriageReport = _agent(
-        ctx, cid, "triage", {"confirmed": confirmed, "route": path, "verified": verified, "plants": plants}
+        ctx,
+        cid,
+        "triage",
+        {"confirmed": confirmed, "route": path, "verified": verified, "plants": plants, "klass": klass, "cwe": cwe},
     )
+    if cwe:
+        tri.cwe = cwe  # the shape fixes the weakness class; don't let the model relabel it
     fp = fingerprint(plants, [klass, path])
     dup = con.execute(
         "SELECT id, ticket FROM redteam_findings WHERE status IN ('open', 'unverified')"
