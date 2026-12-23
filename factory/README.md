@@ -108,6 +108,9 @@ uv run pytest                             # 240 tests
   criteria, the check results and the security notes.
 - **Is a repo ready?** `factory ready [REPO]`, or the project's page, reads the default branch (it runs nothing there)
   and lists what is missing, why it matters and how to fix it. A repo with no profile gets a starting one to edit.
+- **It knows who calls whom.** The runner reads each repo's default branch when it moves (git objects only, nothing in
+  the repo runs) and keeps a map: routes, calls, owner, purpose. The TPM and the Lead get the part near the ticket, the
+  Lead with the repo's file list. See [the system map](#the-system-map-decisions-and-the-check-for-known-callers).
 - **Nothing is cut in silence.** A file the Dev sees only part of is named in `partial_files`, and writing it whole is
   refused until it has been shown in full. Security reads a long diff in parts.
 - **Real model calls are opt-in.** `harness.default: fake` runs a scripted model priced at real rates. The Gemini
@@ -227,6 +230,32 @@ only from runs/ and the definition. The overview (`/`) and the console (`/consol
 
 The state databases (`.factory-state.nosync/`) and `runs.nosync/` keep the `.nosync` suffix from when this repo
 lived in iCloud-synced `~/Documents` (iCloud skips such folders). The repo now lives in `~/code`.
+
+## The system map, decisions and the check for known callers
+
+Code: `src/swfactory/knowledge/`. Setup: [`../docs/SETUP.md`](../docs/SETUP.md#the-system-map-and-decisions).
+
+**The map** (`system_map:` in `factory.yaml`, on by default; `factory map`, or the System page). Every fact says
+`detected` or `declared` and at which commit. It reads FastAPI, Flask and Express routes, OpenAPI files, calls made with
+fetch, axios, httpx, requests and small wrappers around them, package manifests and CODEOWNERS. A repo corrects it with
+`.factory/system.yaml`. What it cannot read (another framework or language, an address built at run time) is listed
+under "not known", so "no callers" is never more than "no known callers".
+
+**Decisions** (`factory decision`, or the System page). Anyone may propose one; a project manager or an admin makes it
+active. A temporary one has a goal and a review date or condition. A plan whose files touch an active temporary decision
+always waits for a person, whatever the trust level or lane, with the question spelled out: the code does this today,
+the goal is that, continue or refactor? The files are matched in code; the Lead's answer is shown as its advice.
+
+**Known callers** (a check during verify). A route that is gone, asks for more or answers with less goes back to the Dev
+when a known call reaches it. To break one on purpose the plan lists it in `breaks`, and a person approves it knowing
+who calls it. If a calling repo's profile has a `contract` command, it runs against this repo as it was and as the
+ticket leaves it: only "passed before, fails now" counts.
+
+**One project at a time.** A repo can be in several projects. A caller, dependency or decision from outside the
+ticket's project is never named; a break that reaches one says "a caller outside this project" and waits for a person.
+
+**For other tools.** `factory knowledge-mcp --project P` serves the map, the decisions and the documents of one project
+over MCP, with no tracker, blueprint or tickets. Document search refuses until the document store keeps to one project.
 
 ## Input guardrails and the knowledge base
 

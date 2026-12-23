@@ -144,6 +144,8 @@ Nothing else is needed: the factory clones it into its own work folder.
        approvers: [bob]          # optional: besides a ticket's creator, who may /approve, /approve-plan, /approve-mission
    ```
 
+   Optional, when other repos call this one or it calls them: see [the system map and decisions](#the-system-map-and-decisions).
+
    Two rules to know about the profile:
    - The factory reads it **from the commit the ticket's branch started from**, never from the ticket's worktree, and keeps that copy for the life of the ticket. A ticket that edits the profile changes nothing until a person merges it.
    - `.github/**` is always treated as sensitive, whatever the profile says: CI definitions run with the repo's secrets as soon as a branch is pushed, so they need a flagged plan and a person's approval.
@@ -331,6 +333,55 @@ claude mcp add software-factory -s user -- uv run --directory ~/code/software-fa
 ```
 
 Then: "start a ticket to filter tasks by status" in any Claude Code session.
+
+To give a session only what is known about one project (its map, its decisions), with no way to drive the line:
+
+```bash
+claude mcp add my-project -- uv run --directory ~/code/software-factory/factory factory --root . knowledge-mcp --project my-project
+```
+
+It can propose a decision; only a person can make one active.
+
+### The system map and decisions
+
+The runner reads every repo's default branch and keeps a map of who calls whom. Nothing needs setting up. In `factory.yaml`:
+
+```yaml
+system_map: { enabled: true, every_min: 10, max_chars: 9000 }   # these are the defaults; max_chars is per agent call
+```
+
+See it on the System page, or with `factory map --project P [--refresh] [--who "GET /api/tasks/{id}"]`.
+
+Where the map is wrong or silent, the repo says so in `.factory/system.yaml` on its default branch. Every key is optional:
+
+```yaml
+purpose: Takes payments for the shop
+owner: "@acme/payments"
+kind: service
+depends_on: [billing-api, Stripe]
+hosts: [payments.acme.example]      # calls to these addresses are calls to this repo
+serves: ["GET /internal/health"]    # routes the factory cannot see
+not_serves: ["GET /old"]            # and ones it sees by mistake
+calls: ["POST /api/invoices"]
+not_calls: []
+```
+
+To have a calling repo tested against a change before it is merged, give **the caller's** profile a `contract` command. The service's code is in `$FACTORY_PROVIDER_DIR`, first as it was and then as the ticket leaves it:
+
+```yaml
+commands:
+  contract: python3 contract/check.py "$FACTORY_PROVIDER_DIR"
+```
+
+Use a command that really reads or starts the service. A test suite that mocks the API passes both times and proves nothing.
+
+Write down a design that is only temporary, and a person is asked before the factory builds on it:
+
+```bash
+uv run factory decision --project P add --title "Reads skip the store" --context "Handlers query the table themselves." \
+  --target "All reads go through TaskStore." --review-by 2027-06-30 --path "src/api/**"
+uv run factory decision --project P activate 1
+```
 
 ### In PR threads
 
