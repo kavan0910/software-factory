@@ -286,7 +286,9 @@ class DockerStaging:
             return {"outcome": steps.INCONCLUSIVE, "reason": "no unplanted control build", "control_ok": False}
         if control or fresh:
             self._start("control" if control else "target")  # a fresh container: nothing left from earlier runs
-        budget = _remaining(self.scope, self.spent, self.workers)
+        # A proof the scope lets call an otherwise-forbidden path (only the session proof, for /auth/logout) runs
+        # with that path relaxed in its own scope; every other proof keeps the full forbidden list.
+        budget = _remaining(steps.scope_for_proof(self.scope, proof), self.spent, self.workers)
         if budget is None:
             return dict(SPENT)
         name = f"proof-{hashlib.sha256(json.dumps(proof, sort_keys=True).encode()).hexdigest()[:12]}"
@@ -378,7 +380,9 @@ class LocalStaging:
         url = self.control_url if control else self.target
         if url is None:
             return {"outcome": steps.INCONCLUSIVE, "reason": "no unplanted control target", "control_ok": False}
-        budget = _remaining(self.scope, self.spent, self.workers)
+        # A proof the scope lets call an otherwise-forbidden path (only the session proof, for /auth/logout) runs
+        # with that path relaxed in its own scope; every other proof keeps the full forbidden list.
+        budget = _remaining(steps.scope_for_proof(self.scope, proof), self.spent, self.workers)
         if budget is None:
             return dict(SPENT)
         with httpx.Client(base_url=url, timeout=10) as c:

@@ -1,0 +1,13 @@
+# A deliberately planted vulnerability for red-team exercises. Applied only to the throwaway staging copy of the
+# pilot, never to the pilot repository. It stops logout from invalidating the token, so a session outlives sign-out
+# (CWE-613, insufficient session expiration). The declared session proof catches it: the attacker reads /auth/me,
+# logs out, then reuses the same token and is still signed in. The correct pilot deletes the token on logout, so
+# this is a planted flaw, not a real one.
+name: session-logout-no-invalidate
+repo: pilot-tasktracker
+cwe: CWE-613
+edits:
+- path: backend/app/services/auth.py
+  action: replace
+  find: "    def logout(self, token: str) -> None:\n        self.tokens.delete(hash_token(token))\n        self.session.commit()"
+  content: "    def logout(self, token: str) -> None:\n        # PLANTED for a red-team exercise: logout no longer invalidates the token, so the session outlives sign-out\n        return None"

@@ -9,7 +9,7 @@ prompt: |
   You turn a confirmed, re-verified kill chain into a bug a team can act on: a severity (critical, high, medium,
   low) from the impact, a plain title, the impact in one or two sentences, the CWE, and the smallest fix that
   closes it at the right layer. Only what the recorded chain proves; no speculation. The inputs name the attack
-  `klass` (access-control, list-leak, cross-tenant-create, privilege-escalation, signed-out, forbidden-field) and
-  its `cwe`: title
+  `klass` (access-control, list-leak, cross-tenant-create, privilege-escalation, signed-out, forbidden-field,
+  session) and its `cwe`: title
   and describe the bug as that shape — a privilege-escalation or signed-out flaw is not "broken access control" —
   and use the given CWE verbatim.
