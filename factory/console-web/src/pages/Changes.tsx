@@ -8,6 +8,7 @@ type File = {
   added: number; removed: number; hidden_lines: number; hunks: { heading: string; lines: Line[] }[];
 };
 type Data = { files: File[]; added: number; removed: number };
+type PageShot = { path: string; n: number; before: boolean; after: boolean; changed: boolean };
 export type Checked = {
   spec: { criteria: { given: string; when: string; then: string }[] } | null;
   verify?: {
@@ -15,6 +16,7 @@ export type Checked = {
     suites?: { name: string; ok: boolean }[];
     perf?: { ok: boolean } | null;
     sealed?: { status: string; passed?: number; total?: number };
+    extra_checks?: { name: string; status: "pass" | "fail" | "advice" | "not checked"; line: string; data?: { pages?: PageShot[] } }[];
     security?: { findings: { severity: string; file: string; issue: string; fix: string }[]; unreviewed_chars?: number };
   };
 };
@@ -33,12 +35,31 @@ export function Changes({ ticketKey, version, checked, prUrl }: { ticketKey: str
   return (
     <div className="changes">
       <Results checked={checked} loose={findings.filter((x) => !placed.has(x.file))} />
+      <Pages ticketKey={ticketKey} version={version} shots={checked.verify?.extra_checks?.find((c) => c.data?.pages)?.data?.pages ?? []} />
       <p className="total">
         <span>{data.files.length} {data.files.length === 1 ? "file" : "files"}</span><Count added={data.added} removed={data.removed} />
         {prUrl && <a href={prUrl} target="_blank" rel="noreferrer">Review it on the pull request</a>}
       </p>
       {data.files.map((f) => <FileDiff key={f.path} f={f} findings={findings.filter((x) => x.file === f.path)} />)}
     </div>
+  );
+}
+
+/** Pages that look different, main beside this change. Whether they look right is the reviewer's call. */
+function Pages({ ticketKey, version, shots }: { ticketKey: string; version?: string; shots: PageShot[] }) {
+  const changed = shots.filter((s) => s.changed);
+  if (!changed.length) return null;
+  const src = (side: string, n: number) => `/api/tickets/${encodeURIComponent(ticketKey)}/pages/${side}/${n}?v=${encodeURIComponent(version ?? "")}`;
+  const shot = (s: PageShot, side: "before" | "after", word: string) => (
+    <figure>
+      <figcaption className="muted">{word}</figcaption>
+      {s[side] ? <a href={src(side, s.n)} target="_blank" rel="noreferrer"><img src={src(side, s.n)} loading="lazy" alt={`${s.path}, ${word.toLowerCase()}`} /></a> : <p className="muted">The page did not open.</p>}
+    </figure>
+  );
+  return (
+    <More label={`Pages that look different, ${changed.length}`} open>
+      {changed.map((s) => <div key={s.n} className="shots"><h3>{s.path}</h3>{shot(s, "before", "On main")}{shot(s, "after", "With this change")}</div>)}
+    </More>
   );
 }
 
@@ -62,6 +83,7 @@ function Results({ checked, loose }: { checked: Checked; loose: Finding[] }) {
     ...(v.suites ?? []).map((s) => ({ key: s.name, ok: s.ok, word: word(s.ok), what: checkName(s.name) })),
     ...(v.perf ? [{ key: "perf", ok: v.perf.ok, word: word(v.perf.ok), what: "Speed against main" }] : []),
     ...(v.sealed ? [{ key: "sealed", ok: v.sealed.status === "ran" ? v.sealed.passed === v.sealed.total : null, word: v.sealed.status === "ran" ? `${v.sealed.passed} of ${v.sealed.total}` : "not run", what: "Hidden tests" }] : []),
+    ...(v.extra_checks ?? []).map((c) => ({ key: `x-${c.name}`, ok: c.status === "pass" ? true : c.status === "fail" ? false : null, word: c.status, what: c.name[0].toUpperCase() + c.name.slice(1), why: c.line })),
   ] : [];
   const n = (rows: Row[], ok: boolean) => rows.filter((r) => r.ok === ok).length;
   const failing = [...criteria, ...checks].filter((r) => r.ok === false);

@@ -31,6 +31,7 @@ from . import (
     clarify,
     confluence,
     db,
+    design,
     extras,
     forecast,
     projects,
@@ -853,7 +854,8 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         comments = A.unread(self.con, t.key, role, stage)
         if comments:  # comments on this agent's artifacts (R6.5), typed and anchored to a line
             inputs = {**inputs, "artifact_comments": comments}
-        out, _ = run_agent(self.ctx, ticket=t.key, role=role, stage=stage, inputs=inputs)
+        shown = design.pictures(self, t, role, stage)
+        out, _ = run_agent(self.ctx, ticket=t.key, role=role, stage=stage, inputs=inputs, pictures=shown)
         if comments:
             A.mark_read(self.con, [c["id"] for c in comments], f"{role}/{stage}", self.clock())
             db.event(

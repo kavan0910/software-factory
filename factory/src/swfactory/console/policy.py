@@ -28,6 +28,7 @@ ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/tickets/{key}/artifact"): "ticket:viewer",
     ("GET", "/api/tickets/{key}/versions"): "ticket:viewer",
     ("GET", "/api/tickets/{key}/changes"): "ticket:viewer",
+    ("GET", "/api/tickets/{key}/pages/{side}/{n}"): "ticket:viewer",
     ("POST", "/api/tickets/{key}/steer"): "ticket:operator",
     ("POST", "/api/tickets/{key}/answer"): "ticket:operator",
     ("POST", "/api/tickets/{key}/pause"): "ticket:operator",

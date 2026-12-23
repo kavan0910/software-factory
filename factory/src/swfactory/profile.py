@@ -53,6 +53,16 @@ class FlagsProfile(BaseModel):
     env: str = Field("APP_FEATURE_FLAGS", pattern=r"^[A-Z][A-Z0-9_]*FLAGS$")
 
 
+class VisualProfile(BaseModel):
+    """The pages verify opens when a change touches the UI (design.py). `start` serves the app from the repo root in the
+    sandbox, on {port}; pages are opened signed out."""
+
+    start: str = Field(min_length=1)
+    pages: list[str] = Field(min_length=1, max_length=20)
+    width: int = Field(1280, ge=320, le=2560)
+    paths: list[str] = ["*.tsx", "*.jsx", "*.vue", "*.svelte", "*.html", "*.css", "*.scss"]
+
+
 class RepoProfile(BaseModel):
     model_config = ConfigDict(extra="allow")
     name: str
@@ -60,6 +70,7 @@ class RepoProfile(BaseModel):
     sealed: SealedSpec | None = None
     release: ReleaseProfile | None = None
     flags: FlagsProfile | None = None
+    visual: VisualProfile | None = None
     sensitive_paths: list[str] = []
     perf_results: str = "perf/results/locust_stats.csv"
 

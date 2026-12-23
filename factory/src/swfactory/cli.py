@@ -790,6 +790,26 @@ def cmd_release(args) -> int:
     return 0
 
 
+def cmd_design(args) -> int:
+    from . import design
+
+    f, con = _setup(args)
+    if con.execute("SELECT 1 FROM tickets WHERE key = ?", (args.key,)).fetchone() is None:
+        print(f"no ticket {args.key}", file=sys.stderr)
+        return 1
+    try:
+        index = design.add(f, args.key, [Path(p) for p in args.files])
+    except (design.DesignError, OSError) as e:
+        print(e, file=sys.stderr)
+        return 1
+    for i in index["images"]:
+        print(f"{i['type']:<11} {i['from']}")
+    if not f.spec.design.images:
+        print("Stored, but not used: set design.images to true in factory.yaml.")
+        print("A picture is not masked for personal data before a model sees it.")
+    return 0
+
+
 def cmd_flag(args) -> int:
     ops = _ops(args)
     if args.fcmd == "resume":
@@ -1193,6 +1213,11 @@ def main(argv: list[str] | None = None) -> int:
     rl.add_argument("--plant", help="a planted defect from release/plants/ (exercise)")
     rl.add_argument("--journeys", type=int, help="canary journeys (default: release.journeys)")
     rl.set_defaults(fn=cmd_release)
+    de = sub.add_parser("design", help="put design pictures on a ticket, for the PM and the Dev")
+    de.add_argument("dcmd", choices=["add"])
+    de.add_argument("key")
+    de.add_argument("files", nargs="+")
+    de.set_defaults(fn=cmd_design)
     fl = sub.add_parser("flag", help="feature flags: how far each one is rolled out, or start a stopped one again")
     flsub = fl.add_subparsers(dest="fcmd", required=True)
     flsub.add_parser("list")

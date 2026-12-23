@@ -501,6 +501,22 @@ class MonitorSpec(Strict):
     check_every_h: float = 6
 
 
+class DesignSpec(Strict):
+    """Pictures on tickets, for the PM and the Dev (design.py). Off by default: unlike text, a picture is not masked for
+    personal data before it goes to the model."""
+
+    images: bool = False
+    max_images: int = Field(4, ge=1, le=10)
+    max_mb: float = Field(3.5, gt=0, le=3.7)  # the model provider's own limit is 5 MB once encoded
+    hosts: list[str] = [  # where a picture linked in a ticket may come from; redirects are held to the same list
+        "github.com",
+        "user-images.githubusercontent.com",
+        "private-user-images.githubusercontent.com",
+        "github-production-user-asset-6210df.s3.amazonaws.com",
+    ]
+    figma_keychain: str = "factory/figma"  # a read-only Figma token, for links to a frame
+
+
 class CatchUpSpec(Strict):
     """While a pull request waits for review: merge main in when it conflicts, or when main changed the same files, and
     verify again (catchup.py). `max_updates` per ticket, so a busy main cannot keep one ticket working for ever."""
@@ -551,6 +567,7 @@ class FactorySpec(Strict):
     runner: RunnerSpec = RunnerSpec()
     verify: VerifySpec = VerifySpec()
     catch_up: CatchUpSpec = CatchUpSpec()
+    design: DesignSpec = DesignSpec()
     security: SecuritySpec = SecuritySpec()
     repos: dict[str, RepoSpec]
     # GitHub login -> tracker user id, so a PR comment can be matched to the ticket's creator (SEC-3). Without an

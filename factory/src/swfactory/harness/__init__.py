@@ -122,7 +122,14 @@ DECLINED = ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION")  
 
 
 def run_agent(
-    ctx: HarnessContext, *, ticket: str, role: str, stage: str, inputs: dict, budgeted: bool = True
+    ctx: HarnessContext,
+    *,
+    ticket: str,
+    role: str,
+    stage: str,
+    inputs: dict,
+    budgeted: bool = True,
+    pictures: list | None = None,
 ) -> tuple[BaseModel, Usage]:
     """budgeted=False is for the offline agents (scorer, improver): their spend is recorded in the same run store but
     tracked on its own, and never stops a ticket."""
@@ -152,7 +159,7 @@ def run_agent(
     last_error = None
     for _ in range(2):  # one retry on a schema error
         attempt = _next_attempt(ctx.con, ticket, role)
-        call = AgentCall(ticket=ticket, role=role, stage=stage, attempt=attempt, inputs=inputs, schema=schema)
+        call = AgentCall(ticket, role, stage, attempt, inputs, schema, pictures or [])
         run_dir = f.path(f.spec.paths.runs) / ticket / role / str(attempt)
         run_dir.mkdir(parents=True, exist_ok=True)
         started = ctx.clock()

@@ -474,6 +474,12 @@ def create_app(
         """The code change as files and numbered lines, for the Changes tab. {files: []} before the first verify."""
         return changes.parse(changes.patch_of(ticket_dir(key)) or "")
 
+    @app.get("/api/tickets/{key}/pages/{side}/{n}")
+    def ticket_page(key: str, side: Literal["before", "after"], n: int):
+        """A screenshot from the page check (design.py), for the Changes tab."""
+        p = _guard(ticket_dir(key), f"visual/{side}/{n}.png")
+        return FileResponse(p, media_type="image/png", headers={"Cache-Control": "no-cache"})
+
     # ------------------------------------------------------------------ the line
 
     @app.get("/api/blueprint")

@@ -64,6 +64,11 @@ verify:
   e2e: true
   perf: true                       # Locust p95 on the branch vs main; fail when more than 10% worse
 
+# Pictures on tickets (linked images, Jira attachments, Figma frames, `factory design add`) for the PM and the Dev.
+# Off by default: text is masked for personal data before it reaches a model, a picture can't be.
+design:
+  images: false
+
 # While a pull request waits for review and main moves: merge main in when it conflicts (the Dev resolves it) or when it
 # changed the same files, then verify again and push to the same pull request. Never a force-push, never a merge of the PR.
 catch_up:

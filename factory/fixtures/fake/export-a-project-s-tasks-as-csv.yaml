@@ -89,14 +89,6 @@ dev:
         )\n        return \"\\n\".join(lines) + \"\\n\"\n\n    def get(self, task_id: int, user: User) -> Task:\n"
     - path: backend/app/routers/tasks.py
       action: replace
-      find: 'from fastapi import APIRouter, Query, status
-
-        '
-      content: 'from fastapi import APIRouter, Query, Response, status
-
-        '
-    - path: backend/app/routers/tasks.py
-      action: replace
       find: "@router.post(\n    \"/projects/{project_id}/tasks\", response_model=TaskOut, status_code=status.HTTP_201_CREATED\n\
         )\n"
       content: "@router.get(\"/projects/{project_id}/tasks/export.csv\")\ndef export_tasks(project_id: int, user:\
