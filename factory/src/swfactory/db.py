@@ -9,7 +9,8 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 SCHEMA = """
@@ -487,6 +488,13 @@ def _m8_attack_coverage(con: sqlite3.Connection) -> None:
         con.execute("ALTER TABLE redteam_campaigns ADD COLUMN gaps_json TEXT NOT NULL DEFAULT '[]'")
 
 
+def _m9_ticket_indexes(con: sqlite3.Connection) -> None:
+    """These grow with every ticket and are read one ticket at a time. One column each, on purpose: the rows of
+    a ticket still come back in id order, as they did from a full scan."""
+    for table in ("transitions", "runs", "events", "posted"):
+        con.execute(f"CREATE INDEX IF NOT EXISTS {table}_ticket ON {table}(ticket)")
+
+
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     2: _m2_lesson_approval,
     3: _m3_knowledge_base,
@@ -495,20 +503,16 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     6: _m6_security_checks,
     7: _m7_source_review,
     8: _m8_attack_coverage,
+    9: _m9_ticket_indexes,
 }
 
 
 def migrate(con: sqlite3.Connection) -> int:
     version = con.execute("PRAGMA user_version").fetchone()[0] or BASELINE
     for v in sorted(k for k in MIGRATIONS if k > version):
-        con.execute("BEGIN IMMEDIATE")
-        try:
+        with transaction(con):
             MIGRATIONS[v](con)
             con.execute(f"PRAGMA user_version = {int(v)}")
-            con.execute("COMMIT")
-        except BaseException:
-            con.execute("ROLLBACK")
-            raise
         version = v
     if con.execute("PRAGMA user_version").fetchone()[0] != version:
         con.execute(f"PRAGMA user_version = {int(version)}")
@@ -557,6 +561,18 @@ class PerThread:
 
 def connect_per_thread(path: str | Path) -> sqlite3.Connection | PerThread:
     return connect(path) if str(path) == ":memory:" else PerThread(lambda: connect(path))
+
+
+@contextmanager
+def transaction(con: sqlite3.Connection) -> Iterator[None]:
+    """BEGIN IMMEDIATE … COMMIT, or ROLLBACK when anything at all goes wrong."""
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+        con.execute("COMMIT")
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
 
 
 def event(con: sqlite3.Connection, ticket: str | None, kind: str, at: float, **detail) -> None:
@@ -614,8 +630,3 @@ def spent_usd(con: sqlite3.Connection, ticket: str) -> float:
         "SELECT COALESCE(SUM(cost_usd), 0) FROM runs WHERE ticket = ? AND agent NOT IN (?, ?)",
         (ticket, *OFFLINE_AGENTS),
     ).fetchone()[0]
-
-
-def events_for(con: sqlite3.Connection, ticket: str, kind: str) -> list[dict]:
-    rows = con.execute("SELECT detail, at FROM events WHERE ticket = ? AND kind = ? ORDER BY id", (ticket, kind))
-    return [{**json.loads(r["detail"]), "at": r["at"]} for r in rows]

@@ -117,5 +117,5 @@ function Views() {
       </AuthGate>
     );
   // on the overview a theme change cross-fades, like a light switch
-  return <Overview waiting={0} theme={theme} setTheme={(t: Theme) => transition(() => choose(t))} />;
+  return <Overview theme={theme} setTheme={(t: Theme) => transition(() => choose(t))} />;
 }

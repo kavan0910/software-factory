@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { LayoutGroup, motion } from "motion/react";
-import { post, type LineState } from "./api";
+import { post, say, type LineState } from "./api";
 import { Avatar, projectRoleName, roleHelp, roleName, useAuth } from "./auth";
 import { PAGES, type Group, type Page } from "./routes";
 import { station } from "./stations";
@@ -181,7 +181,7 @@ export function LineControls({ state, toast, settings, done, only }: { state: Li
   const paused = state.line === "paused";
   const act = async (path: string, msg: string) => {
     setBusy(true);
-    try { await post(path); toast(msg); done?.(); } catch (e) { toast(String(e).replace(/^Error: /, ""), true); } finally { setBusy(false); }
+    try { await post(path); toast(msg); done?.(); } catch (e) { toast(say(e), true); } finally { setBusy(false); }
   };
   const held = only !== "line" && state.held.length > 0;
   const line = only !== "held" && (state.runner.alive || paused); // nothing to pause without a runner

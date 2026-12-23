@@ -26,6 +26,7 @@ import html.parser
 import io
 import json
 import math
+import operator
 import re
 import sqlite3
 import xml.etree.ElementTree as ET
@@ -33,6 +34,7 @@ import zipfile
 from dataclasses import dataclass
 from typing import Protocol
 
+from .db import transaction
 from .guardrails import Masker
 
 TEXT_SUFFIXES = {".md", ".markdown", ".txt", ".rst", ".csv", ".json", ".yaml", ".yml", ".log", ".html", ".htm"}
@@ -347,8 +349,7 @@ class Store:
         if not chunks:
             raise KnowledgeError(f"{name} produced no chunks")
         vecs = self.embedder.embed([c.embed_text for c in chunks])
-        self.con.execute("BEGIN IMMEDIATE")
-        try:
+        with transaction(self.con):
             cur = self.con.execute(
                 "INSERT INTO kb_docs (name, sha256, chars, chunks, embedder, masked_json, uploaded_by, created_at)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -359,21 +360,12 @@ class Store:
                 "INSERT INTO kb_chunks (doc, ord, heading, text, vec) VALUES (?, ?, ?, ?, ?)",
                 [(doc, c.ord, c.heading, c.text, _pack(v)) for c, v in zip(chunks, vecs, strict=True)],
             )
-            self.con.execute("COMMIT")
-        except BaseException:
-            self.con.execute("ROLLBACK")
-            raise
         return {**self.get(doc), "duplicate": False}
 
     def remove(self, doc: int) -> bool:
-        self.con.execute("BEGIN IMMEDIATE")
-        try:
+        with transaction(self.con):
             self.con.execute("DELETE FROM kb_chunks WHERE doc = ?", (doc,))
             n = self.con.execute("DELETE FROM kb_docs WHERE id = ?", (doc,)).rowcount
-            self.con.execute("COMMIT")
-        except BaseException:
-            self.con.execute("ROLLBACK")
-            raise
         return bool(n)
 
     def reindex(self) -> int:
@@ -381,17 +373,12 @@ class Store:
         rows = self.con.execute("SELECT id, heading, text FROM kb_chunks ORDER BY id").fetchall()
         texts = [f"{r['heading']}\n{r['text']}" if r["heading"] else r["text"] for r in rows]
         vecs = self.embedder.embed(texts) if texts else []
-        self.con.execute("BEGIN IMMEDIATE")
-        try:
+        with transaction(self.con):
             self.con.executemany(
                 "UPDATE kb_chunks SET vec = ? WHERE id = ?",
                 [(_pack(v), r["id"]) for v, r in zip(vecs, rows, strict=True)],
             )
             self.con.execute("UPDATE kb_docs SET embedder = ?", (self.embedder.id,))
-            self.con.execute("COMMIT")
-        except BaseException:
-            self.con.execute("ROLLBACK")
-            raise
         return len(rows)
 
     # ---- read
@@ -400,12 +387,16 @@ class Store:
         r = self.con.execute("SELECT * FROM kb_docs WHERE id = ?", (doc,)).fetchone()
         if r is None:
             raise KeyError(f"no document {doc}")
+        return self._doc(r)
+
+    @staticmethod
+    def _doc(r: sqlite3.Row) -> dict:
         d = dict(r)
         d["masked"] = json.loads(d.pop("masked_json") or "{}")
         return d
 
     def docs(self) -> list[dict]:
-        return [self.get(r["id"]) for r in self.con.execute("SELECT id FROM kb_docs ORDER BY id DESC")]
+        return [self._doc(r) for r in self.con.execute("SELECT * FROM kb_docs ORDER BY id DESC")]
 
     def stale(self) -> bool:
         """Some vectors were made by another embedder than the configured one: search would compare unlike things."""
@@ -429,7 +420,7 @@ class Store:
             v = _unpack(r["vec"])
             if len(v) != len(q):
                 continue
-            s = sum(a * b for a, b in zip(q, v, strict=True))  # both unit length: the dot product is the cosine
+            s = sum(map(operator.mul, q, v))  # both unit length: the dot product is the cosine
             if s >= floor:
                 scored.append((s, r))
         scored.sort(key=lambda x: -x[0])

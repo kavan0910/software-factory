@@ -8,6 +8,7 @@ the MCP server and the assistant have no way to.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -206,6 +207,13 @@ TYPES = {
 }
 
 
+@functools.lru_cache(maxsize=256)
+def _plant(text: str) -> tuple[str, str]:
+    """(repo, cwe) of a plant file. Keyed by the whole text, so an edited file is simply another entry."""
+    about = yaml.safe_load(text)
+    return about["repo"], about.get("cwe", "")
+
+
 def scoreboard(f, con, repos: list[str] | None = None) -> dict:
     """How well the lab itself does. Every rate has the count behind it; no data is None, never 0%."""
     repos = list(f.spec.repos) if repos is None else repos
@@ -217,8 +225,8 @@ def scoreboard(f, con, repos: list[str] | None = None) -> dict:
 
     plants = {}
     for p in sorted((f.root / "security" / "plants").glob("*.yaml")):
-        about = yaml.safe_load(p.read_text())
-        if about["repo"] not in repos:
+        repo, cwe = _plant(p.read_text())
+        if repo not in repos:
             continue
         ran = con.execute(
             "SELECT id FROM redteam_campaigns WHERE status = 'done' AND ',' || plants || ',' LIKE ?",
@@ -233,7 +241,7 @@ def scoreboard(f, con, repos: list[str] | None = None) -> dict:
             for c in ran
         )
         plants[p.stem] = {"drills": len(ran), "caught": caught}
-        row = of(about.get("cwe", ""))
+        row = of(cwe)
         row["drills"] += len(ran)
         row["caught"] += caught
     drills, caught = sum(p["drills"] for p in plants.values()), sum(p["caught"] for p in plants.values())

@@ -1,12 +1,11 @@
 import { useId, useRef, useState } from "react";
-import { del, post, put, useLive } from "../api";
+import { del, post, put, say, useLive } from "../api";
 import { Logo } from "../logos";
 import { Dialog, Empty, Failed, Icon, Result, Skeleton, Switch } from "../ui";
 
 type Field = { key: string; label: string; type: "text" | "url" | "secret" | "select" | "bool"; required: boolean; help: string; options: string[] | null; value: string | null; secret_hint: string | null };
 type Item = { id: string; name: string; kind: string; enabled: boolean; configured: boolean; status: "unset" | "configured" | "ok" | "error"; docs: string; test_label: string | null; fields: Field[] };
 
-const say = (e: unknown) => String(e).replace(/^Error: /, "");
 const isOn = (v: string | null | undefined) => ["true", "1", "yes", "on"].includes(String(v ?? "").toLowerCase());
 const Status = ({ s }: { s: Item["status"] }) => s === "ok" ? <Result ok>Working</Result> : s === "error" ? <Result ok={false}>Not working</Result> : <span className="faint">{s === "configured" ? "Saved" : "Not set up"}</span>;
 const KIND: Record<string, string> = { tracker: "Where tickets come from", monitoring: "Where charters read errors", githost: "Where code and pull requests live", alerts: "Where the factory calls for you", chat: "Where the factory calls for you" };

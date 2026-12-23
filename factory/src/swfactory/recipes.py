@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+from pathlib import Path
 
 from . import db
 from .config import RecipeSpec
@@ -143,6 +144,13 @@ class RecipeHandlers:
                 return r["ticket"]
         return None
 
+    def _run_all(self, key: str, path: Path, cmds: list[str]) -> list:
+        self.runner.prepare(key, path)
+        try:
+            return [self.runner.run(key, cmd, self.f.spec.runner.timeout_s) for cmd in cmds]
+        finally:
+            self.runner.release(key)
+
     def run_recipe(self, name: str) -> dict:
         rc: RecipeSpec = self.f.recipes[name]
         self._recipe_row(name)
@@ -157,11 +165,7 @@ class RecipeHandlers:
         _git(path, "clean", "-fdq", check=False)
         cmds = with_scripts(self.f, path, rc.run)
         if rc.kind == "check":
-            self.runner.prepare(key, path)
-            try:
-                outs = [self.runner.run(key, cmd, self.f.spec.runner.timeout_s) for cmd in cmds]
-            finally:
-                self.runner.release(key)
+            outs = self._run_all(key, path, cmds)
             failed = [(cmd, r) for cmd, r in zip(rc.run, outs, strict=True) if not r.ok]
             if not failed:
                 self._recipe_run(name, "check-passed")
@@ -172,11 +176,7 @@ class RecipeHandlers:
             return {"recipe": name, "outcome": "check-failed", "ticket": issue}
         changed: list[str] = []
         if not rc.agent:  # a dry run on main: file a chore only if the commands change something
-            self.runner.prepare(key, path)
-            try:
-                outs = [self.runner.run(key, cmd, self.f.spec.runner.timeout_s) for cmd in cmds]
-            finally:
-                self.runner.release(key)
+            outs = self._run_all(key, path, cmds)
             bad = [(c, r) for c, r in zip(rc.run, outs, strict=True) if not r.ok]
             if bad:
                 detail = f"$ {bad[0][0]}\n{bad[0][1].tail(30)}"

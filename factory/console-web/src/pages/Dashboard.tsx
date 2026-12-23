@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { label, useLive, usd } from "../api";
-import { station } from "../stations";
+import { useLive, usd } from "../api";
+import { nameOf, station } from "../stations";
 import { AreaChart, Bars, Empty, Failed, Figure, Icon, More, PageHead, Plate, Result, Skeleton, Stat, TabPanel, Tabs } from "../ui";
 
 type Metrics = {
@@ -155,19 +155,18 @@ function ScorerRates({ m }: { m: Metrics }) {
   const rows = Object.entries(m.scorers).sort((a, b) => a[1].pass_rate - b[1].pass_rate);
   const failing = rows.filter(([, s]) => s.pass_rate < 0.8).length;
   if (!rows.length) return <Empty title="No run is scored yet"><p>The scorers run when a ticket's pull request opens, and again at merge.</p></Empty>;
-  const name = (k: string) => { const t = label(k.replace(/_/g, "-")); return t[0].toUpperCase() + t.slice(1); };
   return (
     <div className="stack">
       <section className="card">
         <h2>{failing ? `${failing} ${failing === 1 ? "scorer passes" : "scorers pass"} less than 80% of runs` : "Every scorer passes at least 80% of runs"}</h2>
         <Bars fmt={pct} max={1} marks={[{ at: 0.8, label: "80%" }]}
-          rows={rows.map(([k, s]) => ({ key: k, name: name(k), value: s.pass_rate, tone: s.pass_rate < 0.8 ? "fail" as const : undefined, hint: s.pass_rate < 0.8 ? "under 80%" : undefined }))} />
+          rows={rows.map(([k, s]) => ({ key: k, name: nameOf(k), value: s.pass_rate, tone: s.pass_rate < 0.8 ? "fail" as const : undefined, hint: s.pass_rate < 0.8 ? "under 80%" : undefined }))} />
       </section>
       <section className="card">
         <More label="Mean score and cost">
           <div className="table-wrap"><table>
             <thead><tr><th>Scorer</th><th className="num">Runs</th><th className="num">Mean</th><th className="num">Cost</th></tr></thead>
-            <tbody>{rows.map(([k, s]) => <tr key={k}><td>{name(k)}</td><td className="num">{s.runs}</td><td className="num">{s.mean_score.toFixed(2)}</td><td className="num">{usd(s.cost_usd)}</td></tr>)}</tbody>
+            <tbody>{rows.map(([k, s]) => <tr key={k}><td>{nameOf(k)}</td><td className="num">{s.runs}</td><td className="num">{s.mean_score.toFixed(2)}</td><td className="num">{usd(s.cost_usd)}</td></tr>)}</tbody>
           </table></div>
         </More>
       </section>

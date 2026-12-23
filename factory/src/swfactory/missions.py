@@ -365,9 +365,9 @@ class MissionHandlers:
             if c["ticket"]:
                 row = self.con.execute("SELECT state, flags_json FROM tickets WHERE key = ?", (c["ticket"],)).fetchone()
                 state = row["state"] if row else None
-                closed = row is not None and bool(json.loads(row["flags_json"] or "{}").get("pr_closed"))
-                rolled_back = row is not None and bool(json.loads(row["flags_json"] or "{}").get("rolled_back"))
-                closed = closed or rolled_back  # merged, then rolled back on the canary: not landed
+                flags = json.loads(row["flags_json"] or "{}") if row else {}
+                rolled_back = bool(flags.get("rolled_back"))
+                closed = bool(flags.get("pr_closed")) or rolled_back  # rolled back on the canary: not landed
                 if state in LANDED and st != "landed" and not rolled_back:
                     st = "landed"
                     self.con.execute(
@@ -471,9 +471,6 @@ class MissionHandlers:
             ],
         }
 
-    def refile_child(self, parent: str, cid: str, by: str = "operator") -> dict:
-        return refile(self.con, parent, cid, by, self.clock())
-
     def check_milestone(self, t, m, closed: list) -> None:
         """All of the milestone's children have landed: run its sealed scenarios (and every closed milestone's again)
         on a fresh checkout of main. Re-checked only when main moves, or when a person asks (`mission recheck`)."""
@@ -508,8 +505,8 @@ class MissionHandlers:
                     cmd, rel = manifest["run"]["command"], manifest["run"]["dir"]
                     with S.Staged(path, rel, store, manifest):
                         for f in manifest["files"]:
-                            one = cmd.replace("{path}", f"{rel}/{f['name']}").replace("{name}", f["name"])
-                            r = self.runner.run(name, one.replace("{dir}", rel), self.f.spec.runner.timeout_s)
+                            one = S.command_for(cmd, rel, f["name"])
+                            r = self.runner.run(name, one, self.f.spec.runner.timeout_s)
                             results.append({"milestone": x["milestone"], "name": f["name"], "ok": r.ok})
             finally:
                 self.runner.release(name)

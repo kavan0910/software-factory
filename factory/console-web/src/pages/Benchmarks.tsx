@@ -67,7 +67,7 @@ export function Benchmarks({ version }: { version?: string }) {
 
 /** The scatter is rendered by the server (swfactory.benchviz) from our own run data, so it matches the reports.
  *  It draws at its own 640px width so its 12px labels stay 12px; while the model is scripted it stays short. */
-function Figure({ html, short }: { html: string; short?: boolean }) {
+function Figure({ html }: { html: string }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const root = ref.current;
@@ -92,5 +92,5 @@ function Figure({ html, short }: { html: string; short?: boolean }) {
     });
     return () => off.forEach((f) => f());
   }, [html]);
-  return <div className={`fig${short ? " short" : ""}`} ref={ref} dangerouslySetInnerHTML={{ __html: html }} />;
+  return <div className="fig" ref={ref} dangerouslySetInnerHTML={{ __html: html }} />;
 }

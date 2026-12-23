@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { ago, del, post, useLive } from "../api";
+import { ago, del, post, say, useLive } from "../api";
 import type { Toast } from "../App";
 import { useAuth } from "../auth";
 import { Empty, Failed, Icon, More, PageHead, Skeleton, TabPanel, Tabs } from "../ui";
@@ -45,7 +45,7 @@ export function Knowledge({ version, toast }: { version?: string; toast: Toast }
         if (!r.duplicate) added++;
         else bad.push(`${f.name}: already in the knowledge base`);
       } catch (e) {
-        bad.push(`${f.name}: ${String(e).replace(/^Error: /, "")}`);
+        bad.push(`${f.name}: ${say(e)}`);
       }
     }
     setProblems(bad);
@@ -58,7 +58,7 @@ export function Knowledge({ version, toast }: { version?: string; toast: Toast }
     try {
       then(await fn());
     } catch (e) {
-      toast(String(e).replace(/^Error: /, ""), true);
+      toast(say(e), true);
     }
   }
 

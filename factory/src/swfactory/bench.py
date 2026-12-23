@@ -41,8 +41,6 @@ from .schemas import Plan, QAReport, Questions, SecurityReport, Spec, TechReview
 from .tracker.local import LocalTracker
 from .workspace import Workspace, branch_for
 
-STAGES = ("clarify", "spec", "plan", "implement", "review", "source-review")
-
 
 class OverSpendCap(ValueError):
     pass

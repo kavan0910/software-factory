@@ -17,6 +17,7 @@ decide is what this module exists to avoid.
 
 from __future__ import annotations
 
+import bisect
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -178,7 +179,7 @@ class Masker:
 
     def find(self, text: str) -> list[tuple[int, int, str]]:
         """Non-overlapping (start, end, kind) spans; an earlier detector in DETECTORS wins an overlap."""
-        spans: list[tuple[int, int, str]] = []
+        spans: list[tuple[int, int, str]] = []  # kept sorted and apart, so only the two neighbours can overlap
         for d in self.detectors:
             for m in d.rx.finditer(text):
                 if d.group and m.group(d.group) is None:
@@ -189,10 +190,11 @@ class Masker:
                     continue
                 if any(a.fullmatch(value) for a in self.allow):
                     continue
-                if any(start < e and s < end for s, e, _ in spans):
+                i = bisect.bisect_left(spans, (start,))
+                if (i and spans[i - 1][1] > start) or (i < len(spans) and spans[i][0] < end):
                     continue
-                spans.append((start, end, d.kind))
-        return sorted(spans)
+                spans.insert(i, (start, end, d.kind))
+        return spans
 
     def mask(self, text: str) -> str:
         if not text:

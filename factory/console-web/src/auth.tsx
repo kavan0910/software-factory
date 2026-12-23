@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { get, post } from "./api";
+import { get, post, say } from "./api";
 import { Mark } from "./header";
 
 export type Role = "admin" | "manager" | "operator" | "viewer";
@@ -19,7 +19,6 @@ type Auth = {
   signOut: () => Promise<void>;
 };
 
-const say = (e: unknown) => String(e).replace(/^Error: /, "");
 const NONE = { write: false, admin: false, settings: false };
 const Ctx = createContext<Auth | null>(null);
 

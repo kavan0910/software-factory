@@ -28,6 +28,7 @@ from pathlib import Path
 import httpx
 
 from . import db
+from .config import ReleaseSpec
 from .profile import ReleaseProfile, load_profile
 from .schemas import Postmortem
 
@@ -272,6 +273,16 @@ def _step(raw) -> dict:
     return {"method": "GET", **raw}
 
 
+def over_budget(res: dict, spec: ReleaseSpec) -> list[str]:
+    """Why a canary run is a breach, in words; empty when it stayed inside both budgets."""
+    breach = []
+    if res["error_rate"] > spec.error_budget:
+        breach.append(f"{res['error_rate']:.1%} of {res['requests']} requests failed (budget {spec.error_budget:.1%})")
+    if res["p95_ms"] > spec.p95_ms:
+        breach.append(f"p95 {res['p95_ms']:.0f} ms (budget {spec.p95_ms:.0f} ms)")
+    return breach
+
+
 def run_canary(base_url: str, prof: ReleaseProfile, journeys: int, tag: str = "", budget: float | None = None) -> dict:
     """Send the declared journeys; count 5xx and unanswered requests as errors. With `budget`, stop as soon as the
     errors exceed what the budget allows for the whole canary (it can no longer hold), to limit the exposure."""
@@ -421,13 +432,7 @@ class ReleaseHandlers:
         prof = load_profile(self.workspace.root / "work" / f"release-{rel['id']}", repo.profile).release
         inst = self._instance(rel)
         res = run_canary(inst.url, prof, spec.journeys, tag=f"r{rel['id']}-", budget=spec.error_budget)
-        breach = []
-        if res["error_rate"] > spec.error_budget:
-            breach.append(
-                f"{res['error_rate']:.1%} of {res['requests']} requests failed (budget {spec.error_budget:.1%})"
-            )
-        if res["p95_ms"] > spec.p95_ms:
-            breach.append(f"p95 {res['p95_ms']:.0f} ms (budget {spec.p95_ms:.0f} ms)")
+        breach = over_budget(res, spec)
         now = self.clock()
         logs = self.staging.logs(inst)
         self.con.execute(
@@ -725,13 +730,7 @@ def exercise(f, workspace, plant: str | None = None, journeys: int | None = None
         canary = staging.start(910000 + stamp % 10000, can_path, prof, f.root)
         started.append(canary)
         res = run_canary(canary.url, prof, journeys or spec.journeys, tag="c", budget=spec.error_budget)
-        breach = []
-        if res["error_rate"] > spec.error_budget:
-            breach.append(
-                f"{res['error_rate']:.1%} of {res['requests']} requests failed (budget {spec.error_budget:.1%})"
-            )
-        if res["p95_ms"] > spec.p95_ms:
-            breach.append(f"p95 {res['p95_ms']:.0f} ms (budget {spec.p95_ms:.0f} ms)")
+        breach = over_budget(res, spec)
         out["canary"] = {**res, "breach": breach, "logs": staging.logs(canary)[-1500:]}
         if breach:
             staging.stop(canary)

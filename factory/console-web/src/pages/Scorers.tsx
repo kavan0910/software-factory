@@ -1,6 +1,7 @@
-import { useState } from "react";
-import { ago, label, tidy, useLive } from "../api";
+import { useMemo, useState } from "react";
+import { ago, tidy, useLive } from "../api";
 import type { Go } from "../App";
+import { nameOf } from "../stations";
 import { Empty, Failed, Icon, More, PageHead, Plate, Result, Skeleton, TabPanel, Tabs } from "../ui";
 
 type Data = {
@@ -9,8 +10,6 @@ type Data = {
   improvements: { id: number; scorer: string; tickets_json: string; title: string; pr_url: string | null; status: string; at: number }[];
   lessons: { id: number; text: string; kind: string; creator: string | null; repo: string | null; status: string; helped: number; used: number; source_ticket: string | null }[];
 };
-
-const nameOf = (key: string) => { const t = label(key.replace(/_/g, "-")); return t[0].toUpperCase() + t.slice(1); };
 
 type Tab = "results" | "scorers" | "learned";
 
@@ -53,14 +52,20 @@ const SHOWN = 30;
 /** Failures lead: each run says what failed and why. Everything that passed is one click away. */
 function Results({ data, runs, go }: { data: Data; runs: string[]; go: Go }) {
   const [all, setAll] = useState(false);
+  // Grouped once per fetch, not once per comparison: the poll renders this page every second. (`runs` comes from `data`.)
+  const { of, sorted } = useMemo(() => {
+    const of = new Map<string, Data["scores"]>(runs.map((t) => [t, []]));
+    for (const s of data.scores) of.get(s.ticket)!.push(s);
+    for (const list of of.values()) list.sort((a, b) => a.passed - b.passed || a.score - b.score);
+    const failed = new Map([...of].map(([t, list]) => [t, list.filter((s) => !s.passed).length]));
+    return { of, sorted: [...runs].sort((a, b) => failed.get(b)! - failed.get(a)!) };
+  }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!runs.length) return <Empty title="No run is scored yet"><p>The scorers grade a ticket when its pull request opens, and again at merge.</p></Empty>;
-  const of = (t: string) => data.scores.filter((s) => s.ticket === t).sort((a, b) => a.passed - b.passed || a.score - b.score);
-  const sorted = [...runs].sort((a, b) => of(b).filter((s) => !s.passed).length - of(a).filter((s) => !s.passed).length);
   return (
     <div className="card">
       <ul className="rows">
         {sorted.slice(0, all ? undefined : SHOWN).map((t) => {
-          const scores = of(t), bad = scores.filter((s) => !s.passed);
+          const scores = of.get(t)!, bad = scores.filter((s) => !s.passed);
           return (
             <li key={t}><More label={<><Plate k={t} /><b className="grow cut">{bad.length ? bad.map((s) => nameOf(s.scorer)).join(", ") : "All passed"}</b>
               <Result ok={!bad.length}>{scores.length - bad.length} of {scores.length}</Result></>}>

@@ -103,6 +103,15 @@ def _text(p: Path) -> str:
     return data.decode("utf-8", errors="replace")
 
 
+class HashedFiles(StaticFiles):
+    """The build's assets. Their names carry a hash of their content, so a browser never needs to ask again."""
+
+    def file_response(self, *a, **kw):
+        response = super().file_response(*a, **kw)
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
+
 class StartBody(BaseModel):
     project: str = ""
     key: str = ""
@@ -253,10 +262,12 @@ def create_app(
 
     # ------------------------------------------------------------------ live state
 
-    def needs_person(r) -> bool:
+    terminal = [n for n, s in f.blueprint.states.items() if s.terminal]
+    not_terminal = f"state NOT IN ({','.join('?' * len(terminal))})"
+
+    def needs_person(state: str, flags: dict) -> bool:
         """At a gate, or held after repeated errors until someone presses Retry."""
-        error = json.loads(r["flags_json"] or "{}").get("error")
-        return f.blueprint.states[r["state"]].human or retry.is_held(error, r["state"])
+        return f.blueprint.states[state].human or retry.is_held(flags.get("error"), state)
 
     @app.get("/api/state")
     def state(request: Request):
@@ -264,21 +275,21 @@ def create_app(
         keys = seen(request)
         v = con.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
         t = con.execute("SELECT COALESCE(MAX(id), 0) FROM transitions").fetchone()[0]
+        provider = credentials.provider_enabled(con)
         return {
             "version": f"{v}.{t}",
             "runner": ops.runner_status(),
             "line": "paused" if db.get_control(con, "paused") == "1" else "running",
             "held": [x for x in db.get_control(con, "hold").split(",") if x],
-            "harness": (
-                credentials.PROVIDERS[p].harness if (p := credentials.provider_enabled(con)) else f.spec.harness.default
-            ),
-            "byo": credentials.provider_enabled(con),
+            "harness": credentials.PROVIDERS[provider].harness if provider else f.spec.harness.default,
+            "byo": provider,
             "waiting": [
                 r["key"]
-                for r in con.execute("SELECT key, state, flags_json FROM tickets ORDER BY updated_at DESC")
-                if needs_person(r)
-                and not f.blueprint.states[r["state"]].terminal
-                and (keys is None or r["key"] in keys)
+                for r in con.execute(
+                    f"SELECT key, state, flags_json FROM tickets WHERE {not_terminal} ORDER BY updated_at DESC",
+                    terminal,
+                )
+                if (keys is None or r["key"] in keys) and needs_person(r["state"], json.loads(r["flags_json"] or "{}"))
             ],
             "now": time.time(),
         }
@@ -290,7 +301,10 @@ def create_app(
         names = {p["id"]: p["name"] for p in con.execute("SELECT id, name FROM projects")}
         rows = [
             r
-            for r in con.execute("SELECT * FROM tickets ORDER BY updated_at DESC").fetchall()
+            for r in con.execute(
+                "SELECT key, title, project, repo, state, creator, work_type, paused, flags_json, created_at"
+                " FROM tickets ORDER BY updated_at DESC"
+            ).fetchall()
             if keys is None or r["key"] in keys
         ]
         out = []
@@ -309,7 +323,7 @@ def create_app(
                     "your_role": access.role(r["project"]),
                     "repos": projects.ticket_repo_names(con, r["key"]) or [r["repo"]],
                     "state": r["state"],
-                    "human": needs_person(r),
+                    "human": needs_person(r["state"], flags),
                     "held": retry.is_held(flags.get("error"), r["state"]),
                     "terminal": f.blueprint.states[r["state"]].terminal,
                     "creator": r["creator"],
@@ -578,9 +592,10 @@ def create_app(
         improvements = (
             [dict(r) for r in con.execute("SELECT * FROM improvements ORDER BY id DESC")] if keys is None else []
         )
+        shown = ("id", "text", "kind", "creator", "repo", "status", "helped", "used", "source_ticket")  # no embedding
         lessons = [
-            {k: r[k] for k in ("id", "text", "kind", "creator", "repo", "status", "helped", "used", "source_ticket")}
-            for r in con.execute("SELECT * FROM lessons ORDER BY id DESC")
+            dict(r)
+            for r in con.execute(f"SELECT {', '.join(shown)} FROM lessons ORDER BY id DESC")
             if keys is None or (r["source_ticket"] or "").split("~")[0] in keys
         ]
         return {"scorers": defs, "scores": scores, "improvements": improvements, "lessons": lessons}
@@ -665,6 +680,13 @@ def create_app(
         except ValueError as e:
             raise HTTPException(409, str(e)) from e
 
+    def act_ok(fn, *a, refused: int = 400, **kw):
+        """`act`, for an operator action that answers {"ok": False, "error": ...} when it refuses."""
+        r = act(fn, *a, **kw)
+        if not r["ok"]:
+            raise HTTPException(refused, r["error"])
+        return r
+
     @app.post("/api/tickets")
     def start(body: StartBody, request: Request):
         access = request.state.access
@@ -682,7 +704,7 @@ def create_app(
                 raise projects.ProjectError(f"no ticket {key}", 404)  # a key no project owns: admins only
         except projects.ProjectError as e:
             refuse(e)
-        r = act(
+        return act_ok(
             ops.start_ticket,
             key=body.key or None,
             title=body.title or None,
@@ -691,16 +713,10 @@ def create_app(
             source="console",
             project=project,
         )
-        if not r["ok"]:
-            raise HTTPException(400, r["error"])
-        return r
 
     @app.post("/api/tickets/{key}/steer")
     def steer(key: str, body: NoteBody):
-        r = act(ops.steer, key, body.note, by="console")
-        if not r["ok"]:
-            raise HTTPException(400, r["error"])
-        return r
+        return act_ok(ops.steer, key, body.note, by="console")
 
     @app.post("/api/tickets/{key}/answer")
     def answer(key: str, body: AnswerBody):
@@ -763,17 +779,11 @@ def create_app(
 
     @app.post("/api/tickets/{key}/hooks/retry")
     def hooks_retry(key: str):
-        r = act(ops.retry_hooks, key, by="console")
-        if not r["ok"]:
-            raise HTTPException(400, r["error"])
-        return r
+        return act_ok(ops.retry_hooks, key, by="console")
 
     @app.post("/api/tickets/{key}/tpm-note")
     def tpm_note(key: str, body: NoteBody):
-        r = act(ops.tpm_note, key, body.note, by="console")
-        if not r["ok"]:
-            raise HTTPException(400, r["error"])
-        return r
+        return act_ok(ops.tpm_note, key, body.note, by="console")
 
     @app.post("/api/hold/release")
     def release_hold():
@@ -848,17 +858,11 @@ def create_app(
             data = base64.b64decode(body.content_b64, validate=True)
         except (binascii.Error, ValueError) as e:
             raise HTTPException(400, "content_b64 is not valid base64") from e
-        r = act(ops.kb_add, body.name, data, by="console")
-        if not r["ok"]:
-            raise HTTPException(400, r["error"])
-        return r
+        return act_ok(ops.kb_add, body.name, data, by="console")
 
     @app.delete("/api/knowledge/{doc}")
     def knowledge_remove(doc: int):
-        r = act(ops.kb_remove, doc)
-        if not r["ok"]:
-            raise HTTPException(404, r["error"])
-        return r
+        return act_ok(ops.kb_remove, doc, refused=404)
 
     @app.post("/api/knowledge/search")
     def knowledge_search(body: QueryBody):
@@ -952,7 +956,7 @@ def create_app(
         return FileResponse(p, headers={"Cache-Control": "no-cache"} if p.suffix == ".html" else None)
 
     if (STATIC / "index.html").exists():
-        app.mount("/assets", StaticFiles(directory=STATIC / "assets"), name="assets")
+        app.mount("/assets", HashedFiles(directory=STATIC / "assets"), name="assets")
 
         @app.get("/console")
         def console_bare():

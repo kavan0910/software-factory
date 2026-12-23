@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ago, del, patch, post, useLive } from "../api";
+import { ago, del, patch, post, say, useLive } from "../api";
 import { Avatar, ROLES, accountKind, aRole, generatePassword, projectRoleName, roleHelp, roleName, useAuth, type ProjectRole, type Role } from "../auth";
 import { ConfirmDialog, type Ask } from "../confirm";
 import { Dialog, Failed, Icon, More, PageHead, Result, Skeleton, TabPanel, Tabs } from "../ui";
@@ -9,7 +9,6 @@ type Invite = { id: string; hint: string; role: Role; status: "active" | "used" 
 type Data = { users: Account[]; invites: Invite[] };
 type Fresh = { id: string; code: string; expires_at: number; role: Role };
 
-const say = (e: unknown) => String(e).replace(/^Error: /, "");
 const LIFETIMES: [number, string][] = [[5, "5 minutes"], [10, "10 minutes"], [15, "15 minutes"], [30, "30 minutes"], [60, "1 hour"], [1440, "1 day"]];
 
 async function copy(text: string) {

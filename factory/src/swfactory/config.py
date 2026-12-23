@@ -575,9 +575,16 @@ class Factory(BaseModel):
 # ---------- loading ----------
 
 
+_FAST_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)  # libyaml when it is there: the same values, faster
+
+
 def _yaml(path: Path) -> object:
     with path.open() as f:
-        return yaml.safe_load(f)
+        try:
+            return yaml.load(f.read(), Loader=_FAST_LOADER)
+        except yaml.YAMLError:  # read again by the Python loader, whose messages name the file and show the line
+            f.seek(0)
+            return yaml.safe_load(f)
 
 
 def _load(path: Path, model: type[BaseModel], problems: list[str]):
@@ -685,6 +692,130 @@ def _load_spec(root: Path, problems: list[str]) -> FactorySpec | None:
     return None
 
 
+def _check_agents(
+    spec: FactorySpec,
+    bp: Blueprint | None,
+    agents: dict[str, AgentSpec],
+    tools: dict[str, ToolSpec],
+    skills: set[str],
+    problems: list[str],
+) -> None:
+    for role in ("pm", "tpm", "lead"):
+        if role not in agents:
+            problems.append(f"agents: required agent '{role}' is missing")
+    for a in agents.values():
+        if a.model not in spec.models:
+            problems.append(f"agents/{a.role}.yaml: model '{a.model}' is not in factory.yaml models")
+        for st in a.stages:
+            if bp is not None and st not in bp.states and st not in OFFLINE_STAGES and st not in INLINE_STAGES:
+                problems.append(f"agents/{a.role}.yaml: stage '{st}' is not a blueprint state")
+        for t in a.tools:
+            if t not in tools:
+                problems.append(f"agents/{a.role}.yaml: tool '{t}' is not in the registry ({spec.tools_dir}/)")
+        for s in a.skills:
+            if s not in skills:
+                problems.append(f"agents/{a.role}.yaml: skill '{s}' has no {spec.skills_dir}/{s}/SKILL.md")
+
+
+def _load_scorers(
+    root: Path, spec: FactorySpec, agents: dict[str, AgentSpec], problems: list[str]
+) -> dict[str, ScorerSpec]:
+    scorers: dict[str, ScorerSpec] = {}
+    for f in sorted((root / spec.scorers_dir).glob("*.yaml")):
+        sc = _load(f, ScorerSpec, problems)
+        if sc is None:
+            continue
+        if sc.name != f.stem:
+            problems.append(f"{f.name}: name '{sc.name}' must match the file name")
+        if sc.model not in spec.models:
+            problems.append(f"scorers/{f.name}: model '{sc.model}' is not in factory.yaml models")
+        if sc.owner not in agents:
+            problems.append(f"scorers/{f.name}: owner '{sc.owner}' is not an agent")
+        if not (root / sc.improves).exists():
+            problems.append(f"scorers/{f.name}: improves '{sc.improves}' does not exist")
+        if sc.kind != "code" and not sc.rubric.strip():
+            problems.append(f"scorers/{f.name}: a {sc.kind} scorer needs a rubric for its judge")
+        scorers[sc.name] = sc
+    return scorers
+
+
+def _check_clone_dirs(spec: FactorySpec, problems: list[str]) -> None:
+    # A clone lives in a folder named after the last part of the address, so two repos ending the same way would share
+    # one clone and trample each other's branches.
+    seen_dirs: dict[str, str] = {}
+    for rname, r in spec.repos.items():
+        folder = r.url.rstrip("/").split("/")[-1].removesuffix(".git")
+        if folder in seen_dirs:
+            problems.append(
+                f"repos '{seen_dirs[folder]}' and '{rname}' both end in '{folder}': they would share one clone"
+            )
+        seen_dirs.setdefault(folder, rname)
+
+
+def _load_charters(root: Path, spec: FactorySpec, problems: list[str]) -> dict[str, CharterSpec]:
+    charters: dict[str, CharterSpec] = {}
+    for f in sorted((root / spec.charters_dir).glob("*.yaml")):
+        ch = _load(f, CharterSpec, problems)
+        if ch is None:
+            continue
+        where = f"{spec.charters_dir}/{f.name}"
+        if ch.name != f.stem:
+            problems.append(f"{where}: name '{ch.name}' must match the file name")
+        if ch.repo not in spec.repos:
+            problems.append(f"{where}: repo '{ch.repo}' is not in factory.yaml repos")
+        if ch.scope.project and ch.scope.project not in spec.tracker.projects:
+            problems.append(f"{where}: project '{ch.scope.project}' is not in tracker.projects")
+        if ch.scope.issue_type not in spec.tracker.issue_types:
+            problems.append(f"{where}: issue type '{ch.scope.issue_type}' is not in tracker.issue_types")
+        if len({o.id for o in ch.objectives}) != len(ch.objectives):
+            problems.append(f"{where}: objective ids must be unique")
+        for o in ch.objectives:
+            if o.kind == "command" and not o.run.strip():
+                problems.append(f"{where}: objective '{o.id}' (command) needs `run`")
+            if o.kind == "metric" and not o.metric.strip():
+                problems.append(f"{where}: objective '{o.id}' (metric) needs `metric`")
+        charters[ch.name] = ch
+    return charters
+
+
+def _load_recipes(root: Path, spec: FactorySpec, problems: list[str]) -> dict[str, RecipeSpec]:
+    recipes: dict[str, RecipeSpec] = {}
+    for f in sorted((root / spec.automations_dir).glob("*.yaml")):
+        rc = _load(f, RecipeSpec, problems)
+        if rc is None:
+            continue
+        where = f"{spec.automations_dir}/{f.name}"
+        if rc.name != f.stem:
+            problems.append(f"{where}: name '{rc.name}' must match the file name")
+        if rc.repo not in spec.repos:
+            problems.append(f"{where}: repo '{rc.repo}' is not in factory.yaml repos")
+        if rc.issue_type not in spec.tracker.issue_types:
+            problems.append(f"{where}: issue type '{rc.issue_type}' is not in tracker.issue_types")
+        if rc.agent and not rc.prompt.strip():
+            problems.append(f"{where}: an agent recipe needs a prompt")
+        if not rc.agent and not rc.run:
+            problems.append(f"{where}: a recipe needs `run` commands (or agent: true with a prompt)")
+        if rc.kind == "check" and rc.agent:
+            problems.append(f"{where}: a check recipe runs commands, not an agent")
+        recipes[rc.name] = rc
+    return recipes
+
+
+def _check_budget(spec: FactorySpec, bp: Blueprint | None, problems: list[str]) -> None:
+    for key in ("soft", "hard"):
+        if key not in spec.budget_usd:
+            problems.append(f"factory.yaml: budget_usd.{key} is required")
+    if {"soft", "hard"} <= spec.budget_usd.keys() and spec.budget_usd["soft"] >= spec.budget_usd["hard"]:
+        problems.append("factory.yaml: budget_usd.soft must be below budget_usd.hard")
+    if bp is not None:  # one budget, not two that drift apart (MNT-1): the blueprint's copy must match factory.yaml
+        for key in ("soft", "hard"):
+            if key in bp.policies.budget_usd and bp.policies.budget_usd[key] != spec.budget_usd.get(key):
+                problems.append(
+                    f"blueprint policies.budget_usd.{key} ({bp.policies.budget_usd[key]:g}) differs from factory.yaml "
+                    f"budget_usd.{key} ({spec.budget_usd.get(key, 0):g}); factory.yaml is the one enforced"
+                )
+
+
 def load_factory(root: str | Path = ".") -> Factory:
     root = Path(root).resolve()
     problems: list[str] = []
@@ -713,91 +844,14 @@ def load_factory(root: str | Path = ".") -> Factory:
 
     skills = {p.parent.name for p in (root / spec.skills_dir).glob("*/SKILL.md")}
 
-    for role in ("pm", "tpm", "lead"):
-        if role not in agents:
-            problems.append(f"agents: required agent '{role}' is missing")
-    for a in agents.values():
-        if a.model not in spec.models:
-            problems.append(f"agents/{a.role}.yaml: model '{a.model}' is not in factory.yaml models")
-        for st in a.stages:
-            if bp is not None and st not in bp.states and st not in OFFLINE_STAGES and st not in INLINE_STAGES:
-                problems.append(f"agents/{a.role}.yaml: stage '{st}' is not a blueprint state")
-        for t in a.tools:
-            if t not in tools:
-                problems.append(f"agents/{a.role}.yaml: tool '{t}' is not in the registry ({spec.tools_dir}/)")
-        for s in a.skills:
-            if s not in skills:
-                problems.append(f"agents/{a.role}.yaml: skill '{s}' has no {spec.skills_dir}/{s}/SKILL.md")
-    scorers: dict[str, ScorerSpec] = {}
-    for f in sorted((root / spec.scorers_dir).glob("*.yaml")):
-        sc = _load(f, ScorerSpec, problems)
-        if sc is None:
-            continue
-        if sc.name != f.stem:
-            problems.append(f"{f.name}: name '{sc.name}' must match the file name")
-        if sc.model not in spec.models:
-            problems.append(f"scorers/{f.name}: model '{sc.model}' is not in factory.yaml models")
-        if sc.owner not in agents:
-            problems.append(f"scorers/{f.name}: owner '{sc.owner}' is not an agent")
-        if not (root / sc.improves).exists():
-            problems.append(f"scorers/{f.name}: improves '{sc.improves}' does not exist")
-        if sc.kind != "code" and not sc.rubric.strip():
-            problems.append(f"scorers/{f.name}: a {sc.kind} scorer needs a rubric for its judge")
-        scorers[sc.name] = sc
+    _check_agents(spec, bp, agents, tools, skills, problems)
+    scorers = _load_scorers(root, spec, agents, problems)
     if any(sc.kind != "code" for sc in scorers.values()) and "scorer" not in agents:
         problems.append("agents: judged scorers need agents/scorer.yaml")
     _check_hooks(spec, bp, problems)
-    # A clone lives in a folder named after the last part of the address, so two repos ending the same way would share
-    # one clone and trample each other's branches.
-    seen_dirs: dict[str, str] = {}
-    for rname, r in spec.repos.items():
-        folder = r.url.rstrip("/").split("/")[-1].removesuffix(".git")
-        if folder in seen_dirs:
-            problems.append(
-                f"repos '{seen_dirs[folder]}' and '{rname}' both end in '{folder}': they would share one clone"
-            )
-        seen_dirs.setdefault(folder, rname)
-    charters: dict[str, CharterSpec] = {}
-    for f in sorted((root / spec.charters_dir).glob("*.yaml")):
-        ch = _load(f, CharterSpec, problems)
-        if ch is None:
-            continue
-        where = f"{spec.charters_dir}/{f.name}"
-        if ch.name != f.stem:
-            problems.append(f"{where}: name '{ch.name}' must match the file name")
-        if ch.repo not in spec.repos:
-            problems.append(f"{where}: repo '{ch.repo}' is not in factory.yaml repos")
-        if ch.scope.project and ch.scope.project not in spec.tracker.projects:
-            problems.append(f"{where}: project '{ch.scope.project}' is not in tracker.projects")
-        if ch.scope.issue_type not in spec.tracker.issue_types:
-            problems.append(f"{where}: issue type '{ch.scope.issue_type}' is not in tracker.issue_types")
-        if len({o.id for o in ch.objectives}) != len(ch.objectives):
-            problems.append(f"{where}: objective ids must be unique")
-        for o in ch.objectives:
-            if o.kind == "command" and not o.run.strip():
-                problems.append(f"{where}: objective '{o.id}' (command) needs `run`")
-            if o.kind == "metric" and not o.metric.strip():
-                problems.append(f"{where}: objective '{o.id}' (metric) needs `metric`")
-        charters[ch.name] = ch
-    recipes: dict[str, RecipeSpec] = {}
-    for f in sorted((root / spec.automations_dir).glob("*.yaml")):
-        rc = _load(f, RecipeSpec, problems)
-        if rc is None:
-            continue
-        where = f"{spec.automations_dir}/{f.name}"
-        if rc.name != f.stem:
-            problems.append(f"{where}: name '{rc.name}' must match the file name")
-        if rc.repo not in spec.repos:
-            problems.append(f"{where}: repo '{rc.repo}' is not in factory.yaml repos")
-        if rc.issue_type not in spec.tracker.issue_types:
-            problems.append(f"{where}: issue type '{rc.issue_type}' is not in tracker.issue_types")
-        if rc.agent and not rc.prompt.strip():
-            problems.append(f"{where}: an agent recipe needs a prompt")
-        if not rc.agent and not rc.run:
-            problems.append(f"{where}: a recipe needs `run` commands (or agent: true with a prompt)")
-        if rc.kind == "check" and rc.agent:
-            problems.append(f"{where}: a check recipe runs commands, not an agent")
-        recipes[rc.name] = rc
+    _check_clone_dirs(spec, problems)
+    charters = _load_charters(root, spec, problems)
+    recipes = _load_recipes(root, spec, problems)
     for name in spec.enable.charters:
         if name in charters:
             charters[name] = charters[name].model_copy(update={"enabled": True})
@@ -810,18 +864,7 @@ def load_factory(root: str | Path = ".") -> Factory:
             problems.append(f"enable.recipes: no recipe {name!r}")
     if charters and "charter" not in agents:
         problems.append("agents: charters need agents/charter.yaml")
-    for key in ("soft", "hard"):
-        if key not in spec.budget_usd:
-            problems.append(f"factory.yaml: budget_usd.{key} is required")
-    if {"soft", "hard"} <= spec.budget_usd.keys() and spec.budget_usd["soft"] >= spec.budget_usd["hard"]:
-        problems.append("factory.yaml: budget_usd.soft must be below budget_usd.hard")
-    if bp is not None:  # one budget, not two that drift apart (MNT-1): the blueprint's copy must match factory.yaml
-        for key in ("soft", "hard"):
-            if key in bp.policies.budget_usd and bp.policies.budget_usd[key] != spec.budget_usd.get(key):
-                problems.append(
-                    f"blueprint policies.budget_usd.{key} ({bp.policies.budget_usd[key]:g}) differs from factory.yaml "
-                    f"budget_usd.{key} ({spec.budget_usd.get(key, 0):g}); factory.yaml is the one enforced"
-                )
+    _check_budget(spec, bp, problems)
 
     if problems:
         raise FactoryConfigError(problems)

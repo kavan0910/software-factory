@@ -7,14 +7,13 @@ import { Decide, Matter, acts } from "../decide";
 import { LineControls } from "../header";
 import { useSent } from "../sent";
 import { LineMap, MIN_W, geometry, useWidth, type BP } from "../linemap";
-import { station } from "../stations";
+import { cap, station } from "../stations";
 import type { Detail } from "../ticket";
 import { Dialog, EASE, Empty, Failed, GLIDE, Icon, PageHead, Plate, Skeleton, Spark, Stat, StateChip } from "../ui";
 
 type Spend = { merged: number; by_day: { day: string; cost_usd: number }[]; by_agent: { cost_usd: number }[] };
 export type Table = { rows: TicketRow[] | null; error: string | null; retry: () => void };
 
-const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 const QUEUE = 4; // more than this and the list is for Runs, not for here
 const ROWS = 5;
 export const since = (ts: number, now?: number) => ago(ts, now).replace(/ ago$/, "");

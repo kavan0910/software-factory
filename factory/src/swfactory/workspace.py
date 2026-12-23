@@ -11,6 +11,7 @@ Credentials never enter a worktree: clone/fetch/push run on the host through the
 from __future__ import annotations
 
 import fnmatch
+import glob
 import re
 import subprocess
 from pathlib import Path
@@ -82,25 +83,23 @@ def _work_root(cwd: Path) -> Path | None:
     return hits[-1] if hits else None
 
 
-def trusted_gitdir(cwd: Path) -> Path | None:
+def trusted_gitdir(work_root: Path) -> Path:
     """The git admin dir for a factory worktree, found from the host-only clone, never from the worktree's own .git.
 
     A worktree is bind-mounted read-write into the sandbox, so its `.git` file (or a `.git` directory put in its
     place) is attacker-controlled: following it would let sandboxed code choose the git config, hooks and credential
     helpers that host git uses. Each clone's `.git/worktrees/<name>/gitdir` file lives on the host only and names the
-    worktree it belongs to, so we look the worktree up there. Returns None for a clone itself (or any path the factory
-    does not manage); raises for a managed worktree that no clone claims."""
-    work_root = _work_root(cwd)
-    if work_root is None:
-        return None
+    worktree it belongs to, so we look the worktree up there; raises when no clone claims it. Git names <name> after
+    the worktree's folder, so those are read first; only the content decides, and the rest are still tried."""
     repos = work_root.parent.parent / "repos"
     want = work_root / ".git"
-    for gitdir_file in repos.glob("*/.git/worktrees/*/gitdir"):
-        try:
-            if Path(gitdir_file.read_text().strip()).resolve() == want:
-                return gitdir_file.parent
-        except OSError:
-            continue
+    for name in (f"{glob.escape(work_root.name)}*", "*"):
+        for gitdir_file in repos.glob(f"*/.git/worktrees/{name}/gitdir"):
+            try:
+                if Path(gitdir_file.read_text().strip()).resolve() == want:
+                    return gitdir_file.parent
+            except OSError:
+                continue
     raise WorkspaceError(f"no trusted git dir for {work_root}: refusing to follow its .git")
 
 
@@ -113,22 +112,31 @@ def git_env_for(cwd: Path) -> dict[str, str]:
         "GIT_CONFIG_KEY_1": "core.fsmonitor",
         "GIT_CONFIG_VALUE_1": "false",
     }
-    gd = trusted_gitdir(cwd)
-    if gd is not None:
-        env.update({"GIT_DIR": str(gd), "GIT_WORK_TREE": str(_work_root(cwd))})
+    work_root = _work_root(cwd)
+    if work_root is not None:
+        env.update({"GIT_DIR": str(trusted_gitdir(work_root)), "GIT_WORK_TREE": str(work_root)})
     return env
 
 
 def _git(cwd: Path, *args: str, check: bool = True, timeout: int = 300) -> str:
     cwd = Path(cwd)
-    gd = trusted_gitdir(cwd)
+    work_root = _work_root(cwd)
     where = []
-    if gd is not None:
-        where = ["--git-dir", str(gd), "--work-tree", str(_work_root(cwd))]
+    if work_root is not None:
+        where = ["--git-dir", str(trusted_gitdir(work_root)), "--work-tree", str(work_root)]
     p = subprocess.run(["git", *GIT_HARDENING, *where, *args], cwd=cwd, capture_output=True, text=True, timeout=timeout)
     if check and p.returncode != 0:
         raise WorkspaceError(f"git {' '.join(args)} failed: {p.stderr.strip()[-1500:]}")
     return p.stdout
+
+
+def _exclude_file(path: Path) -> Path:
+    exclude = Path(_git(path, "rev-parse", "--git-path", "info/exclude").strip())
+    return exclude if exclude.is_absolute() else path / exclude
+
+
+def _names(out: str) -> list[str]:
+    return [f for f in out.splitlines() if f]
 
 
 class Workspace:
@@ -176,8 +184,7 @@ class Workspace:
         _git(path, "config", "user.name", name)
         _git(path, "config", "user.email", email)
         # Build and test output must never become part of a change, even when the repo forgets to ignore it.
-        exclude = Path(_git(path, "rev-parse", "--git-path", "info/exclude").strip())
-        exclude = exclude if exclude.is_absolute() else path / exclude
+        exclude = _exclude_file(path)
         exclude.parent.mkdir(parents=True, exist_ok=True)
         with exclude.open("a") as fh:
             fh.write("\n" + "\n".join(GENERATED) + "\n")
@@ -186,8 +193,9 @@ class Workspace:
     def ensure_commit(self, repo_url: str, sha: str) -> Path:
         """Make a commit available in the clone (fetching every branch, then the SHA itself if needed)."""
         clone = self.clone_dir(repo_url)
-        if _git(clone, "cat-file", "-t", sha, check=False).strip() != "commit":
-            _git(clone, "fetch", "--quiet", "origin", "+refs/heads/*:refs/remotes/origin/*", check=False)
+        if _git(clone, "cat-file", "-t", sha, check=False).strip() == "commit":
+            return clone
+        _git(clone, "fetch", "--quiet", "origin", "+refs/heads/*:refs/remotes/origin/*", check=False)
         if _git(clone, "cat-file", "-t", sha, check=False).strip() != "commit":
             _git(clone, "fetch", "--quiet", "origin", sha)
         return clone
@@ -198,7 +206,7 @@ class Workspace:
     def files_between(self, repo_url: str, base: str, head: str) -> list[str]:
         clone = self.ensure_commit(repo_url, base)
         self.ensure_commit(repo_url, head)
-        return [f for f in _git(clone, "diff", "--name-only", base, head).splitlines() if f]
+        return _names(_git(clone, "diff", "--name-only", base, head))
 
     @staticmethod
     def shas(path: Path, base: str) -> dict:
@@ -336,8 +344,7 @@ class Workspace:
     @staticmethod
     def exclude(path: Path, patterns: list[str]) -> None:
         """Keep these paths out of every commit from this worktree (added to its info/exclude)."""
-        exclude = Path(_git(path, "rev-parse", "--git-path", "info/exclude").strip())
-        exclude = exclude if exclude.is_absolute() else path / exclude
+        exclude = _exclude_file(path)
         have = exclude.read_text().splitlines() if exclude.exists() else []
         new = [p for p in patterns if p not in have]
         if new:
@@ -350,20 +357,29 @@ class Workspace:
         return _git(path, "diff", "--cached", "--stat", "--patch")
 
     @staticmethod
-    def diff_from(path: Path, base: str) -> str:
-        """Everything the branch changed since `base`, committed or not (`diff`: only what is not committed)."""
-        _git(path, "add", "-A")
+    def diff_from(path: Path, base: str, *, staged: bool = False) -> str:
+        """Everything the branch changed since `base`, committed or not (`diff`: only what is not committed).
+        `staged`: the caller has just looked at the tree and nothing has written to it since."""
+        if not staged:
+            _git(path, "add", "-A")
         return _git(path, "diff", "--cached", "--patch", base)
 
     @staticmethod
     def changed_from(path: Path, base: str) -> list[str]:
         _git(path, "add", "-A")
-        return [f for f in _git(path, "diff", "--cached", "--name-only", base).splitlines() if f]
+        return _names(_git(path, "diff", "--cached", "--name-only", base))
 
     @staticmethod
     def changed_files(path: Path) -> list[str]:
         _git(path, "add", "-A")
-        return [f for f in _git(path, "diff", "--cached", "--name-only").splitlines() if f]
+        return _names(_git(path, "diff", "--cached", "--name-only"))
+
+    @staticmethod
+    def snapshot(path: Path, base: str) -> tuple[str, list[str], str]:
+        """(diff, changed_files, diff_from base) of one moment: the tree is staged once, not once for each."""
+        diff = Workspace.diff(path)
+        changed = _names(_git(path, "diff", "--cached", "--name-only"))
+        return diff, changed, Workspace.diff_from(path, base, staged=True)
 
     @staticmethod
     def commit(path: Path, message: str) -> str | None:

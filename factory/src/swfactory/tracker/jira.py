@@ -48,6 +48,9 @@ def _adf(body: str, mention_id: str | None) -> dict:
     return {"type": "doc", "version": 1, "content": paragraphs}
 
 
+FIELDS = ["summary", "description", "reporter", "assignee", "status", "issuetype", "project", "updated"]
+
+
 class JiraTracker:
     def __init__(self, site: str, email: str, token: str, bot: str, transport: httpx.BaseTransport | None = None):
         self.bot = bot
@@ -96,16 +99,7 @@ class JiraTracker:
             body = {
                 "jql": jql,
                 "maxResults": 50,
-                "fields": [
-                    "summary",
-                    "description",
-                    "reporter",
-                    "assignee",
-                    "status",
-                    "issuetype",
-                    "project",
-                    "updated",
-                ],
+                "fields": FIELDS,
             }
             if token:
                 body["nextPageToken"] = token
@@ -125,16 +119,7 @@ class JiraTracker:
             json={
                 "jql": jql,
                 "maxResults": 50,
-                "fields": [
-                    "summary",
-                    "description",
-                    "reporter",
-                    "assignee",
-                    "status",
-                    "issuetype",
-                    "project",
-                    "updated",
-                ],
+                "fields": FIELDS,
             },
         )
         return [self._issue(i) for i in page.get("issues", [])]

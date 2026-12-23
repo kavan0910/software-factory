@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from . import auth
+from . import auth, db
 
 if TYPE_CHECKING:
     from .config import Factory, FactorySpec
@@ -111,8 +111,7 @@ def seed_default(con: sqlite3.Connection, spec: FactorySpec) -> bool:
         return False
     auth.ensure(con)  # project_members points at users
     now = time.time()
-    con.execute("BEGIN IMMEDIATE")
-    try:
+    with db.transaction(con):
         if not con.execute("SELECT 1 FROM projects LIMIT 1").fetchone():
             con.execute(
                 "INSERT INTO projects (id, name, description, tracker_keys, created_at) VALUES (?, ?, ?, ?, ?)",
@@ -140,10 +139,6 @@ def seed_default(con: sqlite3.Connection, spec: FactorySpec) -> bool:
         con.execute(
             "INSERT OR REPLACE INTO control (key, value) VALUES ('projects:seeded', '1')",
         )
-        con.execute("COMMIT")
-    except BaseException:
-        con.execute("ROLLBACK")
-        raise
     return True
 
 

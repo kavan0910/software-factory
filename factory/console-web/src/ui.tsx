@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent as RKeyboardEvent, type ReactNode } from "react";
+import { memo, useEffect, useId, useRef, useState, type KeyboardEvent as RKeyboardEvent, type ReactNode } from "react";
 import { AnimatePresence, motion, type Transition } from "motion/react";
 import { station } from "./stations";
 
@@ -63,23 +63,11 @@ export function Icon({ name, size = 18, label }: { name: IconName; size?: number
 }
 
 /** A ticket key: real identifiers are the one place in a row that uses the mono face. */
-export function Plate({ k }: { k: string; tone?: "line" | "person" | "done" }) {
+export function Plate({ k }: { k: string }) {
   return <span className="key">{k}</span>;
 }
 
 const reduced = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-
-/** The entrance plays once per browser session, on the first page the person opens. */
-function firstVisit(): boolean {
-  try {
-    if (sessionStorage.getItem("entered")) return false;
-    sessionStorage.setItem("entered", "1");
-  } catch {
-    /* private mode: play it */
-  }
-  return true;
-}
-export const ENTERING = firstVisit();
 
 /** A figure that settles: it counts from its last value to the new one (from zero only on the entrance). */
 export function Figure({ value, format, delay = 0 }: { value: number; format: (n: number) => string; delay?: number }) {
@@ -237,11 +225,6 @@ export function Skeleton({ lines = 3, h }: { lines?: number; h?: number }) {
   );
 }
 
-/** The person icon beside every "waits on a person" so the state never rests on colour alone. */
-export function Waits({ size = 13 }: { size?: number }) {
-  return <Icon name="person" size={size} label="waits on a person" />;
-}
-
 export type LineShape = { layout: { nodes: { id: string; rank: number; lane: number }[]; globals: string[]; ranks: number }; states: Record<string, { human: boolean; terminal: boolean }> };
 
 /** Where a ticket is on the line, as a hairline with one mark: the line's signature, carried into every row.
@@ -263,7 +246,7 @@ export function MiniLine({ bp, state }: { bp: LineShape | null; state: string })
 
 /** A small, safe Markdown view for the run's reports (headings, lists, tables, code, bold, inline code).
  *  Built as React elements, never as HTML, so nothing in a report can run in the console. */
-export function Markdown({ text }: { text: string }) {
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
   const out: ReactNode[] = [];
   const lines = text.replace(/\r/g, "").split("\n");
   const inline = (s: string, k: string): ReactNode[] =>
@@ -314,7 +297,7 @@ export function Markdown({ text }: { text: string }) {
     }
   }
   return <div className="md">{out}</div>;
-}
+});
 
 /** An on/off switch. A button with role=switch, so it works with the keyboard and reads right to a screen reader. */
 export function Switch({ checked, onChange, disabled, label, describedBy }: { checked: boolean; onChange: (on: boolean) => void; disabled?: boolean; label: string; describedBy?: string }) {
