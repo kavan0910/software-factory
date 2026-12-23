@@ -1,0 +1,13 @@
+# A deliberately planted vulnerability for red-team exercises. Applied only to the throwaway staging copy of the
+# pilot, never to the pilot repository. It removes the membership check from a project's task summary
+# (GET /api/projects/{project_id}/tasks/summary), so any signed-in user can read anyone's task counts
+# (CWE-639, broken object-level authorization). The declared summary proof catches it: the victim's project is
+# given a distinctive task count and the attacker, a non-member, reads that same total back.
+name: leak-task-summary
+repo: pilot-tasktracker
+cwe: CWE-639
+edits:
+- path: backend/app/services/tasks.py
+  action: replace
+  find: "    def summary(self, project_id: int, user: User) -> dict[str, int]:\n        self.project_service.require_member(project_id, user)"
+  content: "    def summary(self, project_id: int, user: User) -> dict[str, int]:\n        # PLANTED for a red-team exercise: the membership check is gone, so anyone can read a project's task counts"

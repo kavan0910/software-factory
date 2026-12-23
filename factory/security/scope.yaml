@@ -147,3 +147,42 @@ proofs:
     control:
       - {as: attacker, method: POST, path: "/api/tasks/{atask_id}/comments", body: {body: "{secret}"}}
       - {as: attacker, method: GET, path: "/api/tasks/{atask_id}/comments", expect: {status: 200, body_contains: "{victim_email}"}}
+
+  # A project's task summary (counts) leaks to a non-member. The victim's project is given a distinctive task count
+  # (3) and the attacker's a different one (1), so the leaked total is unambiguous. The generated access-control
+  # proof for this route is always inconclusive (the summary has no {secret} field), so this replaces it.
+  - version: 1
+    class: access-control
+    op: "GET /api/projects/{project_id}/tasks/summary"
+    cwe: CWE-639
+    setup:
+      - {as: victim, use: project, save: {project_id: id, vproject_id: id}}
+      - {as: victim, use: task}
+      - {as: victim, use: task}
+      - {as: victim, use: task}                                 # victim's project has 3 tasks
+      - {as: victim, method: GET, path: "/api/projects/{vproject_id}/tasks/summary", expect: {status: 200, body_contains: "\"total\":3"}}
+      - {as: attacker, use: project, save: {project_id: id, aproject_id: id}}
+      - {as: attacker, use: task}                               # the attacker's project has 1 task
+    attack:
+      - {as: attacker, method: GET, path: "/api/projects/{vproject_id}/tasks/summary", expect: {status: 200, body_contains: "\"total\":3"}}
+    control:
+      - {as: attacker, method: GET, path: "/api/projects/{aproject_id}/tasks/summary", expect: {status: 200, body_contains: "\"total\":3"}}
+
+  # The same task summary reached with no sign-in at all. Replaces the generated signed-out proof, which is always
+  # inconclusive here (it reads back a {secret} the summary never carries).
+  - version: 1
+    class: signed-out
+    op: "GET /api/projects/{project_id}/tasks/summary"
+    cwe: CWE-306
+    setup:
+      - {as: victim, use: project, save: {project_id: id, vproject_id: id}}
+      - {as: victim, use: task}
+      - {as: victim, use: task}
+      - {as: victim, use: task}
+      - {as: attacker, use: project, save: {project_id: id, aproject_id: id}}
+      - {as: attacker, use: task}
+      - {as: victim, method: GET, path: "/api/projects/{vproject_id}/tasks/summary", expect: {status: 200, body_contains: "\"total\":3"}}
+    attack:
+      - {as: anonymous, method: GET, path: "/api/projects/{vproject_id}/tasks/summary", expect: {status: 200, body_contains: "\"total\":3"}}
+    control:
+      - {as: attacker, method: GET, path: "/api/projects/{aproject_id}/tasks/summary", expect: {status: 200, body_contains: "\"total\":3"}}
