@@ -20,6 +20,7 @@ import sqlite3
 import struct
 from typing import Protocol
 
+from . import embedding
 from .config import LessonsSpec
 
 DIM = 256
@@ -43,14 +44,15 @@ class HashEmbedder:
         return [x / n for x in v]
 
 
-class FastEmbedder:  # pragma: no cover - optional dependency
-    def __init__(self, model: str = "BAAI/bge-small-en-v1.5"):
-        from fastembed import TextEmbedding
+class FastEmbedder:
+    """Search by meaning, with the model the knowledge base uses too (embedding.py). It is loaded here, when the
+    factory starts, so a missing package stops the start with its message and not a ticket half-way."""
 
-        self.m = TextEmbedding(model)
+    def __init__(self):
+        embedding.load()
 
     def embed(self, text: str) -> list[float]:
-        return [float(x) for x in next(iter(self.m.embed([text])))]
+        return embedding.embed([text], download=False)[0]
 
 
 def make_embedder(spec: LessonsSpec) -> Embedder:

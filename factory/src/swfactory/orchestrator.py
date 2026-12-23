@@ -25,7 +25,21 @@ from typing import Any, TypedDict
 
 import httpx
 
-from . import alerts, brevity, clarify, db, extras, forecast, projects, rag, retry, scoring, security_view, trust
+from . import (
+    alerts,
+    brevity,
+    clarify,
+    confluence,
+    db,
+    extras,
+    forecast,
+    projects,
+    rag,
+    retry,
+    scoring,
+    security_view,
+    trust,
+)
 from . import artifacts as A
 from . import hooks as H
 from .build import BuildHandlers
@@ -268,6 +282,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
             self.charters_tick()  # standing goals on their heartbeat; the tickets they file are picked up next intake
             self.recipes_tick()  # chores on their schedule (the chore lane)
             security_view.tick(self)  # source scans, each in its own process
+            confluence.tick(self)  # wiki pages into the knowledge base, in its own process
         except DailyBudgetExceeded:  # the line is now paused (COST-1); stop this tick here
             return {"new": new, "advanced": 0, "paused": "daily budget"}
         rows = self.con.execute("SELECT key, state FROM tickets WHERE paused = 0 ORDER BY created_at").fetchall()
@@ -852,15 +867,24 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         return out
 
     def with_knowledge(self, t: Ticket, role: str, stage: str, inputs: dict) -> dict:
-        """RAG: the passages of the uploaded documents closest to this ticket, as a `knowledge` input for the agents
-        that read requirements. The ticket itself stays the source of truth: knowledge is background, cited by name."""
+        """RAG: the passages closest to this ticket among its own project's documents and the shared ones, as a
+        `knowledge` input for the agents that read requirements. The ticket itself stays the source of truth: knowledge
+        is background, cited by name. A search that fails is recorded and the agent goes without."""
         spec = self.f.spec.rag
         if not spec.enabled or role not in spec.agents or "ticket" not in inputs:
             return inputs
-        store = rag.Store(self.con, rag.make_embedder(spec.embedder, spec.dim), spec)
         tk = inputs["ticket"]
         answers = " ".join(str(a) for a in inputs.get("answers", []))
-        hits = store.search(f"{tk.get('title', '')}\n{tk.get('description', '')}\n{answers}")
+        try:
+            store = rag.Store(self.con, rag.make_embedder(spec.embedder, spec.dim), spec)
+            hits = store.search(
+                f"{tk.get('title', '')}\n{tk.get('description', '')}\n{answers}",
+                project=projects.ticket_project(self.con, t.key),  # the ticket's own; its repo may be in several
+            )
+        except Exception as e:  # noqa: BLE001 - background only (the local model may be missing on this machine)
+            error = f"{type(e).__name__}: {e}"[:500]
+            db.event(self.con, t.key, "knowledge_error", self.clock(), agent=role, stage=stage, error=error)
+            return inputs
         out, used = [], 0
         for h in hits:
             if used + len(h.text) > spec.max_chars and out:

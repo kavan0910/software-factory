@@ -495,6 +495,13 @@ def _m9_ticket_indexes(con: sqlite3.Connection) -> None:
         con.execute(f"CREATE INDEX IF NOT EXISTS {table}_ticket ON {table}(ticket)")
 
 
+def _m10_knowledge_projects(con: sqlite3.Connection) -> None:
+    """Knowledge documents belong to projects, and a project can have a Confluence space (rag.py, confluence.py)."""
+    from .rag import migrate_projects
+
+    migrate_projects(con)
+
+
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     2: _m2_lesson_approval,
     3: _m3_knowledge_base,
@@ -504,6 +511,7 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     7: _m7_source_review,
     8: _m8_attack_coverage,
     9: _m9_ticket_indexes,
+    10: _m10_knowledge_projects,
 }
 
 

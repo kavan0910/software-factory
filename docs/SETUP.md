@@ -163,6 +163,7 @@ Keys live in the OS keychain, read only by the factory process on the host. They
 | Jira bot API token | `factory/jira` / *bot email* | tracker `jira` |
 | GitHub Issues token | `factory/github-issues` / `token` | optional, tracker `github`; without it the `gh` sign-in is used |
 | Sentry token | `factory/sentry` / *org slug* | sentry `api` |
+| Confluence API token | `factory/confluence` / *account email* | optional: a project's Confluence space (saved from the console) |
 | Slack webhook URL | `factory/slack` / `token` (saved from the console) | alerts in Slack |
 | Firecrawl key | `factory/firecrawl` / `api-key` | optional |
 | GitHub | `gh auth login` (step 3) | always, for real PRs |
@@ -298,6 +299,8 @@ uv run factory budget FACT-4 --add 10        # raise one ticket's hard budget, t
 uv run factory budget --daily 200            # raise the daily cap now (no restart)
 uv run factory lessons approve 12            # a factory-wide lesson: live, and served to every creator's tickets
 uv run factory runs prune                    # what retention would remove (add --apply to delete)
+uv run factory kb add glossary.md --project payments   # a document for that project's agents
+uv run factory kb search "refund window" --project payments   # what they would be given
 uv run factory backup --keep 14              # copy the state and tracker databases (safe while running)
 ```
 
@@ -350,6 +353,8 @@ All are off or on a stand-in by default. Turn them on in `factory.yaml`.
 | **Release** (deploy → canary → released / rollback) | `release.enabled: true` (on by default) | a `release:` section in the repo profile (Dockerfile, health path, canary journeys). Staging is Docker on 127.0.0.1. Drill: `factory release exercise --plant bad-summary` |
 | **Sentry** signals | `sentry.kind: api`, fill `url`, `org`, `project` | a Sentry token in `factory/sentry` |
 | **Slack** alerts | the console: Settings > Integrations > Slack | an incoming webhook URL (step 9, Alerts) |
+| **Search by meaning** in the knowledge base | stop the console and the runner; `uv sync --extra semantic`; `rag: {embedder: fastembed}` in `factory.yaml`; `factory kb reindex`; start them again | about 64 MB for the model, downloaded once to `~/.cache/fastembed`; no account, no cost |
+| **Confluence** pages as project knowledge | the console: Settings > Integrations > Confluence, then a space per project | see [Confluence](#confluence) below |
 | **Charters** (standing goals on a heartbeat) | `enabled: true` in `charters/<name>.yaml` | its objectives' signals (e.g. Sentry) |
 | **Recipes** (chores: dependency bump, lint autofix, docs sync, secret scan, API drift) | `enabled: true` in `automations/<name>.yaml`; run now with `factory recipe run <name>` | nothing extra |
 | **Hooks** (policy on transitions and edits) | `hooks:` in `factory.yaml` or `repos.<name>.hooks` | the hook scripts in `hooks/` |
@@ -388,6 +393,32 @@ How it behaves:
 - **Notifications.** GitHub does not notify you about comments made with your own login. For that, give the factory its own GitHub account and paste that account's token.
 - **Rate limits.** Repeated reads are conditional, so they cost nothing while nothing changes. When GitHub says to wait, the factory waits and no ticket is held.
 
+### Confluence
+
+> **Everyone in the project will see what the factory reads.** The factory reads with one account. It indexes every page of the space which that account can read, and shows the passages to all of the project's people and agents, including people who can't open the page in Confluence. Use an account made for this, and give it only the spaces (and the restricted pages) you want in the factory.
+
+1. In Atlassian, create an account for the factory, let it view the space, and make an API token for it at id.atlassian.com/manage-profile/security/api-tokens. Use a classic token: one with scopes goes through another address, which the factory does not support.
+2. In the console, open **Settings → Integrations → Confluence**. Fill in the site (`https://yourteam.atlassian.net`; nothing else is accepted), the account's email and the token, switch it on and press **Test connection**. The token goes to the keychain.
+3. On the **Knowledge** page, pick the project and give it its space key (the part after `/spaces/` in the space's address). Only an admin can, because the factory's account may read more than a project's manager.
+
+The same from the command line, with `confluence: { site: "https://yourteam.atlassian.net", email: "bot@yourteam.com" }` in `factory.yaml`:
+
+```bash
+security add-generic-password -s factory/confluence -a bot@yourteam.com -w
+uv run factory kb space ENG --project payments
+uv run factory kb sync --project payments       # read it now; without --project, every linked space
+```
+
+How it behaves:
+
+- **When.** The runner reads each space every 6 hours (`confluence.sync_every_h`; 0 means only by hand), in its own process, so tickets don't wait. A paused line doesn't start one. **Sync now** works at any time, for a project's managers. After a failed sync it tries again in 15 minutes, or later if Confluence asks for that.
+- **What.** Only pages whose version changed are read again. Page text and titles are masked like an upload. Attachments, comments, blog posts, and what a macro would show are not read; text and code written inside a macro is. A page over 5 MB is left out, and a space with more than 2,000 pages is refused until you raise `confluence.max_pages`.
+- **Removals.** A page that was deleted, archived, moved to another space or restricted away from the account leaves the index at the next complete sync, so its text can be served until then. A token that expires stops the syncs but keeps the pages already read. So does turning the integration off in the console, unless `factory.yaml` has a `confluence:` site and email too: those then take over and the syncs go on. To stop for certain and take the pages out at once, unlink the space.
+- **Settings.** What is saved in the console works at once. A change to `confluence:` in `factory.yaml` needs the console and the runner restarted.
+- **When something fails.** A list of pages that did not arrive whole removes nothing. The Knowledge page and `factory kb space` say what went wrong; the log is `kb-sync.log` in the runs folder.
+- **Links.** Agents get the page's address with each passage, so they can name it in a question or a spec. What they post in the tracker can then carry a page's address or words from it.
+- **Not tried yet.** This is tested against a stand-in for Confluence built from its published API description, not against a real site. Check the first sync's page count against the space.
+
 ---
 
 ### Backups
@@ -411,6 +442,8 @@ How it behaves:
 ### Schema changes
 
 The state database records its schema version (`PRAGMA user_version`). A newer factory applies its migrations once, in order, the first time it opens the database; a database made before migrations existed is taken as the baseline. Back it up first (`factory backup`).
+
+**Knowledge documents (version 10).** Documents now belong to projects. With one project, everything there is goes to it and nothing changes. With several, the factory can't know whose an old document is, so **agents stop getting the old documents** until an admin assigns them: on the Knowledge page, or with `factory kb list` and `factory kb assign N --project ID` (`--share` for every project). Passages that reached another project's tickets before the upgrade are still in those tickets' run records.
 
 ### Releases and the network
 
@@ -488,6 +521,8 @@ with `tailscale funnel` or a public tunnel. To take it down: `tailscale serve --
 | A ticket sits at a hook | `factory hooks` shows the block; `factory hooks note KEY "..."` adds a TPM note and retries. |
 | Perf fails on a change that shouldn't affect speed | Perf fails only above +10% **and** +25 ms p95 after a re-measure, and only one perf check runs at a time; on a busy machine set `concurrency: 1`. |
 | `gh` push or PR fails | `gh auth status`; it needs `repo` and `workflow` scopes (`gh auth refresh -s repo,workflow`). |
+| Agents no longer get `knowledge` | `factory kb list`: an UNASSIGNED document needs `factory kb assign`, a STALE index needs `factory kb reindex`. If `rag.embedder` was changed while the console or the runner was on, restart them: they still search with the old one and leave out every re-embedded document. Do that before pressing **Re-embed all**, which would turn the documents back. A `knowledge_error` event on the ticket says when the search itself failed. |
+| `search by meaning needs the fastembed package` | `uv sync --extra semantic`. A plain `uv sync` removes it again, so add the extra each time. |
 | Stray containers after a crash | `python3 sandbox/sandbox.py cleanup` and `docker ps -a --filter name=factory-release -q \| xargs -r docker rm -f`. |
 
 ---

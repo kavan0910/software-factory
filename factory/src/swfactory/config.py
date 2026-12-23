@@ -387,15 +387,15 @@ class GuardrailSpec(Strict):
 
 
 class RagSpec(Strict):
-    """Knowledge base (rag.py): uploaded documents retrieved as background for the agents that read requirements."""
+    """Knowledge base (rag.py): a project's documents, retrieved as background for the agents that read requirements."""
 
     enabled: bool = True
-    embedder: Literal["hash"] = "hash"
+    embedder: Literal["hash", "fastembed"] = "hash"  # fastembed: by meaning (`uv sync --extra semantic`), then reindex
     dim: int = Field(512, ge=64, le=4096)
     chunk_chars: int = Field(1200, ge=200)
     overlap_chars: int = Field(150, ge=0)
     top_k: int = Field(4, ge=1, le=20)
-    min_score: float = Field(0.12, ge=0, le=1)
+    min_score: float | None = Field(None, ge=0, le=1)  # none: the embedder's own floor (their scales differ)
     agents: list[str] = ["pm", "tpm", "lead"]  # who gets a `knowledge` input
     max_chars: int = Field(6000, ge=500)  # a ceiling on what one call is given
 
@@ -404,6 +404,16 @@ class RagSpec(Strict):
         if self.overlap_chars >= self.chunk_chars // 2:
             raise ValueError("rag.overlap_chars must be under half of rag.chunk_chars")
         return self
+
+
+class ConfluenceSpec(Strict):
+    """Confluence Cloud as a source of knowledge (confluence.py). The console's Integrations page fills in the site and
+    the email too, and wins. Which space belongs to which project is set per project, by an admin."""
+
+    site: str = ""  # https://yourteam.atlassian.net
+    email: str = ""  # the account whose token is in the keychain, under factory/confluence
+    sync_every_h: float = Field(6, ge=0)  # 0: only when someone asks
+    max_pages: int = Field(2000, ge=1)  # per space; a bigger one is refused whole rather than read in part
 
 
 class ScorerSpec(Strict):
@@ -540,6 +550,7 @@ class FactorySpec(Strict):
     clarification: ClarificationSpec = ClarificationSpec()
     guardrails: GuardrailSpec = GuardrailSpec()
     rag: RagSpec = RagSpec()
+    confluence: ConfluenceSpec = ConfluenceSpec()
     lessons: LessonsSpec = LessonsSpec()
     self_improvement: SelfImprovementSpec = SelfImprovementSpec()
     monitor: MonitorSpec = MonitorSpec()

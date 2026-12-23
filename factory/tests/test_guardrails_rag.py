@@ -201,30 +201,32 @@ def test_embedding_is_deterministic_unit_length_and_ranks_related_text_higher():
 @pytest.fixture
 def store():
     con = db.connect(":memory:")
+    con.execute("INSERT INTO projects (id, name, created_at) VALUES ('p', 'P', 1)")
     return rag.Store(con, rag.make_embedder("hash", 512), RagSpec(), GuardrailSpec())
 
 
 def test_upload_chunk_embed_store_and_retrieve(store):
-    doc = store.add("billing.md", DOC.encode())
+    doc = store.add("billing.md", DOC.encode(), project="p")
     assert doc["chunks"] == 3 and not doc["duplicate"] and doc["embedder"] == "hash-512"
-    store.add("ops.txt", b"Deploys happen on Tuesday. Rollbacks are automatic when the canary fails.")
-    hits = store.search("how long do customers have to ask for a refund?")
+    store.add("ops.txt", b"Deploys happen on Tuesday. Rollbacks are automatic when the canary fails.", project="p")
+    hits = store.search("how long do customers have to ask for a refund?", project="p")
     assert hits[0].source == "billing.md" and hits[0].heading == "Billing > Refunds"
-    assert store.search("canary rollback deploy")[0].source == "ops.txt"
-    assert store.search("zebra quantum") == []  # nothing close enough: no filler context
-    assert store.search("") == []
+    assert store.search("canary rollback deploy", project="p")[0].source == "ops.txt"
+    assert store.search("zebra quantum", project="p") == []  # nothing close enough: no filler context
+    assert store.search("", project="p") == []
 
 
 def test_same_content_is_stored_once_and_removal_drops_the_chunks(store):
-    first = store.add("a.md", DOC.encode())
-    again = store.add("renamed.md", DOC.encode())
-    assert again["duplicate"] and again["id"] == first["id"] and len(store.docs()) == 1
-    assert store.remove(first["id"]) and store.count() == 0 and not store.remove(first["id"])
-    assert store.search("refund") == []
+    first = store.add("a.md", DOC.encode(), project="p")
+    again = store.add("renamed.md", DOC.encode(), project="p")
+    assert again["duplicate"] and again["id"] == first["id"] and len(store.docs("p")) == 1
+    assert store.remove(first["id"]) and store.count("p") == 0 and not store.remove(first["id"])
+    assert store.search("refund", project="p") == []
 
 
 def test_uploaded_documents_are_masked_before_they_are_stored(store):
-    doc = store.add("contacts.md", b"# Support\n\nEscalate to Dr. Alvarez at alvarez@corp.com or 415-555-0132.")
+    text = b"# Support\n\nEscalate to Dr. Alvarez at alvarez@corp.com or 415-555-0132."
+    doc = store.add("contacts.md", text, project="p")
     assert doc["masked"] == {"name": 1, "email": 1, "phone": 1}
     stored = " ".join(r["text"] for r in store.con.execute("SELECT text FROM kb_chunks"))
     assert "alvarez" not in stored.lower() and "555-0132" not in stored
@@ -232,11 +234,11 @@ def test_uploaded_documents_are_masked_before_they_are_stored(store):
 
 
 def test_reindex_and_a_stale_index_is_not_searched(store):
-    store.add("billing.md", DOC.encode())
+    store.add("billing.md", DOC.encode(), project="p")
     other = rag.Store(store.con, rag.HashEmbedder(128), RagSpec(dim=128))
-    assert other.stale() and other.search("refund") == []  # unlike vectors are never compared
-    assert other.reindex() == 3 and not other.stale()
-    assert other.search("refund 30 days")[0].heading == "Billing > Refunds"
+    assert other.stale("p") and other.search("refund", project="p") == []  # unlike vectors are never compared
+    assert other.reindex("p") == 3 and not other.stale("p")
+    assert other.search("refund 30 days", project="p")[0].heading == "Billing > Refunds"
 
 
 def _docx(paragraphs: list[tuple[str, str]]) -> bytes:
@@ -252,14 +254,15 @@ def _docx(paragraphs: list[tuple[str, str]]) -> bytes:
 
 
 def test_file_types_and_their_errors(store):
-    d = store.add("spec.docx", _docx([("Heading1", "Exports"), ("", "Users can export CSV files of their tasks.")]))
-    assert store.search("export csv tasks")[0].heading == "Exports" and d["chunks"] == 1
+    word = _docx([("Heading1", "Exports"), ("", "Users can export CSV files of their tasks.")])
+    d = store.add("spec.docx", word, project="p")
+    assert store.search("export csv tasks", project="p")[0].heading == "Exports" and d["chunks"] == 1
     page = (
         b"<html><style>p{}</style><h1>Limits</h1><p>Rate limit is 100 requests per minute.</p>"
         b"<script>x()</script></html>"
     )
-    store.add("limits.html", page)
-    hit = store.search("rate limit requests per minute")[0]
+    store.add("limits.html", page, project="p")
+    hit = store.search("rate limit requests per minute", project="p")[0]
     assert hit.heading == "Limits" and "script" not in hit.text and "x()" not in hit.text
     for name, data, msg in [
         ("a.exe", b"MZ", "unsupported"),
@@ -270,7 +273,7 @@ def test_file_types_and_their_errors(store):
         ("big.txt", b"x" * (rag.MAX_BYTES + 1), "limit"),
     ]:
         with pytest.raises(rag.KnowledgeError, match=msg):
-            store.add(name, data)
+            store.add(name, data, project="p")
 
 
 # ---------------------------------------------------------------- the knowledge reaches the agents

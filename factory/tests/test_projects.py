@@ -185,7 +185,7 @@ def test_factory_wide_controls_are_not_a_projects_to_give(world):
             ("get", "/api/definition"),
             ("get", "/api/releases"),
             ("get", "/api/charters"),
-            ("get", "/api/knowledge"),
+            ("patch", "/api/knowledge/1"),
             ("get", "/api/log"),
             ("get", "/api/repos"),
             ("get", "/api/hooks"),

@@ -195,10 +195,31 @@ IP, date of birth, credentials in URLs, passwords and tokens, and (best effort, 
 Code-carrying inputs (`files`, `diff`, ...) are skipped so edits still anchor. Only counts are logged (`pii_masked`
 event), never values. Preview with `factory guard "text"` or the Knowledge page.
 
-**Knowledge base** (`rag:`). Upload `.md .txt .rst .csv .json .yaml .html .docx` (`.pdf` with `pypdf` installed) on the
-console's Knowledge page or with `factory kb add FILE...`. Pipeline: extract, mask, chunk (heading-aware, 1200 chars,
-150 overlap), embed, store in the state SQLite DB. The PM, TPM and Lead get the closest passages as a `knowledge`
-input. `factory kb list|search|rm|reindex`.
-The default `hash` embedder is local and deterministic (no network, no spend) but matches words, not meaning; add a
-model-backed `Embedder` in `rag.py` and run `factory kb reindex` for semantic search. Search is brute-force cosine,
-fine to tens of thousands of passages.
+**Knowledge base** (`rag:`). Documents belong to a project. The PM, TPM and Lead get the passages closest to a ticket
+from **its own project's** documents, as a `knowledge` input; no other project's agents, people or searches reach them.
+When a repo is in several projects, the ticket's project decides.
+
+- **Adding.** Upload `.md .txt .rst .csv .json .yaml .html .docx` (`.pdf` with `pypdf` installed) on the console's
+  Knowledge page or with `factory kb add FILE... --project ID` (the project can be left out when there is only one).
+  Pipeline: extract, mask, chunk (heading-aware, 1200 chars, 150 overlap), embed, store in the state SQLite DB.
+- **Who.** Everyone in a project can list and search its documents, and its managers add and remove them. Only an admin
+  can **share** a document with every project, or say whose an **unassigned** one is. An unassigned document (from
+  before projects when there were several, or left by a deleted project) is served to nobody until then.
+- **Commands.** `factory kb list|search|rm|assign|reindex|space|sync`. A search always names one project: there is no
+  way to search all of them.
+- **By word or by meaning.** The default `hash` embedder is local and deterministic (no network, no spend) but matches
+  words, not meaning. For meaning, stop the console and the runner (they read `factory.yaml` only when they
+  start), run `uv sync --extra semantic`, set `rag.embedder: fastembed`, run `factory kb reindex` and start them again.
+  That downloads a 64 MB model once; indexing and searching then run on this computer, for free,
+  and a search never goes to the network. After a change of embedder a document is left out of the search until it is
+  re-embedded, and one old document no longer switches off the search for the rest.
+- **How good it is.** On ten questions worded differently from the passage that answers them (eight short documents),
+  `hash` put the right one first once and showed none of the ten; `fastembed` put it first nine times and showed all
+  ten. It is less good at saying nothing: four of ten questions about something else still got a passage. The scores of
+  right and wrong passages overlap, so each embedder has its own lowest score (0.12 and 0.56), chosen on that same small
+  set; `rag.min_score` overrides it. The model reads English.
+- **Confluence.** A project can have a Confluence Cloud space, read on an interval into its documents (`confluence.py`,
+  setup in [`docs/SETUP.md`](../docs/SETUP.md#confluence)). Read only, and tested against a stand-in site, not yet a
+  live one.
+
+Search is brute-force cosine, fine to tens of thousands of passages.

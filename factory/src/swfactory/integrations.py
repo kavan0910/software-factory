@@ -1,16 +1,17 @@
-"""Third-party integrations an admin sets up from the console (Jira, GitHub Issues, Sentry, the git host, Slack)
+"""Third-party integrations an admin sets up from the console (Jira, GitHub Issues, Sentry, the git host, Slack,
+Confluence)
 instead of editing factory.yaml and the Keychain by hand.
 
 Where things live (the repo is public, so nothing secret goes anywhere a file or a reply could carry it):
   - Tokens go to the OS keychain under the service names the adapters already read: Jira `factory/jira` (account =
     the Jira email), Sentry `factory/sentry` (account = the org), GitHub `factory/github` and GitHub Issues
     `factory/github-issues` (account `token`), Slack `factory/slack` (account `token`; the secret is the whole
-    webhook address).
+    webhook address), Confluence `factory/confluence` (account = the email).
   - The state database's `control` table holds the non-secret values as JSON (`integration_<id>`), an enabled flag
     (`integration_<id>_enabled`), the last four characters of each token (`integration_<id>_hint_<key>`) and the
     last test result (`integration_<id>_status`).
   - `apply_overrides(factory)` copies enabled settings over `factory.spec` so the existing builders pick them up.
-    Slack has nothing there: alerts.py reads its settings when it sends.
+    Slack and Confluence have nothing there: alerts.py and confluence.py read their settings when they need them.
 No function here returns or logs a token except `read_secret`, which the adapters' own keychain read replaces.
 """
 
@@ -55,7 +56,7 @@ class Field_:
 class Integration:
     id: str
     name: str
-    kind: str  # tracker | monitoring | githost | alerts
+    kind: str  # tracker | monitoring | githost | alerts | knowledge
     fields: tuple[Field_, ...]
     docs: str
     service: str  # keychain service
@@ -192,6 +193,21 @@ REGISTRY: dict[str, Integration] = {
         "factory/slack",
         extra={"test_label": "Send a test message"},
     ),
+    "confluence": Integration(
+        "confluence",
+        "Confluence",
+        "knowledge",
+        (
+            Field_("site", "Confluence site", "url", True, "e.g. https://yourteam.atlassian.net"),
+            Field_("email", "Account email", "text", True, "The Atlassian account the token belongs to"),
+            Field_("token", "API token", "secret", True, "Stored in this computer's keychain, never in a file"),
+        ),
+        "Use an account that can read only the spaces the factory may use: everyone in a project sees the pages read "
+        "for it, whoever may open them in Confluence. Create its API token at "
+        "id.atlassian.com/manage-profile/security/api-tokens. Then give each project its space on the Knowledge page.",
+        "factory/confluence",
+        "email",
+    ),
 }
 
 
@@ -283,6 +299,15 @@ def _github_issues(v: dict[str, str]) -> GitHubIssuesSpec:
     except ValidationError as e:
         raise IntegrationError(e.errors()[0]["msg"].removeprefix("Value error, ")) from None
     except ValueError as e:
+        raise IntegrationError(str(e)) from None
+
+
+def _confluence_site(raw: str) -> str:
+    from .confluence import ConfluenceError, check_site
+
+    try:
+        return check_site(raw)
+    except ConfluenceError as e:
         raise IntegrationError(str(e)) from None
 
 
@@ -402,6 +427,8 @@ def _spec_values(f: Factory, i: Integration) -> dict[str, str]:
         return {"url": s.sentry.url, "org": s.sentry.org, "project": s.sentry.project}
     if i.id == "github":
         return {"kind": s.githost.kind}
+    if i.id == "confluence":
+        return {"site": s.confluence.site, "email": s.confluence.email}
     return {}
 
 
@@ -447,6 +474,8 @@ def save(
             raise IntegrationError(f"{f.label} is required")
     if i.id == "github-issues" and new["repos"]:
         _github_issues(new)
+    if i.id == "confluence" and new["site"]:
+        new["site"] = _confluence_site(new["site"])
     if enabled and i.kind == "tracker":
         for o in REGISTRY.values():
             if o.kind == "tracker" and o.id != i.id and _enabled(con, o):
@@ -572,6 +601,16 @@ def _run_test(con: sqlite3.Connection, i: Integration, values: dict[str, str]) -
         if p.returncode == 0:
             return {"ok": True, "detail": "the gh CLI is signed in"}
         return {"ok": False, "detail": "the gh CLI is not signed in: run `gh auth login`"}
+    if i.id == "confluence":
+        if not token:
+            return {"ok": False, "detail": "no token is stored"}
+        from .confluence import Confluence, ConfluenceError
+
+        try:
+            name = Confluence(values["site"], values["email"], token, sleep=lambda s: None).check_account()
+        except ConfluenceError as e:
+            return {"ok": False, "detail": str(e)}
+        return {"ok": True, "detail": f"signed in to Confluence{' as ' + name if name else ''}"}
     if i.id == "slack":
         from . import alerts
 
