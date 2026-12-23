@@ -470,7 +470,7 @@ class SuiteSpec(Strict):
     """benchmarks/suites/<name>.yaml: which stage to replay, against which variants, on which cases."""
 
     name: str
-    stage: Literal["clarify", "spec", "plan", "implement", "review"]
+    stage: Literal["clarify", "spec", "plan", "implement", "review", "source-review"]
     desc: str = ""
     variants: list[str] = Field(min_length=1)
     cases: list[str] | Literal["all"] = "all"
@@ -546,7 +546,7 @@ class FactorySpec(Strict):
 
 # Stages an agent can declare that are not ticket states: they run beside the line (Phase 3).
 OFFLINE_STAGES = {"score", "retro", "improve", "recon", "exploit", "triage", "charter"}
-OFFLINE_STAGES |= {"source-review", "source-defend", "source-judge", "security-chat"}
+OFFLINE_STAGES |= {"source-review", "source-advocate", "source-defend", "source-judge", "security-chat"}
 # Stages that run inside a blueprint state and are charged to the ticket: QA seals scenarios at the top of implement.
 INLINE_STAGES = {"seal": "implement", "postmortem": "released"}
 HOOK_TOOLS = {"edit"}

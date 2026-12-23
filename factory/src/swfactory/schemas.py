@@ -234,7 +234,7 @@ class SourceReport(Out):
 
 
 class SourceDefence(Out):
-    """Source review: the case that a reported flaw is not one."""
+    """Source review: one side's case, that a reported flaw is real or that it is not."""
 
     case: Annotated[str, _clip(2500)] = Field(min_length=5, max_length=2500)
 

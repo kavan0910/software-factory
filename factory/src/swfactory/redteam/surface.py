@@ -134,12 +134,13 @@ def start(con, campaign: str, ops: list[dict], missing: list[dict], scope: dict,
         )  # fmt: skip
 
 
-def coverage(con, repo: str | None = None) -> dict | None:
+def coverage(con, repos: list[str] | None = None) -> dict | None:
     """The last finished or running campaign that was not a drill, operation by operation."""
+    where = "1" if repos is None else f"target IN ({','.join('?' * len(repos)) or 'NULL'})"
     c = con.execute(
-        "SELECT * FROM redteam_campaigns WHERE plants = '' AND (? IS NULL OR target = ?)"
+        f"SELECT * FROM redteam_campaigns WHERE plants = '' AND {where}"
         " AND id IN (SELECT campaign FROM redteam_ops) ORDER BY started_at DESC LIMIT 1",
-        (repo, repo),
+        repos or [],
     ).fetchone()
     if c is None:
         return None

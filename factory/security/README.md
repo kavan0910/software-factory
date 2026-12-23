@@ -43,10 +43,10 @@ These checks run on the factory's own changes; a pull request a person opens wit
 
 ## Reading the source
 
-`factory security scan` reads a repo's whole default branch (`swfactory/source_review.py`) with three scanners and three agents:
+`factory security scan` reads a repo's whole default branch (`swfactory/source_review.py`) with three scanners and four agents:
 
 - **gitleaks** (secrets), **semgrep** (code patterns) and **trivy** (dependencies and configuration) run in throwaway containers that get the tracked files, read-only, and nothing else. They need the network for their rules and advisories.
-- **The review** cuts every source file into parts. A reviewer reads each one; a finding must quote the file exactly or it is dropped; a defender argues against it; a judge decides. Severity has a floor per kind of weakness, set in code. An unsure verdict stays listed for a person.
+- **The review** cuts every source file into parts. A reviewer reads each one, with the files it imports and the lines that call it when the part raises a security question; a finding must quote the file exactly or it is dropped. One agent argues that it is real and another that it is not, neither seeing the other; a judge decides. Severity has a floor per kind of weakness, set in code. An unsure verdict stays listed for a person. A flaw that the review and a scanner both report (same weakness, same file, within 5 lines) is listed once, and a decision on it covers both.
 
 The result says what was **not** looked at: files with no reviewer and why, scanners that failed or read nothing, replies that could not be used. A gap never closes a finding. `--max-usd` (default 5) stops the review; running it again on the same commit goes on from there.
 
@@ -61,15 +61,19 @@ The result says what was **not** looked at: files with no reviewer and why, scan
 
 ## The console page, the schedule and the scoreboard
 
-**Security** in the console (administrators only) lists open flaws, what the last scan did not cover, and each check run on a change. Findings can be filtered, made a ticket, or dismissed with a reason. *See the proof* opens what was sent and what came back for one flaw, with passwords and tokens hidden. A proof is a working attack, so each look is recorded, and neither the MCP server nor the assistant can open one.
+**Security** in the console lists open flaws, what the last scan did not cover, and each check run on a change. Findings can be filtered, made a ticket, or dismissed with a reason. *See the proof* opens what was sent and what came back for one flaw, with passwords and tokens hidden. A proof is a working attack, so each look is recorded, and neither the MCP server nor the assistant can open one.
 
 The **attack map** shows every operation of the last campaign and what became of it, live while one runs. **Ask** answers questions from the same data; each answer is a model call within the daily budget. It can suggest a scan, and a person starts it.
 
 *Scan now* asks the runner for the three scanners; no model is called. `security.scan_every_h` runs them on a schedule, and `security.scan_review` adds the paid source review to scheduled scans, up to `security.scan_max_usd`. Each scan is its own process, one at a time, so the line does not wait for it. It needs a running runner (`factory run` or `factory console --run`).
 
-The scoreboard measures the lab: planted flaws caught over drills run, the share of each source's findings a person dismissed, and how many checks stopped a change (one change can fail several). With no data it says so, instead of showing 0% or 100%.
+The scoreboard measures the lab: planted flaws caught over drills run, the share of each source's findings a person dismissed, and how many checks stopped a change (one change can fail several). It also splits results by kind of flaw and shows what each confirmed flaw cost in model calls. With no data it says so, instead of showing 0% or 100%.
 
 The MCP server has `security` (read only) and `scan_security`. Dismissing a flaw or making it a ticket stays with a person.
+
+**Who sees what.** Project roles decide, repo by repo. A viewer reads the open flaws in their projects' repos. An operator can also open a proof, dismiss, make a ticket, scan and ask. A flaw in any other repo does not exist for them. Administrators see everything.
+
+**Comparing setups.** `factory bench run source-review-models` scores the review on each planted flaw: half for finding it, half for not reporting it on the same files without it. A change to one of the review's agents goes through the same benchmark before it can merge. With one planted flaw it only shows a big drop; add a file to `plants/` for a finer score.
 
 ## What was attacked, and what was not
 

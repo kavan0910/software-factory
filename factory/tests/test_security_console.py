@@ -9,7 +9,6 @@ from test_security_loop import no_rate_limit, urls  # noqa: F401 - fixtures
 
 from swfactory import db, security_view
 from swfactory.config import load_factory
-from swfactory.console import policy
 from swfactory.console.app import create_app
 from swfactory.harness import HarnessContext
 from swfactory.harness.fake import FakeHarness
@@ -25,11 +24,6 @@ def api(factory_root):
     f = load_factory(factory_root)
     c.con = db.connect(f.path(f.spec.paths.state_db))
     return c
-
-
-def test_every_security_route_is_for_administrators():
-    routes = {k: v for k, v in policy.ROUTES.items() if k[1].startswith("/api/security")}
-    assert len(routes) == 6 and set(routes.values()) == {"admin"}
 
 
 def test_a_proof_shows_both_sides_hides_credentials_and_records_who_looked(line, urls):  # noqa: F811

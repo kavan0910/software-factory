@@ -516,6 +516,9 @@ class FakeHarness:
     def _source_review_source_review(self, inputs: dict) -> dict:
         return {"findings": []}
 
+    def _source_advocate_source_advocate(self, inputs: dict) -> dict:
+        return {"case": "The code shown has no check on this path."}
+
     def _source_defend_source_defend(self, inputs: dict) -> dict:
         return {"case": "No check elsewhere rules this out."}
 

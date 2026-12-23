@@ -49,12 +49,13 @@ ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/charters"): "admin",
     ("POST", "/api/charters/{name}/{what}"): "admin",
     ("GET", "/api/log"): "admin",
-    ("GET", "/api/security"): "admin",  # flaws that are not fixed yet
-    ("POST", "/api/security/scan"): "admin",
-    ("POST", "/api/security/ask"): "admin",  # its answers come from the same open flaws
-    ("GET", "/api/security/proof/{fid}"): "admin",
-    ("POST", "/api/security/source/{fid}/dismiss"): "admin",
-    ("POST", "/api/security/source/{fid}/file"): "admin",
+    # open flaws: each handler keeps to the repos of the person's projects; acting on one needs operator there
+    ("GET", "/api/security"): "member",
+    ("POST", "/api/security/scan"): "member",
+    ("POST", "/api/security/ask"): "member",
+    ("GET", "/api/security/proof/{fid}"): "member",
+    ("POST", "/api/security/source/{fid}/dismiss"): "member",
+    ("POST", "/api/security/source/{fid}/file"): "member",
     ("POST", "/api/hold/release"): "settings",
     ("POST", "/api/line/{what}"): "settings",
     ("GET", "/api/knowledge"): "settings",
