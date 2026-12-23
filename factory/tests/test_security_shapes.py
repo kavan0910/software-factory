@@ -291,6 +291,68 @@ def test_privilege_escalation_needs_a_roles_section():
     assert generate.role_proof(PATCH, {k: v for k, v in SCOPE.items() if k != "roles"}) is None
 
 
+def test_the_changed_gate_keeps_shapes_a_known_proof_does_not_cover(monkeypatch):
+    # The bug: a changed route whose access-control shape a known finding already runs would get none of its other
+    # shapes (signed-out, etc.). The gate must dedup by (class, op), not by op alone.
+    from swfactory.redteam import retest, surface
+
+    monkeypatch.setattr(surface, "join", lambda ops, touched: (["GET /api/tasks/{task_id}"], []))
+    ops = [{"method": "GET", "path": "/api/tasks/{task_id}", "params": ["task_id"]}]
+    done = {("access-control", "GET /api/tasks/{task_id}")}  # a known finding already runs this shape
+    proofs, untried = retest._changed(ops, [{}], SCOPE, done)
+    classes = {p["class"] for p in proofs}
+    assert "signed-out" in classes and "access-control" not in classes  # the uncovered shape still runs
+    assert untried == 0  # the route is covered, so it is not counted as "no attack fit it"
+
+
+def test_the_dev_is_told_the_remedy_for_the_actual_shape():
+    # A signed-out hole and a list leak are not access-control problems; the Dev must be told the right fix.
+    from swfactory.redteam.retest import Check, Result
+
+    res = Result(
+        checks=[
+            Check(0, "t", "high", "GET /a", "changed", "reproduced", "", verdict="block", klass="signed-out"),
+            Check(0, "t", "high", "GET /b", "changed", "reproduced", "", verdict="block", klass="list-leak"),
+        ]
+    )
+    told = " ".join(e["output_tail"] for e in res.evidence())
+    assert "no sign-in" in told and "require authentication" in told
+    assert "lists another person's rows" in told and "scope the list" in told
+    assert "access to the record" not in told  # the generic access-control wording must not leak in
+
+
+def test_no_plant_leaves_an_undefined_name_in_the_file_it_edits():
+    # The bug that shipped: privesc-project-update.yaml dropped the line that defined `project`, so every PATCH
+    # 500-ed. Apply each plant to the pilot source and flag an undefined name (ruff F821) in the file it edits.
+    import os
+    import pathlib
+    import shutil
+    import subprocess
+    import tempfile
+
+    import yaml
+
+    pilot = pathlib.Path(os.environ.get("PILOT_REPO", pathlib.Path.home() / "code" / "pilot-tasktracker"))
+    if not (pilot / ".git").exists():
+        pytest.skip("pilot repo not checked out here (set PILOT_REPO to run this guard)")
+    ruff = shutil.which("ruff") or str(pathlib.Path(__file__).resolve().parents[1] / ".venv" / "bin" / "ruff")
+    plants = pathlib.Path(__file__).resolve().parents[1] / "security" / "plants"
+    for pf in sorted(plants.glob("*.yaml")):
+        spec = yaml.safe_load(pf.read_text())
+        for edit in spec.get("edits", []):
+            src = (pilot / edit["path"]).read_text()
+            assert edit["find"] in src, f"{pf.name}: its anchor no longer matches {edit['path']}"
+            patched = src.replace(edit["find"], edit["content"])
+            with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False) as fh:
+                fh.write(patched)
+                tmp = fh.name
+            try:
+                r = subprocess.run([ruff, "check", "--select", "F821", tmp], capture_output=True, text=True)
+            finally:
+                os.unlink(tmp)
+            assert r.returncode == 0, f"{pf.name} leaves an undefined name in {edit['path']}:\n{r.stdout}"
+
+
 def test_a_comment_list_leak_uses_the_comment_actions_own_secret_field(urls):
     # Comments keep their text in `body`; the proof must hide and read its secret there, not in `description`.
     p = generate.list_proof(COMMENTS, SCOPE)
