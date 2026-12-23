@@ -12,6 +12,7 @@ import json
 import sqlite3
 from statistics import median
 
+from . import forecast
 from .db import spent_usd
 
 
@@ -226,6 +227,7 @@ def compute(con: sqlite3.Connection, since: float | None = None, keys: set[str] 
         )
     }
     out["outcomes"] = outcomes(con)
+    out["forecast"] = forecast.accuracy(con, keys)
     out["scorer_cost_usd"] = round(sum(s["cost_usd"] for s in out["scorers"].values()), 4)
     out["per_ticket"] = per
     return out

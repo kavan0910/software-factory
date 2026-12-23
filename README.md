@@ -12,11 +12,13 @@ ticket ─▶ clarify ─▶ spec ─▶ plan ─▶ implement ─▶ verify ─
                     approve  approve   (sandbox)    Security
 ```
 
-- **A blueprint, not a prompt.** The line is declared as code in [`factory/stages/blueprint.yaml`](factory/stages/blueprint.yaml) (26 states, 49 transitions). The engine enforces it, so a run can be paused, resumed and replayed.
+- **A blueprint, not a prompt.** The line is declared as code in [`factory/stages/blueprint.yaml`](factory/stages/blueprint.yaml) (26 states, 51 transitions). The engine enforces it, so a run can be paused, resumed and replayed.
 - **People at the gates.** Specs and plans need a person's approval (trust levels L0 to L2 decide how much). A person always merges the PR.
 - **Sandboxed agents.** Agents return typed JSON. The orchestrator applies it. Every command runs in a per-ticket Docker container that can reach only allowlisted hosts, with no credentials inside.
 - **Verification the Dev can't game.** QA writes sealed acceptance scenarios before the Dev's first call. The Dev learns only which criterion failed, never the scenario.
 - **Changes are attacked before review.** The routes a change can reach are attacked on a throwaway copy, beside main. A serious flaw the change brought in, proven by the attack, stops it. Source review, drills and project roles are in [`factory/security/`](factory/security/README.md).
+- **It keeps its pull requests mergeable.** When main moves under a waiting PR, the factory merges main in, has the Dev resolve any conflict, and checks the whole change again. It never force-pushes over someone's work and never merges the PR.
+- **You see the likely cost before you say yes.** A plan comes with a cost range, time and chance of rework, counted from finished tickets like it, or an honest "not enough history".
 - **It improves.** Eight scorers grade every run, the Lead's retro produces lessons, and the improver opens PRs against this repo, gated by benchmarks.
 - **Past the merge.** A release lane runs a canary on staging, rolls back on failure, and files a hot-fix with the failing requests.
 

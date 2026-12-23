@@ -481,6 +481,14 @@ class MonitorSpec(Strict):
     check_every_h: float = 6
 
 
+class CatchUpSpec(Strict):
+    """While a pull request waits for review: merge main in when it conflicts, or when main changed the same files, and
+    verify again (catchup.py). `max_updates` per ticket, so a busy main cannot keep one ticket working for ever."""
+
+    enabled: bool = True
+    max_updates: int = Field(3, ge=0, le=20)
+
+
 class VerifySpec(Strict):
     e2e: bool = True
     perf: bool = True
@@ -522,6 +530,7 @@ class FactorySpec(Strict):
     paths: PathsSpec
     runner: RunnerSpec = RunnerSpec()
     verify: VerifySpec = VerifySpec()
+    catch_up: CatchUpSpec = CatchUpSpec()
     security: SecuritySpec = SecuritySpec()
     repos: dict[str, RepoSpec]
     # GitHub login -> tracker user id, so a PR comment can be matched to the ticket's creator (SEC-3). Without an
