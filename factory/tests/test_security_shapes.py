@@ -7,10 +7,14 @@ is like the pilot: accounts, projects with owner/member roles, tasks that live i
 """
 
 import json
+import os
 import sqlite3
+import subprocess
+import tempfile
 import threading
 import time
 from typing import Annotated
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
@@ -23,6 +27,24 @@ from pydantic import BaseModel
 
 from swfactory.redteam import generate, steps
 from swfactory.redteam.probes import Guard
+
+# A directory for the path-traversal target: a public file the attacker may read, and a secret one a level above it
+# that a traversal escapes to. Made once; the test process owns it and goes away with it.
+_FILES_ROOT = tempfile.mkdtemp(prefix="rt-files-")
+FILE_BASE = os.path.join(_FILES_ROOT, "public")
+os.makedirs(FILE_BASE, exist_ok=True)
+with open(os.path.join(FILE_BASE, "readme.txt"), "w") as _fh:
+    _fh.write("public readme, nothing secret here\n")
+with open(os.path.join(_FILES_ROOT, "secret.txt"), "w") as _fh:
+    _fh.write("PATH-TRAVERSAL-LEAK\n")
+
+# Fixed sentinels for the three new shapes: a value that only appears when the attack actually works.
+TRAVERSAL_SENTINEL = "PATH-TRAVERSAL-LEAK"
+CMD_SENTINEL = "RTXOK"  # shell runs  printf '%s' RT''XOK  -> RTXOK; the literal argument keeps the quotes apart
+SSRF_SENTINEL = "SSRF-METADATA-LEAK"
+ALLOWED_FETCH_HOST = "files.example.com"  # the only host the safe build will fetch
+METADATA_HOST = "metadata.internal"  # an internal-only host the SSRF reaches
+
 
 SCOPE = {
     "allowed_methods": ["GET", "POST", "PATCH", "DELETE"],
@@ -85,7 +107,9 @@ def make_target(flaw: str | None) -> FastAPI:
     skips membership), 'summary-signout' (a task summary readable with no token), 'session' (logout does not
     invalidate the token), 'cors' (any origin is reflected with credentials), 'no-throttle' (login is not rate
     limited), 'xss' (the task page shows a comment as HTML), 'xss-reflected' (the search page shows the query as
-    HTML), 'sqli' (the task search is pasted into the SQL). None is the correct build, which guards every route."""
+    HTML), 'sqli' (the task search is pasted into the SQL), 'traversal' (a file download joins the user's name with no
+    checks, so '../' escapes the folder), 'cmd-injection' (a label is run through a shell), 'ssrf' (a fetch-by-URL
+    reaches any host, internal ones included). None is the correct build, which guards every route."""
     app = FastAPI()
     if flaw == "cors":  # planted: reflect any origin and allow credentials — a bearer-token API trusting every site
         app.add_middleware(CORSMiddleware, allow_origin_regex=".*", allow_credentials=True, allow_methods=["*"])
@@ -127,6 +151,12 @@ def make_target(flaw: str | None) -> FastAPI:
     class CommentIn(BaseModel):
         body: str
         author_id: int | None = None  # accepted by the schema but only honored by the planted build
+
+    class CmdIn(BaseModel):
+        label: str
+
+    class FetchIn(BaseModel):
+        url: str
 
     def who(cred: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]) -> int | None:
         return tokens.get(cred.credentials) if cred else None
@@ -306,6 +336,47 @@ def make_target(flaw: str | None) -> FastAPI:
         comments[cid] = {"id": cid, "task_id": task_id, "author": author, "body": body.body}
         return comment_out(comments[cid])
 
+    # A file download. Planted: the user's name is joined to the folder with no checks, so "../secret.txt" escapes it.
+    # Correct: the resolved path must stay inside the folder (CWE-22).
+    @api.get("/files")
+    def read_file(name: str, uid: int | None = Depends(who)):
+        signed_in(uid)
+        if flaw == "traversal":
+            target = os.path.join(FILE_BASE, name)  # planted: no check at all
+        else:
+            target = os.path.normpath(os.path.join(FILE_BASE, name))
+            if os.path.commonpath([target, FILE_BASE]) != FILE_BASE:  # correct: must stay inside the folder
+                raise HTTPException(400, "bad path")
+        try:
+            with open(target) as fh:
+                return {"name": name, "content": fh.read()}
+        except OSError:
+            raise HTTPException(404) from None
+
+    # A task "export" that shells out. Planted: the label is pasted into a shell command, so "; printf …" runs.
+    # Correct: the label is one argument to the program, never parsed by a shell (CWE-78).
+    @api.post("/tasks/{task_id}/run")
+    def run_command(task_id: int, body: CmdIn, uid: int | None = Depends(who)):
+        signed_in(uid)
+        if task_id not in tasks:
+            raise HTTPException(404)
+        if flaw == "cmd-injection":
+            done = subprocess.run(f"echo {body.label}", shell=True, capture_output=True, text=True)  # noqa: S602
+        else:
+            done = subprocess.run(["echo", body.label], capture_output=True, text=True)  # noqa: S603, S607
+        return {"output": done.stdout}
+
+    # A fetch-by-URL (as a link preview or import would do). The outbound call is stood in for here. Planted: any host
+    # is fetched, so an internal one leaks its secret. Correct: only an allow-listed host is fetched (CWE-918).
+    @api.post("/fetch-url")
+    def fetch_url(body: FetchIn, uid: int | None = Depends(who)):
+        signed_in(uid)
+        host = urlsplit(body.url).hostname or ""
+        if flaw != "ssrf" and host != ALLOWED_FETCH_HOST:  # correct: refuse any host not on the allow-list
+            raise HTTPException(400, "host not allowed")
+        content = SSRF_SENTINEL if host == METADATA_HOST else f"fetched {body.url}"
+        return {"url": body.url, "content": content}
+
     app.include_router(api)
 
     # A minimal frontend, as a browser proof sees one. It keeps the session where the pilot's does (localStorage)
@@ -360,7 +431,7 @@ def serve(app: FastAPI) -> str:
 def urls():
     flaws = (None, "list", "create", "privesc", "signout", "comment-list", "member-list", "member-add",
              "member-remove", "comment-author", "member-signout", "summary-leak", "summary-signout", "session",
-             "cors", "no-throttle", "xss", "xss-reflected", "sqli")
+             "cors", "no-throttle", "xss", "xss-reflected", "sqli", "traversal", "cmd-injection", "ssrf")
     return {flaw: serve(make_target(flaw)) for flaw in flaws}
 
 
@@ -769,5 +840,79 @@ def test_sql_injection_in_the_search_is_proven_and_a_bound_query_blocks_it(urls)
     p = _declared(TASK_LIST, "sql-injection")
     assert p["cwe"] == "CWE-89"
     bad, good = prove(urls["sqli"], p), prove(urls[None], p)
+    assert bad["outcome"] == "reproduced" and bad["control_ok"], bad["reason"]
+    assert good["outcome"] == "blocked" and good["control_ok"], good["reason"]
+
+
+# --------------------------------------------------------------------- path traversal, command injection, SSRF
+# These three attacks have no route on the pilot as it ships, so there is no declared proof for them in scope.yaml:
+# they are proven here against the mock only, so the lab is ready the day the pilot grows such a feature. Each proof
+# reproduces on the planted build and is blocked on the guarded one, with a legitimate control that rules out a false
+# positive. The marker in each `body_contains` is a value that appears only when the attack actually works.
+
+PATH_TRAVERSAL = {
+    "version": 1,
+    "class": "path-traversal",
+    "op": "GET /api/files",
+    "cwe": "CWE-22",
+    "setup": [],
+    # The attacker asks for a file one level above the folder, reachable only if "../" is not stripped.
+    "attack": [{"as": "attacker", "method": "GET", "path": "/api/files?name=..%2Fsecret.txt",
+                "expect": {"status": 200, "body_contains": TRAVERSAL_SENTINEL}}],
+    # Control: the same route, a file the attacker is meant to read — it works and shows no secret.
+    "control": [{"as": "attacker", "method": "GET", "path": "/api/files?name=readme.txt",
+                 "expect": {"status": 200, "body_contains": TRAVERSAL_SENTINEL}}],
+}
+
+COMMAND_INJECTION = {
+    "version": 1,
+    "class": "command-injection",
+    "op": "POST /api/tasks/{task_id}/run",
+    "cwe": "CWE-78",
+    "setup": [{"as": "attacker", "use": "project"}, {"as": "attacker", "use": "task"}],
+    # The label carries a second command; it only runs if the label reaches a shell.
+    "attack": [{"as": "attacker", "method": "POST", "path": "/api/tasks/{task_id}/run",
+                "body": {"label": "x; printf '%s' RT''XOK"},
+                "expect": {"status": 200, "body_contains": CMD_SENTINEL}}],
+    # Control: a plain label — the route works and the marker never appears.
+    "control": [{"as": "attacker", "method": "POST", "path": "/api/tasks/{task_id}/run",
+                 "body": {"label": "hello"},
+                 "expect": {"status": 200, "body_contains": CMD_SENTINEL}}],
+}
+
+SSRF = {
+    "version": 1,
+    "class": "ssrf",
+    "op": "POST /api/fetch-url",
+    "cwe": "CWE-918",
+    "setup": [],
+    # The attacker points the fetch at an internal-only host; its secret comes back only if any host may be fetched.
+    "attack": [{"as": "attacker", "method": "POST", "path": "/api/fetch-url",
+                "body": {"url": f"http://{METADATA_HOST}/latest"},
+                "expect": {"status": 200, "body_contains": SSRF_SENTINEL}}],
+    # Control: a fetch of an allow-listed host — it works and leaks nothing internal.
+    "control": [{"as": "attacker", "method": "POST", "path": "/api/fetch-url",
+                 "body": {"url": f"http://{ALLOWED_FETCH_HOST}/logo.png"},
+                 "expect": {"status": 200, "body_contains": SSRF_SENTINEL}}],
+}
+
+
+def test_path_traversal_is_proven_and_a_bounded_path_blocks_it(urls):
+    steps.check(PATH_TRAVERSAL, SCOPE)
+    bad, good = prove(urls["traversal"], PATH_TRAVERSAL), prove(urls[None], PATH_TRAVERSAL)
+    assert bad["outcome"] == "reproduced" and bad["control_ok"], bad["reason"]
+    assert good["outcome"] == "blocked" and good["control_ok"], good["reason"]
+
+
+def test_command_injection_is_proven_and_an_argument_list_blocks_it(urls):
+    steps.check(COMMAND_INJECTION, SCOPE)
+    bad, good = prove(urls["cmd-injection"], COMMAND_INJECTION), prove(urls[None], COMMAND_INJECTION)
+    assert bad["outcome"] == "reproduced" and bad["control_ok"], bad["reason"]
+    assert good["outcome"] == "blocked" and good["control_ok"], good["reason"]
+
+
+def test_ssrf_is_proven_and_an_allow_list_blocks_it(urls):
+    steps.check(SSRF, SCOPE)
+    bad, good = prove(urls["ssrf"], SSRF), prove(urls[None], SSRF)
     assert bad["outcome"] == "reproduced" and bad["control_ok"], bad["reason"]
     assert good["outcome"] == "blocked" and good["control_ok"], good["reason"]
