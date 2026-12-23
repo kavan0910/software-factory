@@ -15,8 +15,8 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from test_projects import H, world  # noqa: F401 - a fixture: accounts and roles in two projects
 
-from swfactory import cli, db, projects
-from swfactory.config import load_factory
+from swfactory import cli, db, projects, rag
+from swfactory.config import RagSpec, load_factory
 from swfactory.knowledge import decisions as D
 from swfactory.knowledge import system_map as SM
 from swfactory.knowledge.detect import Facts
@@ -143,12 +143,16 @@ def test_the_mcp_server_keeps_to_its_project_and_can_only_propose(bare):
     fill(con)
     other = D.propose(con, "beta", title="Zebra plan", context="A zebra decision", by="x", now=time.time())
     D.activate(con, "beta", other["id"], "x", time.time())
+    store = rag.Store(con, rag.make_embedder("hash"), RagSpec())
+    store.add("refunds.md", b"# Refunds\n\nA refund is paid back within five days.", project="alpha")
+    store.add("zebra.md", b"# Refunds\n\nA zebra refund takes ninety days.", project="beta")
+    store.add("house.md", b"# Refunds\n\nEvery refund needs a receipt.", project="beta", shared=True)
     docs, whole, who, none, made, active = ask(
         bare, "alpha", ("search_documents", {"query": "refunds"}), ("system_map", {}),
         ("who_uses_route", {"route": "GET /api/me"}), ("decisions", {"status": ""}), ("propose_decision", NEW),
         ("decisions", {}),
     )  # fmt: skip
-    assert "not available yet" in docs["error"]  # rather than searching every project's documents
+    assert {p["source"] for p in docs["passages"]} == {"refunds.md", "house.md"}  # its own and the shared one
     assert {c["repo"] for c in whole["components"]} == {"api", "web"}
     assert {u["caller"] for u in who["callers"]} == {"web", SM.OUTSIDE}
     assert none == {"decisions": []} and active == {"decisions": []}

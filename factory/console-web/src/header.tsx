@@ -42,10 +42,8 @@ export function usePages() {
   return PAGES.filter((p) =>
     p.id === "users" ? !!user && can.admin
     : p.id === "benchmarks" || p.id === "definition" ? can.admin
-    : p.id === "security" || p.id === "knowledge" ? can.admin || projects.length > 0
+    : p.id === "security" || p.id === "knowledge" || p.id === "system" ? can.admin || projects.length > 0
     : p.id === "settings" ? can.settings
-    : p.id === "security" || p.id === "system" ? can.admin || projects.length > 0
-    : p.id === "knowledge" || p.id === "settings" ? can.settings
     : true);
 }
 

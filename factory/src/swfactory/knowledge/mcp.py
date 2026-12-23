@@ -18,7 +18,7 @@ from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 
-from .. import config, db
+from .. import config, db, rag
 from . import decisions, system_map
 
 MAX_ROWS = 300  # of any one list in an answer
@@ -30,22 +30,10 @@ INSTRUCTIONS = (
 )
 
 
-class NotConnected(RuntimeError):
-    pass
-
-
 def _documents(con: sqlite3.Connection, spec, project: str, query: str) -> list[dict]:
-    """The one place that searches documents.
-
-    TO CONNECT when the document store takes a project (it then has `Store.search(query, project=...)`): replace the
-    body with
-
-        store = rag.Store(con, rag.make_embedder(spec.rag.embedder, spec.rag.dim), spec.rag)
-        return [h.as_input() for h in store.search(query, project=project)]
-
-    Today's store has one shelf for every project, so searching it here would show one project's documents to another.
-    It refuses instead."""
-    raise NotConnected("document search is not available yet: the document store cannot keep to one project")
+    """This project's documents and the ones shared with every project. Someone else's never match."""
+    store = rag.Store(con, rag.make_embedder(spec.rag.embedder, spec.rag.dim), spec.rag, spec.guardrails)
+    return [h.as_input() for h in store.search(query, project=project)]
 
 
 def _cut(view: dict) -> dict:
@@ -71,7 +59,7 @@ def build_server(root: str | Path, project: str) -> MCPServer:
             return json.dumps({"error": f"there is no project '{project}' in this factory"})
         try:
             return json.dumps(fn(), indent=1, default=str)
-        except (decisions.DecisionError, NotConnected, ValueError) as e:
+        except (decisions.DecisionError, ValueError) as e:
             return json.dumps({"error": str(e)})
 
     @server.tool()

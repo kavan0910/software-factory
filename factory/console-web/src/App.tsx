@@ -118,7 +118,6 @@ export default function App({ page, ticket, state, error, theme, setTheme }: Pro
             {page === "security" && <Security version={v} go={go} toast={toast} />}
             {page === "knowledge" && <Knowledge version={v} toast={toast} />}
             {page === "system" && <System version={v} toast={toast} />}
-            {page === "knowledge" && (can.settings ? <Knowledge version={v} toast={toast} /> : <AdminsOnly settings />)}
             {page === "definition" && (can.admin ? <Definition /> : <AdminsOnly />)}
             {page === "projects" && <Projects id={ticket} go={go} toast={toast} version={v} />}
             {page === "users" && (user && can.admin ? <Users toast={toast} /> : <AdminsOnly />)}

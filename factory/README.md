@@ -255,7 +255,7 @@ ticket leaves it: only "passed before, fails now" counts.
 ticket's project is never named; a break that reaches one says "a caller outside this project" and waits for a person.
 
 **For other tools.** `factory knowledge-mcp --project P` serves the map, the decisions and the documents of one project
-over MCP, with no tracker, blueprint or tickets. Document search refuses until the document store keeps to one project.
+over MCP, with no tracker, blueprint or tickets. It searches that project's documents and the shared ones, never another project's.
 
 ## Input guardrails and the knowledge base
 
