@@ -18,11 +18,11 @@ from pathlib import Path
 from . import db, guardrails, retry
 from . import metrics as M
 from .config import Factory
-from .knowledge import KnowledgeOps
+from .kb_ops import KnowledgeOps
 from .tracker import LocalTracker, make_tracker
 
 
-class Operator(KnowledgeOps):  # `kb_...`: the knowledge base, in knowledge.py
+class Operator(KnowledgeOps):  # `kb_...`: the knowledge base, in kb_ops.py
     def __init__(self, f: Factory, con=None, tracker=None, clock=time.time):
         self.f = f
         self.con = con or db.connect(f.path(f.spec.paths.state_db))
