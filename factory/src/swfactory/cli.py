@@ -25,6 +25,7 @@ factory mcp                                       the MCP server over stdio (see
 factory security scan [--repo R] [--no-review] [--max-usd N] [--fail-on S] | findings | dismiss ID --reason R |
                 file ID | export [--format md|json|sarif]   source review and scanners
 factory redteam run [--plant P] [--no-file] | verify FINDING | status   red team on an isolated staging replica
+factory redteam browser --api URL --frontend URL   cross-site scripting proofs in a real browser (localhost only)
 factory mission KEY [--recheck | --refile CHILD]  a mission's milestones and children; re-run checks or refile a child
 factory charter [list] | beat NAME | pause NAME | resume NAME   charter managers (standing goals on a heartbeat)
 factory ready [REPO...]                            is a repo ready for the factory, and what is missing
@@ -924,6 +925,45 @@ def cmd_security(args) -> int:
     return 0
 
 
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+def _redteam_browser(args, scope: dict) -> int:
+    """Run the scope's browser proofs (cross-site scripting) against a local staging copy's frontend and API.
+
+    Only loopback addresses are accepted: the HTTP campaign builds its own staging target, but these URLs come from
+    the caller, so the rule that the red team attacks staging copies only is kept here, in code."""
+    from urllib.parse import urlsplit
+
+    from .redteam import browser as rb
+
+    for url in (args.api, args.frontend):
+        if urlsplit(url).hostname not in LOCAL_HOSTS:
+            print(f"refused: {url} is not a local staging copy; browser proofs run only against localhost")
+            return 2
+    proofs = scope.get("browser_proofs") or []
+    if not proofs:
+        print("this scope has no browser proofs")
+        return 1
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print("browser proofs need the `browser` extra: install swfactory[browser], then `playwright install chromium`")
+        return 2
+    results = []
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        try:
+            for proof in proofs:
+                r = rb.run_browser_proof(b, args.api, args.frontend, scope, proof)
+                what = {k: proof[k] for k in ("class", "mode", "op", "cwe")}
+                results.append({**what, **{k: r[k] for k in ("outcome", "control_ok", "reason")}})
+        finally:
+            b.close()
+    print(json.dumps(results, indent=2))
+    return 0 if all(r["outcome"] != "inconclusive" for r in results) else 1
+
+
 def cmd_redteam(args) -> int:
     from .redteam import campaign as rt
     from .redteam import surface
@@ -954,6 +994,8 @@ def cmd_redteam(args) -> int:
         for g in cov["gaps"]:
             print(f"  not covered: {g}")
         return 0
+    if args.rcmd == "browser":
+        return _redteam_browser(args, rt.load_scope(f, getattr(args, "repo", None)))
     cid = time.strftime("rt-%Y%m%d-%H%M%S")
     staging = rt.DockerStaging(f, orch.workspace, cid, rt.load_scope(f, getattr(args, "repo", None)))
     if args.rcmd == "verify":
@@ -1143,6 +1185,10 @@ def main(argv: list[str] | None = None) -> int:
     rr.add_argument("--no-file", action="store_true", help="don't file bugs in the tracker")
     rr.add_argument("--repo", help="attack this repo, with its own rules in security/scopes/<repo>.yaml")
     rr.add_argument("--scanners", action="store_true", help="also run nuclei and ZAP on the running copy")
+    rb = rtsub.add_parser("browser", help="cross-site scripting proofs in a real browser, on a local staging copy")
+    rb.add_argument("--api", required=True, help="the staging API, e.g. http://127.0.0.1:8011 (localhost only)")
+    rb.add_argument("--frontend", required=True, help="the staging frontend, e.g. http://127.0.0.1:5181")
+    rb.add_argument("--repo", help="use this repo's rules in security/scopes/<repo>.yaml")
     rtsub.add_parser("coverage", help="what became of every operation in the last campaign")
     rtsub.add_parser("verify").add_argument("finding", type=int)
     rtsub.add_parser("status")

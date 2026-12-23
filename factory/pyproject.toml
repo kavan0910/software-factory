@@ -17,6 +17,10 @@ dependencies = [
     "uvicorn[standard]>=0.56.0",
 ]
 
+[project.optional-dependencies]
+# Browser proofs (cross-site scripting, swfactory/redteam/browser.py). After installing: `playwright install chromium`.
+browser = ["playwright>=1.66.0"]
+
 [project.scripts]
 factory = "swfactory.cli:main"
 
