@@ -199,6 +199,8 @@ TYPES = {
     "CWE-306": "Reached with no sign-in",
     "CWE-915": "A field the caller must not set",
     "CWE-613": "A session that outlives logout",
+    "CWE-942": "Any website is trusted (CORS)",
+    "CWE-307": "No limit on sign-in attempts",
 }
 
 

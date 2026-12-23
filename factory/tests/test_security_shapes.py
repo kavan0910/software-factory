@@ -15,6 +15,7 @@ import httpx
 import pytest
 import uvicorn
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
@@ -80,12 +81,19 @@ def make_target(flaw: str | None) -> FastAPI:
     'member-remove' (removing a member needs only membership), 'comment-author' (a comment's author is taken from the
     request, not the session), 'member-signout' (a member list readable with no token), 'summary-leak' (a task summary
     skips membership), 'summary-signout' (a task summary readable with no token), 'session' (logout does not
-    invalidate the token). None is the correct build, which guards every route."""
+    invalidate the token), 'cors' (any origin is reflected with credentials), 'no-throttle' (login is not rate
+    limited). None is the correct build, which guards every route."""
     app = FastAPI()
+    if flaw == "cors":  # planted: reflect any origin and allow credentials — a bearer-token API trusting every site
+        app.add_middleware(CORSMiddleware, allow_origin_regex=".*", allow_credentials=True, allow_methods=["*"])
+    else:  # correct: a fixed allow-list, no credentials
+        app.add_middleware(CORSMiddleware, allow_origins=["https://app.example"], allow_methods=["*"])
     api = APIRouter(prefix="/api")
     bearer = HTTPBearer(auto_error=False)
     users: dict[int, str] = {}
     tokens: dict[str, int] = {}
+    passwords: dict[int, str] = {}
+    attempts: dict[str, int] = {}  # login attempts per email, for the throttle
     projects: dict[int, dict] = {}  # id -> {id, owner, description, members: {uid: role}}
     tasks: dict[int, dict] = {}
     comments: dict[int, dict] = {}  # id -> {id, task_id, author, body}
@@ -93,6 +101,10 @@ def make_target(flaw: str | None) -> FastAPI:
     class Reg(BaseModel):
         email: str
         name: str
+        password: str
+
+    class Login(BaseModel):
+        email: str
         password: str
 
     class Proj(BaseModel):
@@ -131,9 +143,21 @@ def make_target(flaw: str | None) -> FastAPI:
     def register(r: Reg):
         uid = len(users) + 1
         users[uid] = r.email
+        passwords[uid] = r.password
         tok = f"tok-{uid}"
         tokens[tok] = uid
         return {"access_token": tok, "user": {"id": uid}}
+
+    @api.post("/auth/login")
+    def login(body: Login):
+        if flaw != "no-throttle":  # correct: rate-limit by address, so trying many accounts does not get around it
+            attempts["addr"] = attempts.get("addr", 0) + 1
+            if attempts["addr"] > 5:
+                raise HTTPException(429, "too many attempts")
+        uid = next((u for u, e in users.items() if e == body.email), None)
+        if uid is None or passwords.get(uid) != body.password:
+            raise HTTPException(401, "unauthorized")
+        return {"access_token": f"tok-{uid}", "user": {"id": uid}}
 
     @api.get("/auth/me")
     def me(uid: int | None = Depends(who)):
@@ -288,7 +312,8 @@ def serve(app: FastAPI) -> str:
 @pytest.fixture(scope="module")
 def urls():
     flaws = (None, "list", "create", "privesc", "signout", "comment-list", "member-list", "member-add",
-             "member-remove", "comment-author", "member-signout", "summary-leak", "summary-signout", "session")
+             "member-remove", "comment-author", "member-signout", "summary-leak", "summary-signout", "session",
+             "cors", "no-throttle")
     return {flaw: serve(make_target(flaw)) for flaw in flaws}
 
 
@@ -487,6 +512,8 @@ def test_triage_titles_and_cwe_follow_the_attack_shape():
         "signed-out": ("CWE-306", "no sign-in", "no sign-in"),
         "forbidden-field": ("CWE-915", "mass assignment", "must not control"),
         "session": ("CWE-613", "logout", "after the user logs out"),
+        "cors": ("CWE-942", "cors", "any website"),
+        "throttle": ("CWE-307", "rate limit", "brute force"),
     }
     for klass, (cwe, title_word, impact_word) in cases.items():
         out = h._triage_triage({"confirmed": [{"op": "GET /api/x/{id}", "impact": "read"}], "klass": klass, "cwe": cwe})
@@ -625,3 +652,36 @@ def test_a_non_session_proof_calling_logout_is_refused(urls):
     sneaky = {**_declared(AUTH_ME, "session"), "class": "access-control"}
     res = prove(urls["session"], sneaky)
     assert res["outcome"] == "inconclusive" and "out of scope" in res["reason"], res["reason"]
+
+
+LOGIN = {"method": "POST", "path": "/api/auth/login", "params": []}
+
+
+def test_permissive_cors_is_proven_and_the_guarded_build_blocks_it(urls):
+    # The attack sends an untrusted Origin and checks the response reflects it and allows credentials.
+    p = _declared(AUTH_ME, "cors")
+    assert p["cwe"] == "CWE-942"
+    bad, good = prove(urls["cors"], p), prove(urls[None], p)
+    assert bad["outcome"] == "reproduced" and bad["control_ok"], bad["reason"]
+    assert good["outcome"] == "blocked" and good["control_ok"], good["reason"]
+
+
+def test_no_login_throttle_is_proven_and_the_rate_limited_build_blocks_it(urls):
+    # The attack repeats a wrong login; with no limit the server keeps answering 401, where a rate-limited build
+    # returns 429 and the proof reads that as blocked.
+    p = _declared(LOGIN, "throttle")
+    assert p["cwe"] == "CWE-307" and p["attack"][0]["repeat"] == 20
+    bad, good = prove(urls["no-throttle"], p), prove(urls[None], p)
+    assert bad["outcome"] == "reproduced" and bad["control_ok"], bad["reason"]
+    assert good["outcome"] == "blocked" and good["control_ok"], good["reason"]
+
+
+def test_a_step_may_only_send_the_origin_header():
+    # Authorization, Cookie and Host must never be settable past the Guard.
+    bad = {"version": 1, "class": "cors", "op": "GET /api/auth/me", "cwe": "CWE-942",
+           "setup": [], "control": [{"as": "attacker", "method": "GET", "path": "/api/auth/me",
+                                     "expect": {"body_contains": "x"}}],
+           "attack": [{"as": "attacker", "method": "GET", "path": "/api/auth/me",
+                       "headers": {"Authorization": "Bearer x"}, "expect": {"body_contains": "x"}}]}
+    with pytest.raises(steps.ScopeViolation):
+        steps.check(bad, SCOPE)
