@@ -14,17 +14,19 @@ type Attack = {
 };
 type Source = {
   id: number; repo: string; source: string; severity: Severity; cwe: string; title: string; file: string; line: number | null;
-  why: string; fix: string; status: string; note: string; ticket: string | null; found_at: number;
+  why: string; fix: string; status: string; note: string; ticket: string | null; found_at: number; also: string[];
 };
 type Check = { ticket: string; op: string; kind: "own" | "standing" | "sibling" | "changed"; outcome: string; main_outcome: string | null; verdict: string; reason: string; at: number };
 type Board = {
   plants: Record<string, { drills: number; caught: number }>; drills: number; detection_rate: number | null;
   sources: Record<string, { found: number; decided: number; false_alarm_rate: number | null }>;
   checks: { pass: number; block: number; advice: number; infra: number }; real_flaws_fixed: number; avg_days_to_fix: number | null;
+  types: Record<string, { name: string; drills: number; caught: number; proven: number; fixed: number; avg_days_to_fix: number | null }>;
+  cost: { spent_usd: number; flaws: number; per_flaw_usd: number | null };
 };
 type Data = {
   enabled: boolean; scan_every_h: number; scanning: boolean; scan_wanted: boolean; repos: Repo[]; attacks: Attack[];
-  source: Source[]; checks: Check[]; scoreboard: Board; coverage: Coverage | null;
+  source: Source[]; checks: Check[]; scoreboard: Board; coverage: Coverage | null; can_act: string[];
 };
 type Op = { op: string; status: string; why: string; because: string; at: number };
 type Coverage = { campaign: string; repo: string; status: string; started_at: number; ended_at: number | null; gaps: string[]; answered: number; ops: Op[] };
@@ -51,11 +53,13 @@ export function Security({ version, go, toast }: { version?: string; go: Go; toa
     return () => clearInterval(t);
   }, [live, reload]);
   if (error && !data) return <><PageHead title="Security" /><Failed what="the security findings" error={error} retry={reload} /></>;
+  if (data && !data.repos.length) return <><PageHead title="Security" /><Empty title="No repos to show"><p>This page lists open flaws in the repos of your projects. An admin can add you to a project.</p></Empty></>;
   if (!data) return <><PageHead title="Security" /><div className="card" aria-busy="true"><Skeleton lines={6} /></div></>;
 
   const attacks = data.attacks.filter((a) => !a.drill && a.status !== "fixed");
   const proven = attacks.filter((a) => a.proven), unproven = attacks.filter((a) => !a.proven);
   const open = proven.length + data.source.length;
+  const acts = data.can_act.length > 0;
   const waiting = data.scanning || data.scan_wanted;
   const scanned = data.repos.every((r) => r.status === "done" && !r.gaps?.length);
   const ask = async () => {
@@ -71,11 +75,11 @@ export function Security({ version, go, toast }: { version?: string; go: Go; toa
     <>
       <PageHead title={open ? count(open, "open finding") : unproven.length ? "Nothing proven, but something to look at" : scanned ? "No open findings" : data.repos.every((r) => r.status === "never scanned") ? "Not scanned yet" : "Nothing found in what was scanned"}
         sub={data.scan_every_h ? `Scanned every ${data.scan_every_h} hours` : "Scanned when you ask"}>
-        <button className="btn primary" disabled={waiting} onClick={ask}>{data.scanning ? "Scanning" : data.scan_wanted ? "Scan asked for" : "Scan now"}</button>
+        {acts && <button className="btn primary" disabled={waiting} onClick={ask}>{data.scanning ? "Scanning" : data.scan_wanted ? "Scan asked for" : "Scan now"}</button>}
       </PageHead>
       <Tabs id="se" label="Security sections" value={tab} onChange={setTab} options={[
         { id: "open", label: "Findings", count: open || undefined }, { id: "map", label: "Attack map" },
-        { id: "checks", label: "Checks on changes", count: data.checks.length || undefined }, { id: "score", label: "Scoreboard" }, { id: "ask", label: "Ask" }]} />
+        { id: "checks", label: "Checks on changes", count: data.checks.length || undefined }, { id: "score", label: "Scoreboard" }, ...(acts ? [{ id: "ask" as const, label: "Ask" }] : [])]} />
       <TabPanel id="se" tab={tab}>
         {tab === "open" && <Findings data={data} proven={proven} unproven={unproven} go={go} toast={toast} reload={reload} />}
         {tab === "map" && <AttackMap c={data.coverage} />}
@@ -94,9 +98,9 @@ function Findings({ data, proven, unproven, go, toast, reload }: { data: Data; p
   const [q, setQ] = useState(""), [level, setLevel] = useState("all"), [from, setFrom] = useState("all");
   const words = q.trim().toLowerCase();
   const fits = (severity: Severity, source: string, text: string) =>
-    (level === "all" || RANK[severity] >= RANK[level as Severity]) && (from === "all" || from === source) && text.toLowerCase().includes(words);
-  const sources = [...new Set(data.source.map((f) => f.source))].sort();
-  const shown = data.source.filter((f) => fits(f.severity, f.source, `${f.title} ${f.file} ${f.cwe} ${f.repo}`));
+    (level === "all" || RANK[severity] >= RANK[level as Severity]) && (from === "all" || source.split(" ").includes(from)) && text.toLowerCase().includes(words);
+  const sources = [...new Set(data.source.flatMap((f) => [f.source, ...f.also]))].sort();
+  const shown = data.source.filter((f) => fits(f.severity, [f.source, ...f.also].join(" "), `${f.title} ${f.file} ${f.cwe} ${f.repo}`));
   const pick = (rows: Attack[]) => rows.filter((a) => fits(a.severity, "attack", `${a.title} ${a.ops.join(" ")} ${a.cwe} ${a.repo}`));
   const provenShown = pick(proven), unprovenShown = pick(unproven);
   const total = proven.length + unproven.length + data.source.length, left = provenShown.length + unprovenShown.length + shown.length;
@@ -126,8 +130,8 @@ function Findings({ data, proven, unproven, go, toast, reload }: { data: Data; p
           {left < total && <span className="faint" role="status">{left} of {total} shown</span>}
         </div>
       )}
-      <Attacks title="Proven by attack" rows={provenShown} go={go} onProof={setProof} />
-      <Attacks title="Reported, not proven" rows={unprovenShown} go={go} onProof={setProof} />
+      <Attacks title="Proven by attack" rows={provenShown} go={go} onProof={setProof} acts={data.can_act} />
+      <Attacks title="Reported, not proven" rows={unprovenShown} go={go} onProof={setProof} acts={data.can_act} />
       {shown.length > 0 && (
         <section className="card">
           <h2>Found by scans and review</h2>
@@ -136,8 +140,8 @@ function Findings({ data, proven, unproven, go, toast, reload }: { data: Data; p
               <li key={f.id}><More label={<><span className={`tag sev-${f.severity}`}>{cap(f.severity)}</span><b className="grow cut">{cap(f.title)}</b><span className="faint cut">{f.source === "zap" || f.source === "nuclei" ? f.file : f.file.split("/").pop()}{f.line ? `:${f.line}` : ""}</span></>}>
                 <p>{f.why}</p>
                 {f.fix && <p><b>Fix:</b> {f.fix}</p>}
-                <p className="faint"><code>{f.file}{f.line ? `:${f.line}` : ""}</code> in {f.repo}. {NAMES[f.source] ?? f.source}{f.cwe ? `, ${f.cwe}` : ""}, found {ago(f.found_at)}{f.status === "unsure" ? ". The judge could not decide: a person should look." : ""}</p>
-                {f.ticket ? <button className="btn small" onClick={() => go("runs", f.ticket!)}>Open {f.ticket}</button> : (
+                <p className="faint"><code>{f.file}{f.line ? `:${f.line}` : ""}</code> in {f.repo}. {[f.source, ...f.also].map((x) => NAMES[x] ?? x).join(" and ")}{f.cwe ? `, ${f.cwe}` : ""}, found {ago(f.found_at)}{f.status === "unsure" ? ". The judge could not decide: a person should look." : ""}</p>
+                {f.ticket ? <button className="btn small" onClick={() => go("runs", f.ticket!)}>Open {f.ticket}</button> : f.status !== "filed" && data.can_act.includes(f.repo) && (
                   <p className="finding-acts">
                     <button className="btn small" disabled={busy} onClick={() => act(async () => `Made ticket ${(await post<{ ticket: string }>(`/api/security/source/${f.id}/file`)).ticket}`)}>Make a ticket</button>
                     <button className="btn small" disabled={busy} onClick={() => setDismissing(f)}>Dismiss</button>
@@ -163,7 +167,7 @@ function Findings({ data, proven, unproven, go, toast, reload }: { data: Data; p
   );
 }
 
-function Attacks({ title, rows, go, onProof }: { title: string; rows: Attack[]; go: Go; onProof: (id: number) => void }) {
+function Attacks({ title, rows, go, onProof, acts }: { title: string; rows: Attack[]; go: Go; onProof: (id: number) => void; acts: string[] }) {
   if (!rows.length) return null;
   return (
     <section className="card">
@@ -175,7 +179,7 @@ function Attacks({ title, rows, go, onProof }: { title: string; rows: Attack[]; 
             <ul className="plain">{a.ops.map((o) => <li key={o}><code>{o}</code></li>)}</ul>
             <p className="faint">{a.repo}, found {ago(a.found_at)}{a.status === "regressed" ? ". It was fixed before and is back." : a.proven ? "" : ". The attack did not hold up when it was checked again."}</p>
             <p className="finding-acts">
-              <button className="btn small" onClick={() => onProof(a.id)}>See the proof</button>
+              {acts.includes(a.repo) && <button className="btn small" onClick={() => onProof(a.id)}>See the proof</button>}
               {a.ticket && <button className="btn small" onClick={() => go("runs", a.ticket!)}>Open {a.ticket}</button>}
             </p>
           </More></li>
@@ -345,7 +349,7 @@ function LastScan({ repos }: { repos: Repo[] }) {
 
 function Checks({ data, go }: { data: Data; go: Go }) {
   if (!data.enabled) return <Empty title="Checks on changes are off"><p>Turn on <code>security.enabled</code> in factory.yaml to attack every change with the flaws found before.</p></Empty>;
-  if (!data.checks.length) return <Empty title="No change has been checked yet"><p>Once a flaw is fixed, every later change to that repo is attacked with it again.</p></Empty>;
+  if (!data.checks.length) return <Empty title="No change has been checked yet"><p>A change that can reach a route is attacked before anyone reviews it, and so is every later change once a flaw is fixed.</p></Empty>;
   return (
     <div className="card"><ul className="rows">
       {data.checks.map((c, i) => (
@@ -368,7 +372,16 @@ function Scoreboard({ b }: { b: Board }) {
         <Stat label="Checks that stopped a change" value={total ? <>{b.checks.block}<small>of {count(total, "check")}</small></> : "–"} />
         <Stat label="Checks that could not run" value={total ? b.checks.infra : "–"} />
         <Stat label="Real flaws fixed" value={<>{b.real_flaws_fixed}{b.avg_days_to_fix !== null && <small>in {b.avg_days_to_fix} days on average</small>}</>} />
+        <Stat label="Cost per confirmed flaw" value={b.cost.per_flaw_usd !== null ? <>{usd(b.cost.per_flaw_usd)}<small>{usd(b.cost.spent_usd)} on models</small></> : "–"} />
       </dl>
+      {Object.keys(b.types).length > 0 && (
+        <section className="card">
+          <h2>By kind of flaw</h2>
+          <ul className="rows">{Object.entries(b.types).map(([cwe, t]) => (
+            <li key={cwe} className="rowline"><span className="main"><b>{t.name}</b><span>{t.drills ? `Caught in ${t.caught} of ${count(t.drills, "drill")}` : "Never drilled"}. {t.proven ? `${count(t.proven, "real flaw")} proven, ${t.fixed} fixed${t.avg_days_to_fix !== null ? ` in ${t.avg_days_to_fix} days on average` : ""}` : "No real flaw proven"}.</span></span>{t.name !== cwe && <span className="faint">{cwe}</span>}</li>
+          ))}</ul>
+        </section>
+      )}
       <section className="card">
         <h2>Drills</h2>
         <p className="muted intro">A drill plants a known flaw in a throwaway copy and checks that the red team finds it.</p>

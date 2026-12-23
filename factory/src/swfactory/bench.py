@@ -22,6 +22,7 @@ output at a different simulated price. Those results measure cost only; `promote
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -40,7 +41,7 @@ from .schemas import Plan, QAReport, Questions, SecurityReport, Spec, TechReview
 from .tracker.local import LocalTracker
 from .workspace import Workspace, branch_for
 
-STAGES = ("clarify", "spec", "plan", "implement", "review")
+STAGES = ("clarify", "spec", "plan", "implement", "review", "source-review")
 
 
 class OverSpendCap(ValueError):
@@ -53,8 +54,11 @@ STAGE_AGENTS = {
     "plan": ("lead",),
     "implement": ("dev", "qa", "security", "e2e"),
     "review": ("qa", "security"),
+    "source-review": ("source-review", "source-advocate", "source-defend", "source-judge"),
 }
+PLANT_NOTE = re.compile(r"[ \t]*#[^\n]*PLANTED[^\n]*")
 CHEAP = ("clarify", "spec", "plan", "review")
+PLANTED = ("source-review",)  # its cases are the planted flaws in security/plants, not past tickets
 HarnessFor = Callable[[Factory, VariantSpec], Harness]
 
 
@@ -204,11 +208,11 @@ def _ticket_input(case: dict) -> dict:
     }
 
 
-def _usage(con, ticket: str) -> tuple[float, int, int]:
+def _usage(con, ticket: str | None) -> tuple[float, int, int]:
     r = con.execute(
         "SELECT COALESCE(SUM(cost_usd), 0), COALESCE(SUM(tokens_in), 0), COALESCE(SUM(tokens_out), 0) FROM runs"
-        " WHERE ticket = ?",
-        (ticket,),
+        " WHERE ? IS NULL OR ticket = ?",  # None: every call in this replay's own database
+        (ticket, ticket),
     ).fetchone()
     return round(r[0], 6), r[1], r[2]
 
@@ -295,6 +299,43 @@ def _replay_cheap(g: Factory, harness: Harness, case: dict, stage: str, out: Pat
         agree = sum(c.status == "pass" for c in qa.criteria) / n if n else 1.0
         return _mean([agree, 1.0 if sec.verdict == "pass" else 0.0]), {"qa_agrees": round(agree, 3)}, con, ticket
     raise ValueError(f"no cheap replay for stage {stage!r}")
+
+
+def plant_cases(f: Factory) -> list[dict]:
+    from .redteam.campaign import load_plant
+
+    names = [p.stem for p in sorted((f.root / "security" / "plants").glob("*.yaml"))]
+    return [{"key": n, "repo": load_plant(f, n).repo, "plant": n} for n in names]
+
+
+def replay_source_review(g: Factory, harness: Harness, case: dict, out: Path) -> tuple:
+    """Does the source review find a planted flaw, and stay quiet about the same files without it? Two halves of the
+    score. Only the files the plant changes are read, so a run costs cents."""
+    from . import source_review as sr
+    from .redteam.campaign import load_plant
+
+    plant, repo = load_plant(g, case["plant"]), g.spec.repos[case["repo"]]
+    g.spec.paths.runs = str(out / "runs")
+    con = db.connect(":memory:")
+    ctx = HarnessContext(factory=g, con=con, harness=harness)
+    ws = Workspace(out / "work", identity=("Factory Benchmark", "bench@localhost"))
+    files, got = {e.path for e in plant.edits}, {}
+    for label in ("clean", "planted"):
+        key = f"{case['key']}-{label}"
+        path = ws.checkout(key, repo.url, repo.default_branch, branch=f"bench/{key}")
+        try:
+            if label == "planted":
+                # The remark that marks a plant for people would give the answer away.
+                edits = [e.model_copy(update={"content": PLANT_NOTE.sub("", e.content)}) for e in plant.edits]
+                Workspace.apply(path, edits, [], True)
+            sr.scan(ctx, f"{case['repo']}:{label}", path, scanners=(), only=files)
+        finally:
+            ws.remove(key, repo.url)
+        got[label] = [r for r in sr.findings(con, f"{case['repo']}:{label}", ("open",)) if r["file"] in files]
+    found = any(r["cwe"] == plant.cwe for r in got["planted"])
+    clean = not any(r["cwe"] == plant.cwe for r in got["clean"])
+    detail = {"found_the_flaw": found, "quiet_without_it": clean, "also_reported": len(got["clean"])}
+    return _mean([float(found), float(clean)]), detail, con, None
 
 
 def replay_implement(
@@ -412,7 +453,7 @@ def run_suite(
     """Replay one suite. `definitions` maps a variant label to a whole other definition (the gate: main vs branch)."""
     suite = load_suite(f, suite_name) if suite_name else None
     stage = stage or suite.stage
-    cases = list_cases(f)
+    cases = plant_cases(f) if stage in PLANTED else list_cases(f)
     if suite and suite.cases != "all":
         cases = [c for c in cases if c["key"] in suite.cases]
     if not cases:
@@ -445,6 +486,8 @@ def run_suite(
             t0 = time.time()
             if stage == "implement":
                 q, detail, con, ticket = replay_implement(g, harness, case, out / label, tag, runner=runner)
+            elif stage in PLANTED:
+                q, detail, con, ticket = replay_source_review(g, harness, case, out / label)
             else:
                 q, detail, con, ticket = _replay_cheap(g, harness, case, stage, out / label, tag)
             cost, tin, tout = _usage(con, ticket)
@@ -535,7 +578,7 @@ def stages_touched(f: Factory, changed: list[str]) -> list[str]:
             roles |= {a.role for a in f.agents.values() if p[1] in a.skills}
         elif p[0] == f.spec.tools_dir and len(p) == 2:
             roles |= {a.role for a in f.agents.values() if p[1].removesuffix(".yaml") in a.tools}
-    stages = [s for s in CHEAP if roles & set(STAGE_AGENTS[s])]
+    stages = [s for s in (*CHEAP, *PLANTED) if roles & set(STAGE_AGENTS[s])]
     if roles & {"dev", "e2e"}:  # only the implement replay exercises them (about a minute per case in Docker)
         stages.append("implement")
     return stages

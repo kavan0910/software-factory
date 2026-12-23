@@ -1,0 +1,54 @@
+"""The source-review benchmark: a planted flaw, and the same files without it."""
+
+import pytest
+import yaml
+
+from swfactory import bench
+from swfactory.harness.fake import FakeHarness
+
+PLANT = {
+    "name": "calc-open", "repo": "pilot-tasktracker", "cwe": "CWE-639",
+    "edits": [{"path": "calc/__init__.py", "action": "append",
+               "content": "\n\ndef peek(records, i):\n    return records[i]  # PLANTED for a drill\n"}],
+}  # fmt: skip
+
+
+def reviewer(planted: bool, clean: bool):
+    def report(call):
+        code = "".join(call.inputs["files"].values())
+        assert "PLANTED" not in code  # the answer is not given away
+        quote = "return records[i]" if "def peek" in code and planted else "def add(a, b):" if clean else None
+        found = {"severity": "high", "cwe": "CWE-639", "title": "Any record can be read", "quote": quote, "why": "w"}
+        return {"findings": [found] if quote else []}
+
+    return FakeHarness(
+        {
+            ("source-review", "source-review"): report,
+            ("source-judge", "source-judge"): lambda c: {"verdict": "confirmed", "reason": "Seen in the code."},
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("planted", "clean", "quality"), [(True, False, 1.0), (False, False, 0.5), (True, True, 0.5)],
+    ids=["good", "misses-it", "cries-wolf"],
+)  # fmt: skip
+def test_a_review_is_scored_on_the_flaw_and_on_staying_quiet(line, planted, clean, quality):
+    plants = line.f.root / "security" / "plants"
+    for p in plants.glob("*.yaml"):
+        p.unlink()
+    (plants / "calc-open.yaml").write_text(yaml.safe_dump(PLANT))
+    data = bench.run_suite(
+        line.f,
+        line.con,
+        "source-review-models",
+        harness_for=lambda g, v: reviewer(planted, clean),
+        variants=["current"],
+    )
+    [r] = data["results"]
+    assert r["quality"] == quality and r["case"] == "calc-open"
+    assert r["detail"]["found_the_flaw"] is planted and r["detail"]["quiet_without_it"] is not clean
+
+
+def test_changing_a_review_agent_brings_the_gate_in(line):
+    assert bench.stages_touched(line.f, ["agents/source-judge.yaml"]) == ["source-review"]

@@ -1,0 +1,4 @@
+name: source-review-models
+stage: source-review
+desc: Which model should read the source for flaws. Quality = half for finding each planted flaw, half for not reporting it on the same files without it.
+variants: [current, source-review-haiku]

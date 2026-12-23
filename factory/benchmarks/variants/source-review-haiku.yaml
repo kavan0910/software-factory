@@ -1,0 +1,3 @@
+name: source-review-haiku
+desc: The reviewer runs on Haiku; the advocate, defender and judge stay as they are.
+models: { source-review: haiku }

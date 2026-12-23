@@ -219,6 +219,26 @@ def visible_keys(con: sqlite3.Connection, access: Access) -> set[str] | None:
     return {r["key"] for r in con.execute(f"SELECT key FROM tickets WHERE project IN ({q})", ids)}
 
 
+def repos_for(con: sqlite3.Connection, access: Access, need: str) -> set[str] | None:
+    """The repos of the projects where a person has at least `need`, or None for every repo."""
+    if access.everything:
+        return None
+    ids = [p for p in access.project_ids if access.allows(p, need)]
+    return {r for p in ids for r in project_repo_names(con, p)}
+
+
+def tracker_key_for(con: sqlite3.Connection, access: Access, repo: str) -> str | None:
+    """Where a person may file work on `repo`: the first tracker key of a project of theirs that has it."""
+    for r in con.execute(
+        "SELECT p.id, p.tracker_keys FROM projects p JOIN project_repos x ON x.project = p.id WHERE x.repo = ?"
+        " ORDER BY x.position, p.id",
+        (repo,),
+    ):
+        if access.allows(r["id"], "operator") and r["tracker_keys"]:
+            return r["tracker_keys"].split(",")[0]
+    return None
+
+
 def in_clause(keys: set[str]) -> tuple[str, list[str]]:
     ks = sorted(keys)
     return ",".join("?" * len(ks)) or "NULL", ks

@@ -66,9 +66,9 @@ def api(factory_root):
     return c
 
 
-def test_only_an_administrator_may_see_or_act_on_open_flaws():
+def test_every_security_route_leaves_access_to_its_handler():
     routes = {k: v for k, v in policy.ROUTES.items() if k[1].startswith("/api/security")}
-    assert len(routes) == 6 and set(routes.values()) == {"admin"}
+    assert len(routes) == 6 and set(routes.values()) == {"member"}  # tests/test_security_roles.py
 
 
 def test_the_view_shows_flaws_and_gaps_but_never_a_proof(api):
@@ -82,7 +82,7 @@ def test_the_view_shows_flaws_and_gaps_but_never_a_proof(api):
 def test_a_report_that_did_not_hold_up_is_not_called_proven(line):
     for status in ("open", "regressed", "unverified", "duplicate"):
         attack(line.con, status=status)
-    got = {a["status"]: a["proven"] for a in security_view.attacks(line.con)}
+    got = {a["status"]: a["proven"] for a in security_view.attacks(line.con, [REPO])}
     assert got == {"open": True, "regressed": True, "unverified": False}
 
 

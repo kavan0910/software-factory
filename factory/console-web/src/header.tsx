@@ -38,10 +38,11 @@ function useMedia(query: string) {
 
 /** The pages this person may open: a page is listed only when the server would answer it. */
 export function usePages() {
-  const { user, can } = useAuth();
+  const { user, can, projects } = useAuth();
   return PAGES.filter((p) =>
     p.id === "users" ? !!user && can.admin
-    : p.id === "benchmarks" || p.id === "definition" || p.id === "security" ? can.admin
+    : p.id === "benchmarks" || p.id === "definition" ? can.admin
+    : p.id === "security" ? can.admin || projects.length > 0
     : p.id === "knowledge" || p.id === "settings" ? can.settings
     : true);
 }

@@ -140,7 +140,7 @@ def test_a_long_defence_is_cut_and_the_finding_is_still_judged(line, tree):
     assert [f["status"] for f in sr.findings(line.con)] == ["open"]
 
 
-@pytest.mark.parametrize("role", ["source-defend", "source-judge"])
+@pytest.mark.parametrize("role", ["source-advocate", "source-defend", "source-judge"])
 def test_a_finding_nobody_could_judge_is_kept_for_a_person(line, tree, role):
     res = scan(line, tree, flaw(), script={(role, role): lambda c: {"nonsense": 1}})
     [f] = sr.findings(line.con)
@@ -159,6 +159,51 @@ def test_a_rerun_on_the_same_commit_reads_only_the_parts_that_failed(line, tree)
     assert [c.inputs["part"][:6] for c in line.harness.calls] == ["db.py "]
     assert not any("not reviewed" in g for g in second["gaps"])
     assert not scan(line, tree)["resumed"]  # nothing left over: a new scan
+
+
+def test_the_judge_hears_both_sides_and_neither_side_hears_the_other(line, tree):
+    scan(line, tree, flaw())
+    by = {c.role: c.inputs for c in line.harness.calls if c.role != "source-review"}
+    assert by["source-judge"]["case_for"] and by["source-judge"]["defence"]
+    assert not {"case_for", "defence"} & (set(by["source-advocate"]) | set(by["source-defend"]))
+
+
+def test_a_reviewer_sees_what_a_part_uses_and_who_calls_it(line, tree):
+    (tree / "lib.py").write_text("def lookup(token):\n    return token\n")
+    (tree / "app.py").write_text(
+        "from db import run\nfrom lib import lookup\n\n\ndef handler(r):\n    return lookup(r)\n"
+    )
+    commit(tree)
+    scan(line, tree)
+    seen = {c.inputs["part"].split(" ")[0]: c.inputs for c in line.harness.calls}
+    assert "uses" not in seen["app.py"]  # it raised no question, so it was read alone
+    assert "return lookup(r)" in seen["lib.py"]["used_by"]["app.py"]  # "token" is a sign-in question
+    assert list(seen["lib.py"]["files"]) == ["lib.py"]
+
+
+def both(line, tree):
+    """The review and semgrep report the same line; semgrep also reports another one."""
+    scan(line, tree, flaw(), scanners=("semgrep",), run_scanner=lambda *a: REPORTS["semgrep"])
+    return {f["line"]: f for f in sr.findings(line.con)}
+
+
+def test_one_flaw_found_by_two_tools_is_listed_once(line, tree):
+    listed = both(line, tree)
+    [one] = [f for f in listed.values() if f["also"]]
+    assert one["source"] == "review" and one["also"] == ["semgrep"]
+    assert len(line.con.execute("SELECT 1 FROM source_findings").fetchall()) == len(listed) + 1  # both rows are kept
+    # a decision on it is a decision on both
+    sr.dismiss(line.con, one["id"], "It is a test route.", by="me")
+    assert not any(f["line"] == one["line"] for f in sr.findings(line.con))
+
+
+def test_a_ticket_for_a_flaw_two_tools_found_covers_both(line, tree):
+    [one] = [f for f in both(line, tree).values() if f["also"]]
+    key = sr.file_ticket(line.f, line.con, line.tracker, one["twins"][0])  # through either report
+    rows = line.con.execute("SELECT source FROM source_findings WHERE ticket = ?", (key,)).fetchall()
+    assert {r[0] for r in rows} == {"review", "semgrep"}
+    with pytest.raises(ValueError):
+        sr.file_ticket(line.f, line.con, line.tracker, one["id"])
 
 
 REPORTS = {
