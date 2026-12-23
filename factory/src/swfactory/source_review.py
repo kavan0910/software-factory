@@ -315,6 +315,16 @@ def _save(con, scan: int, repo: str, source: str, f: dict, status: str, now: flo
     ).lastrowid  # fmt: skip
 
 
+def _close_read(con, scan: int, repo: str) -> None:
+    """After a review with gaps: only a file it read to the end can lose a finding it no longer reports."""
+    con.execute(
+        "UPDATE source_findings SET status = 'gone' WHERE repo = ? AND source = 'review' AND last_scan < ?"
+        " AND status IN ('open', 'unsure') AND file IN"
+        " (SELECT file FROM source_parts WHERE scan = ? GROUP BY file HAVING sum(status != 'read') = 0)",
+        (repo, scan, scan),
+    )
+
+
 def _close_gone(con, scan: int, repo: str, source: str) -> int:
     """After a source ran in full: what it no longer reports is gone."""
     return con.execute(
@@ -462,8 +472,11 @@ def _review(
     failed = con.execute("SELECT count(*) FROM source_parts WHERE scan = ? AND status = 'failed'", (sid,)).fetchone()[0]
     if failed:
         gaps.append(
-            f"{failed} parts of the source were not reviewed: the model's answer could not be used. Scan again to retry"
+            f"{failed} parts of the source were not reviewed: the model declined, or its answer could not be used."
+            " Scan again to retry"
         )
+        if only is None:
+            _close_read(con, sid, repo)
     elif only is None:  # a review of some files says nothing about the others
         _close_gone(con, sid, repo, "review")
     return True
@@ -637,6 +650,19 @@ def dismiss(con, fid: int, reason: str, by: str) -> None:
             (reason.strip(), i),
         )
     db.event(con, None, "source_dismissed", time.time(), finding=fid, by=by, reason=reason.strip())
+
+
+def mark_fixed(con, fid: int, reason: str, by: str) -> None:
+    """A person says the flaw was real and is fixed. Not a dismissal: that would count it as a false alarm. A later
+    scan that reports it opens it again."""
+    if len(reason.strip()) < 5:
+        raise ValueError("say what fixed it: the reason is kept with the finding")
+    row = _get(con, fid)
+    if row["status"] not in ("open", "unsure"):
+        raise ValueError(f"finding {fid} is {row['status']}")
+    for i in _group(con, fid):
+        con.execute("UPDATE source_findings SET status = 'gone', note = ? WHERE id = ?", (reason.strip(), i))
+    db.event(con, None, "source_marked_fixed", time.time(), finding=fid, by=by, reason=reason.strip())
 
 
 def file_ticket(f, con, tracker, fid: int, access: projects.Access | None = None) -> str:

@@ -57,6 +57,7 @@ The result says what was **not** looked at: files with no reviewer and why, scan
 | `factory security findings` | what is open |
 | `factory security file N` | make finding N a ticket (refused when the issue repo is public) |
 | `factory security dismiss N --reason "..."` | the reason is kept, and later scans respect it |
+| `factory security fixed N --reason "..."` | the flaw was real and is fixed; a scan that reports it again opens it again |
 | `factory security export --format sarif` | also `md` and `json`; GitHub code scanning reads SARIF |
 
 ## The console page, the schedule and the scoreboard
@@ -67,7 +68,7 @@ The **attack map** shows every operation of the last campaign and what became of
 
 *Scan now* asks the runner for the three scanners; no model is called. `security.scan_every_h` runs them on a schedule, and `security.scan_review` adds the paid source review to scheduled scans, up to `security.scan_max_usd`. Each scan is its own process, one at a time, so the line does not wait for it. It needs a running runner (`factory run` or `factory console --run`).
 
-The scoreboard measures the lab: planted flaws caught over drills run, the share of each source's findings a person dismissed, and how many checks stopped a change (one change can fail several). It also splits results by kind of flaw and shows what each confirmed flaw cost in model calls. With no data it says so, instead of showing 0% or 100%.
+The scoreboard measures the lab: planted flaws caught over drills run, the share of each source's findings a person dismissed, and how many checks stopped a change (one change can fail several). It also splits results by kind of flaw and shows what each confirmed flaw cost in model calls. A model may decline to review a file: that part is listed as not read, and is never counted as clean. With no data it says so, instead of showing 0% or 100%.
 
 The MCP server has `security` (read only) and `scan_security`. Dismissing a flaw or making it a ticket stays with a person.
 

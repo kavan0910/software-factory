@@ -65,3 +65,12 @@ def test_the_gate_replays_the_planted_flaws_and_stops_a_review_that_got_worse(li
     v = bench.gate(line.f, line.con, root, root, ["agents/source-judge.yaml"], harness_for=lambda g, v: models[v.name])
     st = v["stages"]["source-review"]
     assert (st["main"]["quality"], st["branch"]["quality"], v["pass"]) == (1.0, 0.5, False)
+
+
+def test_a_model_that_declines_is_asked_once_and_earns_nothing(line):
+    only_plant(line.f.root)
+    h = FakeHarness({("source-review", "source-review"): lambda c: {"_unparseable": "", "_finish": "SAFETY"}})
+    data = bench.run_suite(line.f, line.con, "source-review-models", harness_for=lambda *a: h, variants=["current"])
+    [r] = data["results"]
+    assert r["quality"] == 0 and len(r["detail"]["not_read"]) == 2 and "declined" in r["detail"]["not_read"][0]
+    assert len(h.calls) == 2  # one for each copy of the file, no paid retry

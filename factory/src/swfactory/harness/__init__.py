@@ -118,6 +118,9 @@ def _next_attempt(con: sqlite3.Connection, ticket: str, role: str) -> int:
     return row.fetchone()[0] + 1
 
 
+DECLINED = ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION")  # finish reasons that are a refusal
+
+
 def run_agent(
     ctx: HarnessContext, *, ticket: str, role: str, stage: str, inputs: dict, budgeted: bool = True
 ) -> tuple[BaseModel, Usage]:
@@ -188,6 +191,9 @@ def run_agent(
             return out, raw.usage
         if budgeted and spent >= hard:
             raise OverBudget(ticket, spent, hard)
+        if isinstance(raw.output, dict) and raw.output.get("_finish") in DECLINED:
+            # The provider's own filter said no. Asking again is paid for and gets the same answer.
+            raise AgentOutputInvalid(f"{role}/{stage}: the model declined to answer ({raw.output['_finish']})")
         if isinstance(raw.output, dict) and raw.output.get("_finish") == "MAX_TOKENS":
             # The same call would be cut off again: don't pay for a second one.
             raise AgentOutputInvalid(

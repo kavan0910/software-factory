@@ -272,5 +272,6 @@ class GeminiHarness:
         try:
             output = parse_json_object(text)
         except ValueError:  # an unparseable reply fails the schema check (one retry), and its cost is still recorded
-            output = {"_unparseable": text[:4000], "_finish": cand.get("finishReason")}
+            finish = cand.get("finishReason") or res.get("promptFeedback", {}).get("blockReason")
+            output = {"_unparseable": text[:4000], "_finish": finish}
         return RawResult(output=output, usage=usage, transcript=transcript)
