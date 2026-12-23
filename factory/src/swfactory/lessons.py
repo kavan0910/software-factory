@@ -45,10 +45,14 @@ class HashEmbedder:
 
 
 class FastEmbedder:
-    """Search by meaning, with the model the knowledge base uses too (embedding.py)."""
+    """Search by meaning, with the model the knowledge base uses too (embedding.py). It is loaded here, when the
+    factory starts, so a missing package stops the start with its message and not a ticket half-way."""
+
+    def __init__(self):
+        embedding.load()
 
     def embed(self, text: str) -> list[float]:
-        return embedding.embed([text])[0]
+        return embedding.embed([text], download=False)[0]
 
 
 def make_embedder(spec: LessonsSpec) -> Embedder:

@@ -263,6 +263,33 @@ def test_one_page_that_fails_keeps_its_old_text_and_is_tried_again(ops, site):
     assert ops.kb_sync()["ok"] and "45 days" in json.dumps(ops.kb_search("refund within days")["hits"])
 
 
+def test_one_failing_page_does_not_keep_the_others_from_going_or_changing(ops, site):
+    ops.kb_sync()
+    del site.pages["11"], site.pages["12"]  # both left the list; Confluence can't say anything about 11 today
+    site.put("13", "Exports", "<p>An export holds 200,000 rows.</p>", version=2)
+    site.fail["/wiki/api/v2/pages/11"] = [_bad(503)] * confluence.TRIES
+    r = ops.kb_sync()
+    assert r["status"] == "partial" and r["counts"] == {"pages": 1, "updated": 1, "removed": 1, "failed": 1}
+    assert names(ops) == {"Refund policy", "Exports"}  # 12 went, 13 changed, 11 waits for a clear answer
+    assert "200,000" in json.dumps(ops.kb_search("how many rows an export holds")["hits"])
+    assert ops.kb_sync()["ok"] and names(ops) == {"Exports"}
+
+
+@pytest.mark.parametrize(
+    "trouble", [[_bad(429, headers={"Retry-After": "1847"})], [_bad(503)] * confluence.TRIES * confluence.GIVE_UP_AFTER]
+)
+def test_a_sync_that_must_stop_still_removes_what_it_knows_is_gone(ops, site, trouble):
+    for n in range(20, 26):
+        site.put(str(n), f"Page {n}", f"<p>Words of page {n}.</p>")
+    ops.kb_sync()
+    for pid in ("11", *map(str, range(20, 26))):
+        del site.pages[pid]
+    site.fail["/wiki/api/v2/pages/2"] = list(trouble)
+    r = ops.kb_sync()
+    assert r["status"] == "partial" and r["counts"]["removed"] == 1
+    assert "Refund policy" not in names(ops) and len(names(ops)) == 8
+
+
 def test_a_short_wait_is_waited_and_a_long_one_is_put_off(ops, site):
     site.fail[LIST] = [_bad(429, headers={"Retry-After": "7"})]
     assert ops.kb_sync()["ok"] and 7 <= site.slept[0] <= 8
@@ -327,6 +354,8 @@ def test_the_integration_saves_tests_and_keeps_the_token_secret(ops, site):
     assert TOKEN not in "\n".join(con.iterdump())
     integrations.save(con, f, "confluence", {}, {}, False)
     assert not ops.kb_space()["connected"]
+    f.spec.confluence.site, f.spec.confluence.email = SITE, EMAIL  # factory.yaml's own take over, as SETUP.md says
+    assert ops.kb_space()["connected"]
 
 
 # ------------------------------------------------------------------------------- links, leases and the line

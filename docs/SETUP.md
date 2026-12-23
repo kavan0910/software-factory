@@ -353,7 +353,7 @@ All are off or on a stand-in by default. Turn them on in `factory.yaml`.
 | **Release** (deploy → canary → released / rollback) | `release.enabled: true` (on by default) | a `release:` section in the repo profile (Dockerfile, health path, canary journeys). Staging is Docker on 127.0.0.1. Drill: `factory release exercise --plant bad-summary` |
 | **Sentry** signals | `sentry.kind: api`, fill `url`, `org`, `project` | a Sentry token in `factory/sentry` |
 | **Slack** alerts | the console: Settings > Integrations > Slack | an incoming webhook URL (step 9, Alerts) |
-| **Search by meaning** in the knowledge base | `uv sync --extra semantic`, then `rag: {embedder: fastembed}` in `factory.yaml` and `factory kb reindex` | about 64 MB for the model, downloaded once to `~/.cache/fastembed`; no account, no cost |
+| **Search by meaning** in the knowledge base | stop the console and the runner; `uv sync --extra semantic`; `rag: {embedder: fastembed}` in `factory.yaml`; `factory kb reindex`; start them again | about 64 MB for the model, downloaded once to `~/.cache/fastembed`; no account, no cost |
 | **Confluence** pages as project knowledge | the console: Settings > Integrations > Confluence, then a space per project | see [Confluence](#confluence) below |
 | **Charters** (standing goals on a heartbeat) | `enabled: true` in `charters/<name>.yaml` | its objectives' signals (e.g. Sentry) |
 | **Recipes** (chores: dependency bump, lint autofix, docs sync, secret scan, API drift) | `enabled: true` in `automations/<name>.yaml`; run now with `factory recipe run <name>` | nothing extra |
@@ -413,7 +413,8 @@ How it behaves:
 
 - **When.** The runner reads each space every 6 hours (`confluence.sync_every_h`; 0 means only by hand), in its own process, so tickets don't wait. A paused line doesn't start one. **Sync now** works at any time, for a project's managers. After a failed sync it tries again in 15 minutes, or later if Confluence asks for that.
 - **What.** Only pages whose version changed are read again. Page text and titles are masked like an upload. Attachments, comments, blog posts, and what a macro would show are not read; text and code written inside a macro is. A page over 5 MB is left out, and a space with more than 2,000 pages is refused until you raise `confluence.max_pages`.
-- **Removals.** A page that was deleted, archived, moved to another space or restricted away from the account leaves the index at the next complete sync, so its text can be served until then. Turning the integration off, or a token that expires, stops the syncs but keeps the pages already read. To take them out at once, unlink the space.
+- **Removals.** A page that was deleted, archived, moved to another space or restricted away from the account leaves the index at the next complete sync, so its text can be served until then. A token that expires stops the syncs but keeps the pages already read. So does turning the integration off in the console, unless `factory.yaml` has a `confluence:` site and email too: those then take over and the syncs go on. To stop for certain and take the pages out at once, unlink the space.
+- **Settings.** What is saved in the console works at once. A change to `confluence:` in `factory.yaml` needs the console and the runner restarted.
 - **When something fails.** A list of pages that did not arrive whole removes nothing. The Knowledge page and `factory kb space` say what went wrong; the log is `kb-sync.log` in the runs folder.
 - **Links.** Agents get the page's address with each passage, so they can name it in a question or a spec. What they post in the tracker can then carry a page's address or words from it.
 - **Not tried yet.** This is tested against a stand-in for Confluence built from its published API description, not against a real site. Check the first sync's page count against the space.
@@ -520,7 +521,7 @@ with `tailscale funnel` or a public tunnel. To take it down: `tailscale serve --
 | A ticket sits at a hook | `factory hooks` shows the block; `factory hooks note KEY "..."` adds a TPM note and retries. |
 | Perf fails on a change that shouldn't affect speed | Perf fails only above +10% **and** +25 ms p95 after a re-measure, and only one perf check runs at a time; on a busy machine set `concurrency: 1`. |
 | `gh` push or PR fails | `gh auth status`; it needs `repo` and `workflow` scopes (`gh auth refresh -s repo,workflow`). |
-| Agents no longer get `knowledge` | `factory kb list`: an UNASSIGNED document needs `factory kb assign`, a STALE index needs `factory kb reindex`. A `knowledge_error` event on the ticket says when the search itself failed. |
+| Agents no longer get `knowledge` | `factory kb list`: an UNASSIGNED document needs `factory kb assign`, a STALE index needs `factory kb reindex`. If `rag.embedder` was changed while the console or the runner was on, restart them: they still search with the old one and leave out every re-embedded document. Do that before pressing **Re-embed all**, which would turn the documents back. A `knowledge_error` event on the ticket says when the search itself failed. |
 | `search by meaning needs the fastembed package` | `uv sync --extra semantic`. A plain `uv sync` removes it again, so add the extra each time. |
 | Stray containers after a crash | `python3 sandbox/sandbox.py cleanup` and `docker ps -a --filter name=factory-release -q \| xargs -r docker rm -f`. |
 

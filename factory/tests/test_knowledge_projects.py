@@ -5,12 +5,14 @@ from __future__ import annotations
 import base64
 import json
 import sqlite3
+import types
 
 import pytest
 from test_projects import H, _login, world  # noqa: F401 - `world` is a fixture: two projects and their people
 
 from swfactory import auth, cli, db, embedding, projects, rag
-from swfactory.config import GuardrailSpec, RagSpec, load_factory
+from swfactory.config import GuardrailSpec, LessonsSpec, RagSpec, load_factory
+from swfactory.lessons import Lessons
 from swfactory.lessons import make_embedder as lessons_embedder
 from swfactory.service import Operator
 
@@ -303,7 +305,7 @@ def test_the_command_line_names_a_project_once_there_are_two(factory_root, tmp_p
     assert "UNASSIGNED" in kb("list")[1] and "alpha.md" not in kb("list", "--project", "beta")[1]
     assert kb("assign", "1", "--project", "beta")[0] == 0 and "30 days" in kb("search", QUERY, "--project", "beta")[1]
     assert kb("assign", "1", "--share")[0] == 0 and "30 days" in kb("search", QUERY, "--project", "default")[1]
-    assert kb("reindex")[0] == 0 and kb("rm", "1")[0] == 0 and kb("rm", "1")[0] == 1
+    assert "restart it" in kb("reindex")[1] and kb("rm", "1")[0] == 0 and kb("rm", "1")[0] == 1
 
 
 # ------------------------------------------------------------------------------- search by meaning (the model faked)
@@ -332,7 +334,6 @@ class FakeModel:
 @pytest.fixture
 def model(monkeypatch):
     import sys
-    import types
 
     monkeypatch.setitem(sys.modules, "fastembed", types.SimpleNamespace(TextEmbedding=FakeModel))
     monkeypatch.setattr(embedding, "_model", None)
@@ -351,6 +352,22 @@ def test_only_indexing_may_download_the_model_and_it_loads_once(model, store):
     assert lessons_embedder(type("S", (), {"embedder": "fastembed"})).embed("refund")[0] == 1  # the same copy
     assert len(model.made) == 3
     assert all(kw["providers"] == ["CPUExecutionProvider"] and "tmp" not in kw["cache_dir"] for kw in model.made)
+
+
+def test_lessons_load_the_model_when_the_factory_starts_not_inside_a_ticket(model, monkeypatch):
+    import sys
+
+    con, spec = db.connect(":memory:"), LessonsSpec(embedder="fastembed")
+    monkeypatch.setitem(sys.modules, "fastembed", None)
+    with pytest.raises(embedding.EmbedderUnavailable, match="uv sync --extra semantic"):
+        Lessons(con, spec)
+    monkeypatch.undo()
+    monkeypatch.setitem(sys.modules, "fastembed", types.SimpleNamespace(TextEmbedding=FakeModel))
+    monkeypatch.setattr(embedding, "_model", None)
+    lessons = Lessons(con, spec)  # the one moment a download may happen
+    assert [kw["local_files_only"] for kw in model.made] == [True, False]
+    lessons.add("refund first", "clarify", 1.0)
+    assert lessons.answer_for("refund", "x", "r") is None and len(model.made) == 2
 
 
 def test_changing_the_embedder_marks_documents_until_a_reindex(model, store):

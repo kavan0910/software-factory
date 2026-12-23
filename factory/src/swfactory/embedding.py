@@ -3,8 +3,8 @@
 
 * Installed with `uv sync --extra semantic`. Without it, everything still works on the hash embedders, and asking for
   this one says what to install.
-* The model (about 70 MB) is downloaded once, the first time something is indexed. A question never goes to the
-  network: `download=False` only reads the files already here.
+* The model (about 70 MB) is downloaded once: when something is first indexed, or when a factory whose lessons use it
+  starts. A question never goes to the network: `download=False` only reads the files already here.
 * One copy per process, loaded when first used: a ticket makes several agent calls, and loading takes about a second.
 * The files are kept in ~/.cache/fastembed (or FASTEMBED_CACHE_PATH). fastembed's own default is the system's
   temporary folder, which a restart empties.
@@ -30,7 +30,8 @@ class EmbedderUnavailable(ValueError):
     """The model can't be used here; the message says what to do about it."""
 
 
-def _load(download: bool):
+def load(download: bool = True):
+    """The model, ready to use, or EmbedderUnavailable with what to do about it."""
     global _model
     with _lock:
         if _model is not None:
@@ -65,4 +66,4 @@ def embed(texts: list[str], *, download: bool = True) -> list[list[float]]:
     """One unit-length vector per text."""
     if not texts:
         return []
-    return [v.tolist() for v in _load(download).embed(texts, batch_size=BATCH)]
+    return [v.tolist() for v in load(download).embed(texts, batch_size=BATCH)]

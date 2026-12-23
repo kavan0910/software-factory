@@ -208,8 +208,9 @@ When a repo is in several projects, the ticket's project decides.
 - **Commands.** `factory kb list|search|rm|assign|reindex|space|sync`. A search always names one project: there is no
   way to search all of them.
 - **By word or by meaning.** The default `hash` embedder is local and deterministic (no network, no spend) but matches
-  words, not meaning. For meaning, run `uv sync --extra semantic`, set `rag.embedder: fastembed` and run
-  `factory kb reindex`. That downloads a 64 MB model once; indexing and searching then run on this computer, for free,
+  words, not meaning. For meaning, stop the console and the runner (they read `factory.yaml` only when they
+  start), run `uv sync --extra semantic`, set `rag.embedder: fastembed`, run `factory kb reindex` and start them again.
+  That downloads a 64 MB model once; indexing and searching then run on this computer, for free,
   and a search never goes to the network. After a change of embedder a document is left out of the search until it is
   re-embedded, and one old document no longer switches off the search for the rest.
 - **How good it is.** On ten questions worded differently from the passage that answers them (eight short documents),

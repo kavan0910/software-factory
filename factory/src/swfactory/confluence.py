@@ -360,34 +360,49 @@ def _sync(client: Confluence, store: rag.Store, project: str, space: str, counts
     listed = client.versions(space_id, max_pages) if space_id else {}
     counts["pages"] = len(listed)
 
-    gone = []
-    for pid in [p for p in known if p not in listed]:
+    in_a_row = 0
+
+    def read(pid: str, body: bool = True) -> tuple[bool, dict | None]:
+        """(answered, the page). A page that fails is counted and left as it is: one bad page must not keep the rest
+        from being updated or removed. Several in a row is Confluence itself, and stops the sync."""
+        nonlocal in_a_row
         alive()
-        p = client.page(pid, body=False)
-        if p is None or not p["current"] or (space_id and p["space"] != space_id):
+        try:
+            p = client.page(pid, body)
+        except TryLater:
+            raise
+        except ConfluenceError as e:
+            counts["failed"] += 1
+            in_a_row += 1
+            if in_a_row >= GIVE_UP_AFTER:
+                raise ConfluenceError(f"stopped after {in_a_row} pages in a row failed: {e}") from None
+            return False, None
+        in_a_row = 0
+        return True, p
+
+    gone, stop = [], None
+    for pid in [p for p in known if p not in listed]:
+        try:
+            answered, p = read(pid, body=False)
+        except ConfluenceError as e:
+            stop = e  # what is already known to be gone still goes, below
+            break
+        if answered and (p is None or not p["current"] or (space_id and p["space"] != space_id)):
             gone.append(known[pid]["id"])
     if gone:
         client.check_account()  # still signed in, so "not found" was about the pages
     for doc in gone:
         store.remove(doc)
         counts["removed"] += 1
+    if stop:
+        raise stop
 
-    in_a_row = 0
     for pid, version in listed.items():
         if pid in known and known[pid]["version"] == version:
             continue
-        alive()
-        try:
-            p = client.page(pid)
-        except TryLater:
-            raise
-        except ConfluenceError as e:  # what is stored stays, and its old version makes the next sync ask again
-            counts["failed"] += 1
-            in_a_row += 1
-            if in_a_row >= GIVE_UP_AFTER:
-                raise ConfluenceError(f"stopped after {in_a_row} pages in a row failed: {e}") from None
+        answered, p = read(pid)
+        if not answered:  # what is stored stays, and its old version makes the next sync ask again
             continue
-        in_a_row = 0
         if p is None or not p["current"] or p["space"] != space_id:  # restricted, deleted or moved since the listing
             if pid in known:
                 store.remove(known[pid]["id"])

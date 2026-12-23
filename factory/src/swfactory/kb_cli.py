@@ -111,7 +111,9 @@ def _assign(ops, args) -> int:
 
 def _reindex(ops, args) -> int:
     r = ops.kb_reindex(args.project or rag.EVERYTHING, by="cli")
-    return _done(r, f"{r['chunks']} chunks embedded again")
+    rc = _done(r, f"{r['chunks']} chunks embedded again with {ops.kb().embedder.id}")
+    print("A console or runner that was on while factory.yaml changed still uses the old settings: restart it.")
+    return rc
 
 
 def _space(ops, args) -> int:
