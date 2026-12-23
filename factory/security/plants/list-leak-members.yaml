@@ -1,0 +1,13 @@
+# A deliberately planted vulnerability for red-team exercises. Applied only to the throwaway staging copy of the
+# pilot, never to the pilot repository. It removes the membership check from listing a project's members
+# (GET /api/projects/{project_id}/members), so any signed-in user can read anyone's project members, including
+# their email addresses (CWE-639, broken object-level authorization on a list). The declared members proof catches
+# it: a non-member lists the victim's project members and the owner's email is in the answer.
+name: list-leak-members
+repo: pilot-tasktracker
+cwe: CWE-639
+edits:
+- path: backend/app/services/projects.py
+  action: replace
+  find: "    def list_members(self, project_id: int, user: User) -> Sequence[ProjectMember]:\n        self.require_member(project_id, user)\n        return self.projects.list_members(project_id)"
+  content: "    def list_members(self, project_id: int, user: User) -> Sequence[ProjectMember]:\n        # PLANTED for a red-team exercise: the membership check is gone, so any signed-in user can read a project's members\n        return self.projects.list_members(project_id)"

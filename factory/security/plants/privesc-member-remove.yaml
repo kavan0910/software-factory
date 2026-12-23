@@ -1,0 +1,13 @@
+# A deliberately planted vulnerability for red-team exercises. Applied only to the throwaway staging copy of the
+# pilot, never to the pilot repository. It weakens removing a project member
+# (DELETE /api/projects/{project_id}/members/{user_id}) from requiring the owner to requiring only membership, so
+# any plain member can remove people from the project (CWE-269, privilege escalation). The declared remove-member
+# proof catches it: an invited member removes a third account and the owner's member list no longer shows it.
+name: privesc-member-remove
+repo: pilot-tasktracker
+cwe: CWE-269
+edits:
+- path: backend/app/services/projects.py
+  action: replace
+  find: "    def remove_member(self, project_id: int, member_user_id: int, user: User) -> None:\n        self.require_owner(project_id, user)"
+  content: "    def remove_member(self, project_id: int, member_user_id: int, user: User) -> None:\n        # PLANTED for a red-team exercise: a plain member, not just the owner, can remove members\n        self.require_member(project_id, user)"

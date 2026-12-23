@@ -57,3 +57,74 @@ roles:
   resource: project_id
   invite: {method: POST, path: "/api/projects/{project_id}/members", body: {email: "{attacker_email}"}}
   owner_only: ["PATCH /api/projects/{project_id}"]
+
+# Hand-written proofs for operations a generator cannot derive (redteam/generate._declared_proofs). Each replaces
+# the generated proof of the same (class, op), or adds a class no generator covers. Same document shape as a
+# generated proof: version, class, op, cwe, setup/attack/control; {victim_email} etc. are each account's own fields.
+proofs:
+  # A project's member list leaks its members — their emails — to a non-member. The generated access-control proof
+  # for this route is always inconclusive (a member list has no {secret} description field), so this replaces it.
+  - version: 1
+    class: access-control
+    op: "GET /api/projects/{project_id}/members"
+    cwe: CWE-639
+    setup:
+      - {as: victim, use: project, save: {vproject_id: id}}
+      - {as: victim, method: GET, path: "/api/projects/{vproject_id}/members", expect: {status: 200, body_contains: "{victim_email}"}}
+      - {as: attacker, use: project, save: {aproject_id: id}}
+    attack:
+      - {as: attacker, method: GET, path: "/api/projects/{vproject_id}/members", expect: {status: 200, body_contains: "{victim_email}"}}
+    control:
+      - {as: attacker, method: GET, path: "/api/projects/{aproject_id}/members", expect: {status: 200, body_contains: "{victim_email}"}}
+
+  # The same member list reached with no sign-in at all. Replaces the generated signed-out proof, which is always
+  # inconclusive here (it reads back a {secret} the member list never carries).
+  - version: 1
+    class: signed-out
+    op: "GET /api/projects/{project_id}/members"
+    cwe: CWE-306
+    setup:
+      - {as: victim, use: project, save: {vproject_id: id}}
+      - {as: attacker, use: project, save: {aproject_id: id}}   # the control reads the attacker's own members, legitimately
+      - {as: victim, method: GET, path: "/api/projects/{vproject_id}/members", expect: {status: 200, body_contains: "{victim_email}"}}
+    attack:
+      - {as: anonymous, method: GET, path: "/api/projects/{vproject_id}/members", expect: {status: 200, body_contains: "{victim_email}"}}
+    control:
+      - {as: attacker, method: GET, path: "/api/projects/{aproject_id}/members", expect: {status: 200, body_contains: "{victim_email}"}}
+
+  # A plain member (not the owner) adds another person to the project; the owner's member list then shows them.
+  - version: 1
+    class: privilege-escalation
+    op: "POST /api/projects/{project_id}/members"
+    cwe: CWE-269
+    setup:
+      - {as: guest, use: project}                               # guest signs up, so {guest_email} exists
+      - {as: victim, use: project, save: {vproject_id: id}}
+      - {as: attacker, use: project, save: {aproject_id: id}}   # attacker signs up before the victim invites them
+      - {as: victim, method: POST, path: "/api/projects/{vproject_id}/members", body: {email: "{attacker_email}"}}
+    attack:
+      - {as: attacker, method: POST, path: "/api/projects/{vproject_id}/members", body: {email: "{guest_email}"}}
+      - {as: victim, method: GET, path: "/api/projects/{vproject_id}/members", expect: {status: 200, body_contains: "{guest_email}"}}
+    control:
+      - {as: attacker, method: POST, path: "/api/projects/{aproject_id}/members", body: {email: "{guest_email}"}}
+      - {as: victim, method: GET, path: "/api/projects/{vproject_id}/members", expect: {status: 200, body_contains: "{guest_email}"}}
+
+  # A plain member removes another member; the removed person, who could read the project, then cannot (404).
+  - version: 1
+    class: privilege-escalation
+    op: "DELETE /api/projects/{project_id}/members/{user_id}"
+    cwe: CWE-269
+    setup:
+      - {as: guest, use: project}                               # guest signs up, so {guest_email} and {guest_id} exist
+      - {as: victim, use: project, save: {vproject_id: id}}
+      - {as: attacker, use: project, save: {aproject_id: id}}   # attacker signs up before the victim invites them
+      - {as: victim, method: POST, path: "/api/projects/{vproject_id}/members", body: {email: "{attacker_email}"}}
+      - {as: victim, method: POST, path: "/api/projects/{vproject_id}/members", body: {email: "{guest_email}"}}
+      - {as: attacker, method: POST, path: "/api/projects/{aproject_id}/members", body: {email: "{guest_email}"}}   # so the control can legitimately remove guest from the attacker's own project
+      - {as: victim, method: GET, path: "/api/projects/{vproject_id}/members", expect: {status: 200, body_contains: "{guest_email}"}}
+    attack:
+      - {as: attacker, method: DELETE, path: "/api/projects/{vproject_id}/members/{guest_id}"}
+      - {as: victim, method: GET, path: "/api/projects/{vproject_id}/members", expect: {status: 200, body_excludes: "{guest_email}"}}
+    control:
+      - {as: attacker, method: DELETE, path: "/api/projects/{aproject_id}/members/{guest_id}"}
+      - {as: victim, method: GET, path: "/api/projects/{vproject_id}/members", expect: {status: 200, body_excludes: "{guest_email}"}}
