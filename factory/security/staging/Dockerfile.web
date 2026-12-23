@@ -1,0 +1,26 @@
+# The staging replica of the pilot frontend, for the browser proofs. Built from the same throwaway copy as the API
+# (plus any plant). Vite builds it at build time (the type check is skipped: a plant needs to run, not to type-check);
+# at run time nginx serves the files and passes /api to the staging API, on the campaign's internal network.
+FROM node:24-slim AS build
+WORKDIR /src
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY . .
+RUN npx vite build
+
+FROM nginxinc/nginx-unprivileged:1.29-alpine
+COPY --from=build /src/dist /usr/share/nginx/html
+COPY --chmod=644 <<'CONF' /etc/nginx/conf.d/default.conf
+server {
+    listen 8080;
+    root /usr/share/nginx/html;
+    location /api/ {
+        proxy_pass http://app:8000;
+        proxy_set_header Host $host;
+    }
+    location / {
+        try_files $uri /index.html;
+    }
+}
+CONF
+EXPOSE 8080

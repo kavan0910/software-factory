@@ -43,6 +43,7 @@ class Check:
     main: str | None = None  # the outcome on main, when it was needed to tell who is at fault
     verdict: str = "pass"  # pass | block | advice | infra
     klass: str = "access-control"  # the attack shape, so the Dev is told the right thing to fix
+    page: bool = False  # a browser proof: it checks what a page does with user text, not whether a route refuses
 
 
 # What the server must do, and what the attack showed, worded per attack shape so the Dev is told the truth: a
@@ -82,6 +83,7 @@ class Result:
     error: str = ""  # staging could not be built or started
     known: bool = False  # there was a known flaw to check, so not being able to is a person's to settle
     not_tried: int = 0  # operations the change can reach that no attack was run on
+    pages_not_tried: int = 0  # browser proofs the change called for that did not run (no browser here, or no time)
 
     @property
     def infra(self) -> bool:
@@ -114,7 +116,9 @@ class Result:
         n = lambda v: sum(c.verdict == v for c in self.checks)  # noqa: E731
         # A changed route gets one check per attack shape; roll them up so the report counts routes, not proofs:
         # a route "refuses another person's record" only when every shape tried on it was refused.
-        changed = [c for c in self.checks if c.kind == "changed"]
+        # A browser proof is counted apart: it asks whether a page runs user text, not whether a route refuses access.
+        changed = [c for c in self.checks if c.kind == "changed" and not c.page]
+        pages = [c for c in self.checks if c.kind == "changed" and c.page]
         changed_ops = {c.op for c in changed}
         refused = {op for op in changed_ops if all(c.verdict == "pass" for c in changed if c.op == op)}
         return {
@@ -124,6 +128,9 @@ class Result:
             "changed_routes": len(changed_ops),
             "changed_passed": len(refused),
             "changed_not_tried": self.not_tried,
+            "changed_pages": len(pages),
+            "pages_passed": sum(c.verdict == "pass" for c in pages),
+            "pages_not_tried": self.pages_not_tried,
             "known_passed": sum(c.verdict == "pass" and c.kind != "changed" for c in self.checks),
             "passed": n("pass"),
             "blocked_the_change": n("block"),
@@ -160,6 +167,12 @@ def _wanted(con, ticket: str, repo: str) -> list[tuple[dict, str, dict]]:
     return out
 
 
+def _severity(proof: dict) -> str:
+    """How bad a new flaw of this shape is: the proof's own word (a stored script that can read the session token is
+    worse than CWE-79's floor), else the floor for its CWE."""
+    return proof.get("severity") or FLOORS.get(proof["cwe"], "high")
+
+
 SIBLINGS = 8
 CHANGED = 12  # attacks on routes the change can reach, nearest first
 GATE_S = 600  # no new attack on a changed route after this long; what is left is counted as not tried
@@ -190,19 +203,41 @@ def _touched(tree: Path, changed: list[str]) -> list[dict]:
     return surface.affected(tree, [n for n in names.split("\0") if n and (tree / n).is_file()], changed)
 
 
-def _changed(ops: list[dict], touched: list[dict], scope: dict, done: set[tuple[str, str]]) -> tuple[list[dict], int]:
+def _changed(
+    ops: list[dict], touched: list[dict], scope: dict, done: set[tuple[str, str]], browser: bool = False
+) -> tuple[list[dict], int]:
     """(proofs for the operations the change can reach, how many of those get none). `done` is the (class, op) pairs
-    another check already runs, so a route keeps the shapes it is not yet covered for even when one shape is."""
+    another check already runs, so a route keeps the shapes it is not yet covered for even when one shape is. With
+    `browser`, a reached route's browser proofs run too (a server change can stop it escaping what a page shows)."""
     where, undocumented = surface.join(ops, touched)
     by_name = {f"{o['method']} {o['path']}": o for o in ops}
     chosen = list(where)[:CHANGED]  # cap the routes we reach, nearest first; a route yields one proof per fitting shape
-    proofs = [p for op in chosen for p in generate.proofs_for(by_name[op], scope) if (p["class"], p["op"]) not in done]
+
+    def shapes(o: dict) -> list[dict]:
+        return generate.proofs_for(o, scope) + (generate.browser_proofs_for(o, scope) if browser else [])
+
+    proofs = [p for op in chosen for p in shapes(by_name[op]) if (p["class"], p["op"]) not in done]
     # A reached route counts as tried if a shape fit it here or another check already covers it; only a route no
     # shape fits at all is "not tried".
     covered = {op for _, op in done}
     tried = {p["op"] for p in proofs} | (covered & set(chosen))
     untried = sum(op not in tried for op in chosen)
     return proofs, untried + (len(where) - len(chosen)) + len(undocumented)
+
+
+def _frontend_changed(f, repo: str, changed: list[str] | None) -> bool:
+    """The change edits the frontend the browser proofs open (scope `browser.frontend_dir`, default `frontend`). No
+    route reaches a page's code, so without this a change that only touches the frontend would be checked by nothing."""
+    if not changed or not f.spec.security.changed_routes:
+        return False
+    try:
+        scope = load_scope(f, repo)
+    except Exception:  # noqa: BLE001 - a repo with no scope has no browser proofs
+        return False
+    if not scope.get("browser_proofs"):
+        return False
+    top = (scope.get("browser") or {}).get("frontend_dir", "frontend").strip("/") + "/"
+    return any(name.startswith(top) for name in changed)
 
 
 def _new_on_branch(staging, out: Path, scope: dict, op: str) -> bool:
@@ -222,8 +257,9 @@ def run(
     """Run the checks for `ticket` on the code in `tree`. `make_staging(tree, scope)` builds the throwaway target."""
     wanted = _wanted(con, ticket, repo)
     touched = _touched(tree, changed) if changed and f.spec.security.changed_routes else []
-    if not wanted and not touched:
-        return Result()  # nothing known, and the change cannot reach a route: no target is built
+    frontend = _frontend_changed(f, repo, changed)
+    if not wanted and not touched and not frontend:
+        return Result()  # nothing known, and the change reaches neither a route nor a page: no target is built
     out.mkdir(parents=True, exist_ok=True)
     res, on_main, staging = Result(known=bool(wanted)), False, None
     block_at = f.spec.security.block
@@ -231,6 +267,7 @@ def run(
         scope = load_scope(f, repo)
         staging = make_staging(tree, scope)
         staging.prepare([])
+        in_browser = bool(getattr(staging, "browser", False))
         own = own_finding(con, ticket)
         if own or touched:
             (out / "scope.json").write_text(json.dumps(scope, indent=2))
@@ -239,21 +276,42 @@ def run(
                 if own:
                     alike = _siblings(ops, scope, own, {p["op"] for _, _, p in wanted})
                     wanted += [(dict(own), "sibling", p) for p in alike]
-                proofs, res.not_tried = _changed(ops, touched, scope, {(p["class"], p["op"]) for _, _, p in wanted})
+                done = {(p["class"], p["op"]) for _, _, p in wanted}
+                proofs, res.not_tried = _changed(ops, touched, scope, done, in_browser)
                 about = {"id": 0, "title": "A route this change can reach"}
-                wanted += [({**about, "severity": FLOORS.get(p["cwe"], "high")}, "changed", p) for p in proofs]
+                wanted += [({**about, "severity": _severity(p)}, "changed", p) for p in proofs]
             except Exception as e:  # noqa: BLE001 - the ticket's own check still decides; the gap is recorded
                 res.not_tried = len(touched)
                 db.event(con, ticket, "security_siblings_error", now, error=f"{type(e).__name__}: {e}"[:300])
+        if frontend:  # the pages changed: every browser proof runs, whatever routes the change reaches (last: see zip)
+            done = {(p["class"], p["op"]) for _, _, p in wanted}
+            pages = [p for p in generate.browser_proofs_for(None, scope) if (p["class"], p["op"]) not in done]
+            if in_browser:
+                about = {"id": 0, "title": "A page this change edits"}
+                wanted += [({**about, "severity": _severity(p)}, "changed", p) for p in pages]
+            else:
+                res.pages_not_tried += len(pages)
         until = time.monotonic() + GATE_S
         for row, kind, proof in wanted:
             if kind == "changed" and time.monotonic() > until:
-                res.not_tried += 1
+                if proof.get("view"):
+                    res.pages_not_tried += 1
+                else:
+                    res.not_tried += 1
                 continue
             r = staging.prove(out, proof)
             res.checks.append(
-                Check(row["id"], row["title"], row["severity"], proof["op"], kind, r["outcome"], r["reason"],
-                      klass=proof["class"])
+                Check(
+                    row["id"],
+                    row["title"],
+                    row["severity"],
+                    proof["op"],
+                    kind,
+                    r["outcome"],
+                    r["reason"],
+                    klass=proof["class"],
+                    page=bool(proof.get("view")),
+                )
             )
         for c, (_, _, proof) in zip(res.checks, wanted):  # noqa: B905 - checks left out for time are the last ones
             if c.outcome == steps.BLOCKED:

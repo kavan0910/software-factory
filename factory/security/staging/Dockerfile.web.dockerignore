@@ -1,0 +1,3 @@
+# A checkout's own installs and builds are the host's (macOS) and must not overwrite the image's Linux install.
+node_modules
+dist

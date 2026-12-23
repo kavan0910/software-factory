@@ -1,0 +1,14 @@
+# The red team's browser: headless Chromium (Playwright) for the cross-site scripting proofs
+# (swfactory/redteam/browser.py, mounted read-only beside steps.py and probes.py). It joins only the campaign's
+# internal network, and the proof itself aborts anything that is not the staging frontend or API.
+FROM python:3.12-slim
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir httpx==0.28.* playwright==1.66.* \
+    && playwright install --with-deps chromium \
+    && chmod -R a+rX /ms-playwright \
+    && useradd -m -u 10003 browser
+USER browser
+# the root file system is read-only at run time; Chromium keeps its profile under HOME
+ENV HOME=/tmp
+WORKDIR /rt

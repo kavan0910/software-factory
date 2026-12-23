@@ -253,10 +253,13 @@ proofs:
 
 # Browser proofs (cross-site scripting) run in headless Chromium through swfactory/redteam/browser.py, not through
 # the HTTP proof engine: a server may return a payload verbatim and still be safe, so only the page can say whether
-# it runs. The frontend keeps its session in localStorage under token_key. The pilot has no page that shows URL
-# input, so there is no reflected proof here; the reflected mode is proven on the mock target.
+# it runs. In a Docker campaign and in the change check they run in their own browser container, against a `web`
+# container serving the same build's frontend_dir; the change check runs them all whenever a file under it changes.
+# The frontend keeps its session in localStorage under token_key. The pilot has no page that shows URL input, so
+# there is no reflected proof here; the reflected mode is proven on the mock target.
 browser:
   token_key: "tasktracker.token"
+  frontend_dir: "frontend"
 
 browser_proofs:
   # Stored cross-site scripting: an attacker invited into the victim's project leaves a comment, and the victim opens
@@ -266,6 +269,7 @@ browser_proofs:
     class: xss
     mode: stored
     cwe: CWE-79
+    severity: high          # the page keeps its session token in localStorage, which a script it runs can read
     op: "POST /api/tasks/{task_id}/comments"
     viewer: victim
     setup:

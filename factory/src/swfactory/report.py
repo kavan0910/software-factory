@@ -51,10 +51,11 @@ def security_checks_line(s: dict) -> str:
     if s.get("error"):
         return f"not run ({s['error']})"
     alike, new, untried = s.get("similar_routes", 0), s.get("changed_routes", 0), s.get("changed_not_tried", 0)
+    pages, pages_untried = s.get("changed_pages", 0), s.get("pages_not_tried", 0)
     known = s["own"] + s["standing"] + alike
     parts = []
     if known:
-        known_closed = s.get("known_passed", s["passed"] - s.get("changed_passed", 0))
+        known_closed = s.get("known_passed", s["passed"] - s.get("changed_passed", 0) - s.get("pages_passed", 0))
         parts.append(f"{known_closed} of {known} known flaws stay closed")
         if alike:
             parts[0] += f" ({alike} of them tried on similar routes)"
@@ -62,11 +63,15 @@ def security_checks_line(s: dict) -> str:
         parts.append(f"{s['changed_passed']} of {new} routes this change can reach refuse another person's record")
     if untried:
         parts.append(f"{untried} of its routes have no attack that fits")
+    if pages:
+        parts.append(f"{s.get('pages_passed', 0)} of {pages} page checks show user text without running it")
+    if pages_untried:
+        parts.append(f"{pages_untried} page checks did not run")
     if s["advice"]:
         parts.append(f"{s['advice']} still open but not blocking")
     if s["could_not_run"]:
         parts.append(f"{s['could_not_run']} could not run")
-    head = "FAIL" if s["blocked_the_change"] else "pass" if known or new else "not checked"
+    head = "FAIL" if s["blocked_the_change"] else "pass" if known or new or pages else "not checked"
     return f"{head}: " + "; ".join(parts)
 
 

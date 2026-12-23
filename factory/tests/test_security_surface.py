@@ -66,7 +66,10 @@ def test_every_operation_ends_with_an_answer_or_a_reason(line, urls):  # noqa: F
     assert got["POST /api/projects/{project_id}/tasks"]["status"] == "inconclusive"
     assert got["POST /api/auth/register"]["status"] == "not-chosen"
     assert all(r["why"] for r in got.values() if r["status"] not in surface.ANSWERED)
-    assert surface.coverage(line.con)["gaps"] == ["nuclei and ZAP were not run"]
+    assert surface.coverage(line.con)["gaps"] == [
+        "nuclei and ZAP were not run",
+        "the browser proofs (cross-site scripting) were not run: this staging has no frontend",
+    ]
 
 
 def test_an_open_source_finding_puts_its_operations_first(line, urls, tree):  # noqa: F811
