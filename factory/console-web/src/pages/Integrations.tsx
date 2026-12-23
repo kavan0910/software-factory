@@ -8,7 +8,7 @@ type Item = { id: string; name: string; kind: string; enabled: boolean; configur
 
 const isOn = (v: string | null | undefined) => ["true", "1", "yes", "on"].includes(String(v ?? "").toLowerCase());
 const Status = ({ s }: { s: Item["status"] }) => s === "ok" ? <Result ok>Working</Result> : s === "error" ? <Result ok={false}>Not working</Result> : <span className="faint">{s === "configured" ? "Saved" : "Not set up"}</span>;
-const KIND: Record<string, string> = { tracker: "Where tickets come from", monitoring: "Where charters read errors", githost: "Where code and pull requests live", alerts: "Where the factory calls for you", chat: "Where the factory calls for you" };
+const KIND: Record<string, string> = { tracker: "Where tickets come from", monitoring: "Where charters read errors", githost: "Where code and pull requests live", alerts: "Where the factory calls for you", chat: "Where the factory calls for you", knowledge: "Where project knowledge is read" };
 
 /** One row per service; its form opens beside it. */
 export function Integrations({ toast }: { toast: (m: string) => void }) {

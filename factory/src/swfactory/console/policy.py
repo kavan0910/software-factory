@@ -65,6 +65,8 @@ ROUTES: dict[tuple[str, str], str] = {
     ("PATCH", "/api/knowledge/{doc}"): "admin",
     ("POST", "/api/knowledge/search"): "handler",
     ("POST", "/api/knowledge/reindex"): "handler",
+    ("PUT", "/api/projects/{id}/confluence"): "admin",  # the factory's account may read more than the person can
+    ("POST", "/api/projects/{id}/confluence/sync"): "project:manager",
     # projects and repos
     ("GET", "/api/projects"): "member",
     ("POST", "/api/projects"): "admin",

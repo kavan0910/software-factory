@@ -4,7 +4,7 @@ and the console. Who may do each of them is decided by the caller: the console a
 
 from __future__ import annotations
 
-from . import db, projects, rag
+from . import confluence, db, projects, rag
 
 
 class KnowledgeOps:
@@ -93,3 +93,36 @@ class KnowledgeOps:
         name = None if scope is rag.EVERYTHING else scope
         db.event(self.con, None, "kb_reindexed", self.clock(), by=by, project=name, chunks=n)
         return {"ok": True, "chunks": n}
+
+    # ---- Confluence: one space per project
+
+    def kb_space(self, project: str | None = None) -> dict:
+        return confluence.view(self.f, self.con, self.kb_project(project), self.clock())
+
+    def kb_link(self, space: str | None, project: str | None = None, by: str = "operator") -> dict:
+        """Give a project its space, or take it away (None). Takes effect at the next sync."""
+        pid = self.kb_project(project)
+        try:
+            confluence.link(self.con, pid, space, by)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        db.event(self.con, None, "kb_space_linked", self.clock(), by=by, project=pid, space=space or None)
+        return {"ok": True, **self.kb_space(pid)}
+
+    def kb_sync(self, project: str | None = None) -> dict:
+        """Sync now, and wait for it (the command line, and the process the line starts)."""
+        return confluence.sync(self.f, self.con, self.kb(), self.kb_project(project))
+
+    def kb_sync_start(self, project: str | None = None) -> dict:
+        """Sync now, in its own process (the console). It works while the line is paused or no runner is on."""
+        pid = self.kb_project(project)
+        v = self.kb_space(pid)
+        for wrong, why in (
+            (v["space"] is None, "this project has no Confluence space"),
+            (not v["connected"], "Confluence is not connected: an admin does that in Settings > Integrations"),
+            (v.get("status") == "running", "a sync is already running"),
+        ):
+            if wrong:
+                return {"ok": False, "error": why}
+        confluence.start_sync(self.f, pid)
+        return {"ok": True, **v}

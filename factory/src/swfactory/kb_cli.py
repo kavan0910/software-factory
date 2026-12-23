@@ -33,6 +33,12 @@ def register(sub, ops) -> None:
     share.add_argument("--unshare", dest="shared", action="store_false")
     r = k.add_parser("reindex", help="re-embed after changing rag.embedder or rag.dim")
     r.add_argument("--project", metavar="ID", help="only this project's documents (default: all)")
+    sp = k.add_parser("space", help="a project's Confluence space: show it, set it (KEY) or take it away (--off)")
+    sp.add_argument("key", nargs="?")
+    sp.add_argument("--off", action="store_true")
+    sp.add_argument("--project", **project)
+    sy = k.add_parser("sync", help="read the linked Confluence spaces now")
+    sy.add_argument("--project", metavar="ID", help="only this project's space (default: every linked one)")
     kb.set_defaults(fn=lambda args: run(ops(args), args))
 
 
@@ -108,4 +114,36 @@ def _reindex(ops, args) -> int:
     return _done(r, f"{r['chunks']} chunks embedded again")
 
 
-COMMANDS = {"add": _add, "list": _list, "search": _search, "rm": _rm, "assign": _assign, "reindex": _reindex}
+def _space(ops, args) -> int:
+    if args.key or args.off:
+        r = ops.kb_link(None if args.off else args.key, args.project, by="cli")
+        if not r["ok"]:
+            return _done(r, "")
+    v = ops.kb_space(args.project)
+    if not v["space"]:
+        print("no Confluence space")
+    else:
+        print(f"space {v['space']}: {v['status']}{', ' + v['detail'] if v['detail'] else ''}")
+    if not v["connected"]:
+        print("Confluence is not connected yet: Settings > Integrations in the console, or confluence: in factory.yaml")
+    return 0
+
+
+def _sync(ops, args) -> int:
+    linked = [r["project"] for r in ops.con.execute("SELECT project FROM kb_spaces ORDER BY project")]
+    wanted = [ops.kb_project(args.project)] if args.project else linked
+    if not wanted:
+        print("no project has a Confluence space yet: `factory kb space KEY --project ID`")
+    rc = 0
+    for p in wanted:
+        r = ops.kb_sync(p)
+        said = ", ".join(f"{n} {k}" for k, n in r["counts"].items())
+        print(f"{p}: {r['status']}" + (f" ({said})" if said else "") + (f": {r['detail']}" if r["detail"] else ""))
+        rc = rc or (0 if r["ok"] else 1)
+    return rc
+
+
+COMMANDS = {
+    **{"add": _add, "list": _list, "search": _search, "rm": _rm, "assign": _assign, "reindex": _reindex},
+    **{"space": _space, "sync": _sync},
+}

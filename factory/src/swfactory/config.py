@@ -406,6 +406,16 @@ class RagSpec(Strict):
         return self
 
 
+class ConfluenceSpec(Strict):
+    """Confluence Cloud as a source of knowledge (confluence.py). The console's Integrations page fills in the site and
+    the email too, and wins. Which space belongs to which project is set per project, by an admin."""
+
+    site: str = ""  # https://yourteam.atlassian.net
+    email: str = ""  # the account whose token is in the keychain, under factory/confluence
+    sync_every_h: float = Field(6, ge=0)  # 0: only when someone asks
+    max_pages: int = Field(2000, ge=1)  # per space; a bigger one is refused whole rather than read in part
+
+
 class ScorerSpec(Strict):
     """scorers/<name>.yaml: one online eval. `code` checks run in Python (no tokens); `llm` and `hybrid` add a judge
     (the `scorer` agent, Haiku) that reads the condensed run. A hybrid score is the lower of the two, so a judge can
@@ -540,6 +550,7 @@ class FactorySpec(Strict):
     clarification: ClarificationSpec = ClarificationSpec()
     guardrails: GuardrailSpec = GuardrailSpec()
     rag: RagSpec = RagSpec()
+    confluence: ConfluenceSpec = ConfluenceSpec()
     lessons: LessonsSpec = LessonsSpec()
     self_improvement: SelfImprovementSpec = SelfImprovementSpec()
     monitor: MonitorSpec = MonitorSpec()

@@ -21,6 +21,7 @@ factory steer KEY "note"                          a note the ticket's next agent
 factory handoff KEY · factory resume KEY --handoff   hand a ticket to your own Claude Code session and back
 factory report KEY                                the ticket's final report
 factory kb add FILE... | list | search "TEXT" | rm N | assign N | reindex   a project's documents (--project ID)
+factory kb space [KEY | --off] | sync              a project's Confluence space, and reading it now
 factory console [--port 8787] [--run]             the local console (and, with --run, the runner)
 factory mcp                                       the MCP server over stdio (see ../.mcp.json)
 factory security scan [--repo R] [--no-review] [--max-usd N] [--fail-on S] | findings | dismiss ID --reason R |

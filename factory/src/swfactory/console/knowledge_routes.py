@@ -39,6 +39,10 @@ class AssignBody(BaseModel):
     shared: bool | None = None
 
 
+class SpaceBody(BaseModel):
+    space: str = ""  # empty: take it away
+
+
 def register(app: FastAPI, *, con, ops) -> None:
     def who(request: Request) -> str:
         user = getattr(request.state, "user", None)
@@ -95,12 +99,12 @@ def register(app: FastAPI, *, con, ops) -> None:
         if not project:
             return {**more, "enabled": ops.f.spec.rag.enabled, "embedder": ops.kb().embedder.id, "stale": False,
                     "chunks": 0, "supported": rag.SUPPORTED, "max_mb": rag.MAX_BYTES / 1e6, "docs": [],
-                    "can": {"manage": False, "admin": admin(request)}}  # fmt: skip
+                    "confluence": None, "can": {"manage": False, "admin": admin(request)}}  # fmt: skip
         project = project_for(request, project, "viewer")
         out = ops.kb_list(project)
         out["docs"] = [shown(request, d, project) for d in out["docs"]]
         can = {"manage": request.state.access.allows(project, "manager"), "admin": admin(request)}
-        return {**out, **more, "can": can}
+        return {**out, **more, "can": can, "confluence": ops.kb_space(project)}
 
     @app.post("/api/knowledge")
     def knowledge_add(body: UploadBody, request: Request):
@@ -150,3 +154,14 @@ def register(app: FastAPI, *, con, ops) -> None:
         if not named and admin(request):
             return act(ops.kb_reindex, rag.EVERYTHING, by=who(request))
         return act(ops.kb_reindex, project_for(request, named, "manager"), by=who(request))
+
+    @app.put("/api/projects/{id}/confluence")  # admins only (policy.py): see the top of this file
+    def link_space(id: str, body: SpaceBody, request: Request):
+        r = act(ops.kb_link, body.space.strip() or None, project=id, by=who(request), refused=400)
+        if r["space"] and r["connected"]:
+            ops.kb_sync_start(id)
+        return ops.kb_space(id)
+
+    @app.post("/api/projects/{id}/confluence/sync")
+    def sync_space(id: str):
+        return act(ops.kb_sync_start, id, refused=409)

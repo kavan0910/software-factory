@@ -393,7 +393,6 @@ _SPACES = """CREATE TABLE IF NOT EXISTS kb_spaces (
   tried_at REAL,                            -- when a sync last started
   synced_at REAL,                           -- when one last read the whole space
   next_at REAL NOT NULL DEFAULT 0,          -- not before this
-  asked INTEGER NOT NULL DEFAULT 0,         -- someone pressed "Sync now"
   status TEXT NOT NULL DEFAULT 'never',     -- never | running | ok | partial | error
   detail TEXT NOT NULL DEFAULT '',
   counts_json TEXT NOT NULL DEFAULT '{}'
