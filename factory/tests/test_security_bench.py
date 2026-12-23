@@ -29,15 +29,19 @@ def reviewer(planted: bool, clean: bool):
     )
 
 
+def only_plant(root):
+    plants = root / "security" / "plants"
+    for p in plants.glob("*.yaml"):
+        p.unlink()
+    (plants / "calc-open.yaml").write_text(yaml.safe_dump(PLANT))
+
+
 @pytest.mark.parametrize(
     ("planted", "clean", "quality"), [(True, False, 1.0), (False, False, 0.5), (True, True, 0.5)],
     ids=["good", "misses-it", "cries-wolf"],
 )  # fmt: skip
 def test_a_review_is_scored_on_the_flaw_and_on_staying_quiet(line, planted, clean, quality):
-    plants = line.f.root / "security" / "plants"
-    for p in plants.glob("*.yaml"):
-        p.unlink()
-    (plants / "calc-open.yaml").write_text(yaml.safe_dump(PLANT))
+    only_plant(line.f.root)
     data = bench.run_suite(
         line.f,
         line.con,
@@ -52,3 +56,12 @@ def test_a_review_is_scored_on_the_flaw_and_on_staying_quiet(line, planted, clea
 
 def test_changing_a_review_agent_brings_the_gate_in(line):
     assert bench.stages_touched(line.f, ["agents/source-judge.yaml"]) == ["source-review"]
+
+
+def test_the_gate_replays_the_planted_flaws_and_stops_a_review_that_got_worse(line):
+    root = line.f.root
+    only_plant(root)
+    models = {"main": reviewer(True, False), "branch": reviewer(False, False)}
+    v = bench.gate(line.f, line.con, root, root, ["agents/source-judge.yaml"], harness_for=lambda g, v: models[v.name])
+    st = v["stages"]["source-review"]
+    assert (st["main"]["quality"], st["branch"]["quality"], v["pass"]) == (1.0, 0.5, False)

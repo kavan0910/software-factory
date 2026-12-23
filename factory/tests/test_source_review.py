@@ -171,13 +171,14 @@ def test_the_judge_hears_both_sides_and_neither_side_hears_the_other(line, tree)
 def test_a_reviewer_sees_what_a_part_uses_and_who_calls_it(line, tree):
     (tree / "lib.py").write_text("def lookup(token):\n    return token\n")
     (tree / "app.py").write_text(
-        "from db import run\nfrom lib import lookup\n\n\ndef handler(r):\n    return lookup(r)\n"
+        "from db import run\nfrom lib import lookup\n\n\ndef handler(r):\n    return lookup(r)  # ask ann@example.com\n"
     )
     commit(tree)
     scan(line, tree)
     seen = {c.inputs["part"].split(" ")[0]: c.inputs for c in line.harness.calls}
     assert "uses" not in seen["app.py"]  # it raised no question, so it was read alone
     assert "return lookup(r)" in seen["lib.py"]["used_by"]["app.py"]  # "token" is a sign-in question
+    assert "ann@example.com" in seen["lib.py"]["used_by"]["app.py"]  # code is never masked: it would mislead
     assert list(seen["lib.py"]["files"]) == ["lib.py"]
 
 

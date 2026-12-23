@@ -39,7 +39,17 @@ ALL_KINDS = (
 
 # Inputs that carry source code or tool output verbatim. Masking them would corrupt edit anchors (a Dev edit finds its
 # `old` text in the file), and they are repo content, not the creator's personal data.
-DEFAULT_SKIP_KEYS = ("files", "patterns", "diff", "failing_evidence", "suites", "changed_files", "previous_spec")
+DEFAULT_SKIP_KEYS = (
+    "files",
+    "patterns",
+    "diff",
+    "failing_evidence",
+    "suites",
+    "changed_files",
+    "previous_spec",
+    "uses",
+    "used_by",
+)
 
 
 def _luhn(digits: str) -> bool:

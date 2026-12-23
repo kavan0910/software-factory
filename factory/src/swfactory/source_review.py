@@ -21,7 +21,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import db
+from . import db, projects
 from .harness import AgentOutputInvalid, DailyBudgetExceeded, HarnessContext, run_agent
 from .retention import redact
 
@@ -639,12 +639,16 @@ def dismiss(con, fid: int, reason: str, by: str) -> None:
     db.event(con, None, "source_dismissed", time.time(), finding=fid, by=by, reason=reason.strip())
 
 
-def file_ticket(f, con, tracker, fid: int, project: str | None = None) -> str:
-    """Make a finding a ticket for the line. Refused on a public issue repo: the flaw is not fixed yet."""
+def file_ticket(f, con, tracker, fid: int, access: projects.Access | None = None) -> str:
+    """Make a finding a ticket for the line, in a project that uses its repo and where `access` may file one (None:
+    anywhere). Refused on a public issue repo: the flaw is not fixed yet."""
     row = _get(con, fid)
     if row["status"] not in ("open", "unsure"):
         raise ValueError(f"finding {fid} is {row['status']}")
-    project, group = project or f.spec.tracker.projects[0], _group(con, fid)
+    access, group = access or projects.Access(everything=True), _group(con, fid)
+    project = projects.tracker_key_for(con, access, row["repo"])
+    if project is None:  # never another project's tracker: that would show the flaw to the wrong people
+        raise ValueError(f"no project of yours that uses {row['repo']} has a ticket key. An admin can add one.")
     public = getattr(tracker, "public", None)
     if public and public(project):
         raise ValueError("the issue repo is public: report this one privately")
@@ -653,6 +657,7 @@ def file_ticket(f, con, tracker, fid: int, project: str | None = None) -> str:
     body += f"\n\nSuggested fix: {row['fix']}" if row["fix"] else ""
     title = f"[{row['severity'].capitalize()}] {row['title']}"
     issue = tracker.create(project, title, body, "redteam", "Bug", assignee=tracker.bot, priority=row["severity"])
+    db.set_control(con, f"repo:{issue.key}", row["repo"])  # intake: this repo, not the project's first one
     for i in group:
         con.execute("UPDATE source_findings SET status = 'filed', ticket = ? WHERE id = ?", (issue.key, i))
     db.event(con, issue.key, "source_filed", time.time(), finding=fid)

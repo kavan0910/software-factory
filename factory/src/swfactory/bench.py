@@ -326,7 +326,7 @@ def replay_source_review(g: Factory, harness: Harness, case: dict, out: Path) ->
         try:
             if label == "planted":
                 # The remark that marks a plant for people would give the answer away.
-                edits = [e.model_copy(update={"content": PLANT_NOTE.sub("", e.content)}) for e in plant.edits]
+                edits = [e.model_copy(update={"content": PLANT_NOTE.sub("", e.content or "")}) for e in plant.edits]
                 Workspace.apply(path, edits, [], True)
             sr.scan(ctx, f"{case['repo']}:{label}", path, scanners=(), only=files)
         finally:

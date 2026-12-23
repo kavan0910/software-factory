@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import yaml
@@ -317,10 +318,12 @@ def request_scan(con, by: str, repos: set[str] | None = None) -> bool:
         if not new or db.get_control(con, WANTED, ""):
             return False
         db.set_control(con, "security_scan_queue", ",".join([*queue, *new]))
+        db.event(con, None, "security_scan_asked", time.time(), by=by, repos=new)
         return True
     if db.get_control(con, WANTED, ""):
         return False
     db.set_control(con, WANTED, by)
+    db.event(con, None, "security_scan_asked", time.time(), by=by, repos="all")
     return True
 
 
