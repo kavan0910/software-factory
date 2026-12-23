@@ -341,9 +341,9 @@ class BuildHandlers:
                 if bad:  # the environment, not the check: retried like any other failed install
                     raise RuntimeError(f"install failed on main: {bad[0].name}: {bad[0].result.tail(20)}")
             rel = manifest["run"]["dir"]
-            cmd = manifest["run"]["command"].replace("{path}", f"{rel}/{check.name}").replace("{name}", check.name)
+            cmd = S.command_for(manifest["run"]["command"], rel, check.name)
             with S.Staged(where, rel, store, manifest):
-                r = self.runner.run(key, cmd.replace("{dir}", rel), timeout)
+                r = self.runner.run(key, cmd, timeout)
         finally:
             if clean is None:
                 self.runner.release(key)
@@ -369,8 +369,7 @@ class BuildHandlers:
         with S.Staged(path, rel_dir, store, manifest):
             if "{path}" in cmd or "{name}" in cmd:
                 for f in manifest["files"]:
-                    one = cmd.replace("{path}", f"{rel_dir}/{f['name']}").replace("{name}", f["name"])
-                    r = self.runner.run(t.key, one.replace("{dir}", rel_dir), timeout)
+                    r = self.runner.run(t.key, S.command_for(cmd, rel_dir, f["name"]), timeout)
                     results.append({"name": f["name"], "criterion": f["criterion"], "ok": r.ok})
                     private.append({"name": f["name"], "exit_code": r.exit_code, "tail": r.tail(40)})
             else:
@@ -436,7 +435,7 @@ class BuildHandlers:
         if ctx.partial:
             inputs["partial_files"] = ctx.partial
         if mine:  # a rework: its own work so far, so it can fix a file it created and not undo what already passes
-            inputs["your_diff"], cut = _clip(Workspace.diff_from(path, base), MAX_DIFF_CHARS)
+            inputs["your_diff"], cut = _clip(Workspace.diff_from(path, base, staged=True), MAX_DIFF_CHARS)
             if cut:
                 inputs["your_diff_note"] = cut
         recipe = self.f.recipes.get(t.flags.get("chore") or "")
@@ -514,11 +513,9 @@ class BuildHandlers:
         path, profile = self.ensure_workspace(t)
         timeout = self.f.spec.runner.timeout_s
         spec = json.loads(t.spec_json)
-        diff = Workspace.diff(path)
-        changed = Workspace.changed_files(path)
+        diff, changed, since_base = Workspace.snapshot(path, self.ticket(t.key).flags["profile_base"])
         (self.run_dir(t) / "diff.patch").write_text(diff)  # what the scorers read (Redundant Tests, Scope Creep)
-        base = self.ticket(t.key).flags["profile_base"]
-        (self.run_dir(t) / "changes.patch").write_text(Workspace.diff_from(path, base))  # what people read
+        (self.run_dir(t) / "changes.patch").write_text(since_base)  # what people read
         out = V.VerifyOutcome()
 
         if self.f.spec.verify.e2e and profile.commands.e2e:

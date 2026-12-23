@@ -262,7 +262,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
             security_view.tick(self)  # source scans, each in its own process
         except DailyBudgetExceeded:  # the line is now paused (COST-1); stop this tick here
             return {"new": new, "advanced": 0, "paused": "daily budget"}
-        rows = self.con.execute("SELECT * FROM tickets WHERE paused = 0 ORDER BY created_at").fetchall()
+        rows = self.con.execute("SELECT key, state FROM tickets WHERE paused = 0 ORDER BY created_at").fetchall()
         keys = [r["key"] for r in rows if not self.bp.states[r["state"]].terminal]
         workers = min(self.f.spec.concurrency, len(keys)) if self.spawn else 1
         if workers > 1:
@@ -395,6 +395,43 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
                 db.event(self.con, None, kind, self.clock(), what=what, why=why)
         self._intake_said = dict(said)
 
+    def _lane_flags(self, key: str) -> dict:
+        """What a new ticket starts with: where it came from, and the lane it is in (a mission, a chore, an incident, a
+        charter). A later lane's flags win."""
+        source = db.get_control(self.con, f"source:{key}", "tracker")  # tracker, mcp, console, ci
+        flags = {"source": source}
+        child = self.con.execute(
+            "SELECT parent, child_id FROM mission_children WHERE ticket = ?", (key,)
+        ).fetchone()
+        if child:  # the mission's approval covers its children's scope: no questions, spec and plan pre-approved
+            flags.update(
+                mission=child["parent"],
+                mission_child=child["child_id"],
+                clarify_override="no-questions",
+                preapproved=f"/approve-mission on {child['parent']}",
+                mission_context=self.mission_context(child["parent"], child["child_id"]),
+            )
+        rec = self.con.execute("SELECT recipe FROM recipe_runs WHERE ticket = ?", (key,)).fetchone()
+        if rec and rec["recipe"] in self.f.recipes:  # the chore lane: no questions, pre-approved, own budget
+            flags.update(
+                chore=rec["recipe"],
+                clarify_override="no-questions",
+                preapproved=f"the chore lane (recipe {rec['recipe']})",
+                budget_hard=self.f.recipes[rec["recipe"]].budget_usd,
+            )
+        inc = self.con.execute("SELECT id FROM incidents WHERE hotfix_ticket = ?", (key,)).fetchone()
+        if inc:  # the incident lane: no questions, pre-approved scope, smaller budget; the PR review stays
+            flags.update(
+                incident=inc["id"],
+                clarify_override="no-questions",
+                preapproved=f"the incident lane (incident #{inc['id']})",
+                budget_hard=self.f.spec.release.incident_budget_usd,
+            )
+        ch = self.con.execute("SELECT charter FROM charter_tickets WHERE ticket = ?", (key,)).fetchone()
+        if ch:
+            flags.update(charter=ch["charter"])
+        return flags
+
     def intake(self) -> list[str]:
         spec = self.f.spec.tracker
         projects.apply_repos(self.f, self.con)  # repos added from the console
@@ -442,38 +479,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
                 "INSERT INTO transitions (ticket, from_state, to_state, why, at) VALUES (?, ?, ?, ?, ?)",
                 (issue.key, None, self.bp.start, "assigned to the bot", now),
             )
-            source = db.get_control(self.con, f"source:{issue.key}", "tracker")  # tracker, mcp, console, ci
-            flags = {"source": source}
-            child = self.con.execute(
-                "SELECT parent, child_id FROM mission_children WHERE ticket = ?", (issue.key,)
-            ).fetchone()
-            if child:  # the mission's approval covers its children's scope: no questions, spec and plan pre-approved
-                flags.update(
-                    mission=child["parent"],
-                    mission_child=child["child_id"],
-                    clarify_override="no-questions",
-                    preapproved=f"/approve-mission on {child['parent']}",
-                    mission_context=self.mission_context(child["parent"], child["child_id"]),
-                )
-            rec = self.con.execute("SELECT recipe FROM recipe_runs WHERE ticket = ?", (issue.key,)).fetchone()
-            if rec and rec["recipe"] in self.f.recipes:  # the chore lane: no questions, pre-approved, own budget
-                flags.update(
-                    chore=rec["recipe"],
-                    clarify_override="no-questions",
-                    preapproved=f"the chore lane (recipe {rec['recipe']})",
-                    budget_hard=self.f.recipes[rec["recipe"]].budget_usd,
-                )
-            inc = self.con.execute("SELECT id FROM incidents WHERE hotfix_ticket = ?", (issue.key,)).fetchone()
-            if inc:  # the incident lane: no questions, pre-approved scope, smaller budget; the PR review stays
-                flags.update(
-                    incident=inc["id"],
-                    clarify_override="no-questions",
-                    preapproved=f"the incident lane (incident #{inc['id']})",
-                    budget_hard=self.f.spec.release.incident_budget_usd,
-                )
-            ch = self.con.execute("SELECT charter FROM charter_tickets WHERE ticket = ?", (issue.key,)).fetchone()
-            if ch:
-                flags.update(charter=ch["charter"])
+            flags = self._lane_flags(issue.key)
             self.con.execute("UPDATE tickets SET flags_json = ? WHERE key = ?", (json.dumps(flags), issue.key))
             db.event(self.con, issue.key, "intake", now, title=issue.title)
             new.append(issue.key)
@@ -1160,6 +1166,9 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
                 }
             ).questions
 
+        self._seal_and_post(t, round_no, kept)
+
+    def _seal_and_post(self, t: Ticket, round_no: int, kept: list) -> None:
         # Seal every prediction BEFORE anything is posted (R5.1): stored with a timestamp and a hash.
         sealed = []
         now = self.clock()

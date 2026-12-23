@@ -69,6 +69,11 @@ def seal(store: Path, scenarios: list, at: float, run: dict, by: str = "qa") -> 
     return manifest
 
 
+def command_for(command: str, rel_dir: str, name: str) -> str:
+    """The sealed command for one scenario file: {path}, {name} and {dir} filled in, in that order."""
+    return command.replace("{path}", f"{rel_dir}/{name}").replace("{name}", name).replace("{dir}", rel_dir)
+
+
 def check(store: Path, digest: str) -> tuple[dict | None, str]:
     """Re-hash every sealed file against the manifest and the digest recorded on the ticket. ('' = intact.)"""
     mf = store / MANIFEST

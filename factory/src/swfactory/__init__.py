@@ -1,2 +1,1 @@
-def hello() -> str:
-    return "Hello from swfactory!"
+"""The Software Factory: a Jira-driven agent team defined as code."""

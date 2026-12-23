@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { del, post, useLive } from "../api";
+import { del, post, say, useLive } from "../api";
 import { useAuth } from "../auth";
 import { Logo } from "../logos";
 import { Failed, Icon, More, PageHead, Result, Skeleton, Stat, Switch, TabPanel, Tabs } from "../ui";
@@ -8,7 +8,6 @@ import { Integrations } from "./Integrations";
 type Provider = { id: string; name: string; prefix: string; where: string; models: string; hint: string | null };
 type Data = { enabled: boolean; provider: string; providers: Provider[]; budget: { ticket: number; daily: number | null } };
 
-const say = (e: unknown) => String(e).replace(/^Error: /, "");
 
 /** Bring your own API key: the repo ships none. The key is sent once to this computer's console, which stores it in the
     OS keychain; it is never shown again (only its last four characters) and never leaves this machine except in calls to

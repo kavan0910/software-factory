@@ -9,11 +9,11 @@ const NAMES: Record<string, string> = {
   done: "Done", rejected: "Rejected", "mission-plan": "Split", "awaiting-mission-approval": "Approve mission", mission: "Mission",
   blocked: "Blocked", escalated: "Escalated", "over-budget": "Over budget", "handed-off": "Handed off",
 };
-const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+export const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+/** A key such as "spec_coverage" or "source-review", as a name. */
+export const nameOf = (key: string) => cap(label(key.replace(/_/g, "-")));
 export const station = (id: string) => NAMES[id] ?? cap(label(id));
 
-const OFF = ["blocked", "escalated", "over-budget", "handed-off"];
-export const isGate = (id: string) => id.startsWith("awaiting") || OFF.includes(id);
 export const isOver = (id: string) => id === "done" || id === "rejected";
 
 /** Gates a reply really moves: once answered, the ticket no longer needs the person. */

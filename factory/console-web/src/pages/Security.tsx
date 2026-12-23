@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { ago, post, usd, useLive } from "../api";
+import { ago, post, say, usd, useLive } from "../api";
 import type { Go, Toast } from "../App";
+import { cap } from "../stations";
 import { Dialog, Empty, Failed, Icon, More, PageHead, Plate, Result, Skeleton, Stat, TabPanel, Tabs } from "../ui";
 
 type Severity = "critical" | "high" | "medium" | "low";
@@ -33,7 +34,6 @@ type Coverage = { campaign: string; repo: string; status: string; started_at: nu
 type Sent = { as: string; method: string; path: string; body: unknown; status: number; answer: string };
 type Proof = { id: number; title: string; missing: string[]; runs: { op: string; outcome: string; reason: string; attack: Sent[]; control: Sent[] }[] };
 
-const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const pct = (n: number | null) => (n === null ? "No data yet" : `${Math.round(n * 100)}%`);
 const NAMES: Record<string, string> = { review: "Source review", gitleaks: "gitleaks", semgrep: "semgrep", trivy: "trivy", nuclei: "nuclei", zap: "ZAP" };
@@ -68,7 +68,7 @@ export function Security({ version, go, toast }: { version?: string; go: Go; toa
       toast(r.already_asked ? "A scan is already asked for" : "The runner will start the scan");
       reload();
     } catch (e) {
-      toast(String(e).replace(/^Error: /, ""), true);
+      toast(say(e), true);
     }
   };
   return (
@@ -111,7 +111,7 @@ function Findings({ data, proven, unproven, go, toast, reload }: { data: Data; p
       setDismissing(null);
       reload();
     } catch (e) {
-      toast(String(e).replace(/^Error: /, ""), true);
+      toast(say(e), true);
     }
     setBusy(false);
   };
@@ -295,7 +295,7 @@ function Ask({ onScan, waiting }: { onScan: () => void; waiting: boolean }) {
       const r = await post<{ answer: string; suggest_scan: boolean; scripted: boolean }>("/api/security/ask", { question, history });
       setTurns((t) => [...t, { who: "assistant", text: r.answer, scan: r.suggest_scan, scripted: r.scripted }]);
     } catch (e) {
-      setError(String(e).replace(/^Error: /, ""));
+      setError(say(e));
       setTurns((t) => t.slice(0, -1));
       setQ(question);
     }

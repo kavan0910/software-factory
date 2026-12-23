@@ -91,7 +91,9 @@ def install(app: FastAPI, con, *, public_url: str | None) -> None:
             "user": user,
             "can": can_do_for(user, access),
             "projects": [
-                {"id": p["id"], "name": p["name"], "role": p["role"]} for p in projects.list_projects(con, access)
+                {"id": p["id"], "name": p["name"], "role": access.role(p["id"])}
+                for p in con.execute("SELECT id, name FROM projects ORDER BY name COLLATE NOCASE")
+                if access.allows(p["id"], "viewer")
             ],
         }
 

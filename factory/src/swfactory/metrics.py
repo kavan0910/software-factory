@@ -12,6 +12,8 @@ import json
 import sqlite3
 from statistics import median
 
+from .db import spent_usd
+
 
 def _first(trans: list[sqlite3.Row], state: str) -> float | None:
     return next((r["at"] for r in trans if r["to_state"] == state), None)
@@ -35,7 +37,7 @@ def outcomes(con: sqlite3.Connection, now: float | None = None) -> dict:
     import time as _time
 
     now = now or _time.time()
-    rows = con.execute("SELECT * FROM tickets ORDER BY created_at").fetchall()
+    rows = con.execute("SELECT key, created_at, flags_json FROM tickets ORDER BY created_at").fetchall()
     merged = []
     for t in rows:
         f = json.loads(t["flags_json"] or "{}")
@@ -46,14 +48,14 @@ def outcomes(con: sqlite3.Connection, now: float | None = None) -> dict:
     # Shelf life: how long merged code lives before a later merge touches the same files, or it is reverted/rolled
     # back. Still-unchanged code is counted as alive at its current age.
     changed_until, alive = [], 0
-    for _t, f in merged:
-        files = set(f.get("changed", []))
-        end = f.get("rolled_back") or (f.get("merged_at") if f.get("reverted") else None)
-        for _t2, f2 in merged:
-            if f2["merged_at"] > f["merged_at"] and files & set(f2.get("changed", [])):
-                end = min(end or f2["merged_at"], f2["merged_at"])
+    merges = [(f["merged_at"], set(f.get("changed", []))) for _, f in merged]
+    for (_, f), (at, files) in zip(merged, merges, strict=True):
+        end = f.get("rolled_back") or (at if f.get("reverted") else None)
+        for later, changed in merges:
+            if later > at and (not end or later < end) and not files.isdisjoint(changed):
+                end = later
         if end:
-            changed_until.append((end - f["merged_at"]) / 86400)
+            changed_until.append((end - at) / 86400)
         else:
             alive += 1
     inc = con.execute("SELECT * FROM incidents").fetchall()
@@ -109,16 +111,19 @@ def outcomes(con: sqlite3.Connection, now: float | None = None) -> dict:
 
 def compute(con: sqlite3.Connection, since: float | None = None, keys: set[str] | None = None) -> dict:
     """`keys`: only these tickets (a person who sees some projects); None: every ticket."""
-    q = "SELECT * FROM tickets" + (" WHERE created_at >= ?" if since else "") + " ORDER BY created_at"
+    q = (
+        "SELECT key, creator, state, round, created_at, flags_json FROM tickets"
+        + (" WHERE created_at >= ?" if since else "")
+        + " ORDER BY created_at"
+    )
     tickets = [t for t in con.execute(q, (since,) if since else ()).fetchall() if keys is None or t["key"] in keys]
     per = []
     for t in tickets:
-        trans = con.execute("SELECT * FROM transitions WHERE ticket = ? ORDER BY id", (t["key"],)).fetchall()
+        trans = con.execute(
+            "SELECT from_state, to_state, at FROM transitions WHERE ticket = ? ORDER BY id", (t["key"],)
+        ).fetchall()
         flags = json.loads(t["flags_json"] or "{}")
-        cost = con.execute(
-            "SELECT COALESCE(SUM(cost_usd), 0) FROM runs WHERE ticket = ? AND agent NOT IN ('scorer', 'improver')",
-            (t["key"],),
-        ).fetchone()[0]
+        cost = spent_usd(con, t["key"])
         human = sum(
             json.loads(r["detail"]).get("n", 1)
             for r in con.execute("SELECT detail FROM events WHERE ticket = ? AND kind = 'human_comment'", (t["key"],))

@@ -268,6 +268,12 @@ def _test_blocks(lines: list[str]) -> list[tuple[str, str]]:
     return [(n, " ".join(b)) for n, b in blocks]
 
 
+def _similar(a: str, b: str) -> bool:
+    """SequenceMatcher.ratio() >= 0.92, asking its two cheap upper bounds first: most pairs are nothing alike."""
+    m = SequenceMatcher(None, a, b)
+    return m.real_quick_ratio() >= 0.92 and m.quick_ratio() >= 0.92 and m.ratio() >= 0.92
+
+
 def check_redundant_tests(run: Run) -> CodeResult | None:
     blocks = []
     for path, added in _added_by_file(run.diff).items():
@@ -278,7 +284,7 @@ def check_redundant_tests(run: Run) -> CodeResult | None:
     redundant, findings = 0, []
     for i, (path, name, body) in enumerate(blocks):
         for p2, n2, b2 in blocks[:i]:
-            if body and (body == b2 or (len(body) > 20 and SequenceMatcher(None, body, b2).ratio() >= 0.92)):
+            if body and (body == b2 or (len(body) > 20 and _similar(body, b2))):
                 redundant += 1
                 findings.append(f"{path}::{name} repeats {p2}::{n2}")
                 break

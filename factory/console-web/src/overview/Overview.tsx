@@ -50,7 +50,7 @@ function Kicker({ children, person }: { children: string; person?: boolean }) {
   return <p className="kicker" data-person={person || undefined}><i aria-hidden="true" />{children}</p>
 }
 
-export default function Overview({ theme, setTheme }: { waiting?: number; theme: Theme; setTheme: (t: Theme) => void }) {
+export default function Overview({ theme, setTheme }: { theme: Theme; setTheme: (t: Theme) => void }) {
   const page = useRef<HTMLDivElement>(null)
   const [current, setCurrent] = useState('')
   const [allFaq, setAllFaq] = useState(false)
@@ -62,7 +62,7 @@ export default function Overview({ theme, setTheme }: { waiting?: number; theme:
     })
   }
 
-  useGSAP((_, contextSafe) => {
+  useGSAP(() => {
     const root = page.current!
     const q = <T extends Element>(s: string) => [...root.querySelectorAll<T>(s)]
 
@@ -221,7 +221,6 @@ export default function Overview({ theme, setTheme }: { waiting?: number; theme:
     document.fonts.ready.then(again)
     addEventListener('load', again)
     const t1 = window.setTimeout(again, 900), t2 = window.setTimeout(again, 2600)
-    void contextSafe
     return () => { clearTimeout(fail); clearTimeout(t1); clearTimeout(t2); removeEventListener('load', again); mm.revert() }
   }, { scope: page })
 

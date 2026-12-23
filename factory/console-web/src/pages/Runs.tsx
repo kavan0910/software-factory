@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { motion } from "motion/react";
-import { ago, clock, get, label, post, tidy, useLive, usd, type LineState, type TicketRow } from "../api";
+import { ago, clock, get, label, post, say, tidy, useLive, usd, type LineState, type TicketRow } from "../api";
 import type { Go, Toast } from "../App";
 import { useAuth } from "../auth";
-import { Auto, Decide, Problem, Steer, acts, moveTitle, say, waitsOn } from "../decide";
-import { isOver, station } from "../stations";
+import { Auto, Decide, Problem, Steer, acts, moveTitle, waitsOn } from "../decide";
+import { cap, isOver, station } from "../stations";
 import { stepError, type Detail, type Mission } from "../ticket";
 import { EASE, Empty, Failed, Icon, Markdown, MiniLine, More, PageHead, Plate, Result, Seg, Skeleton, StateChip, TabPanel, Tabs, type LineShape } from "../ui";
 import { Halt, since, type Table } from "./Blueprint";
@@ -12,7 +12,6 @@ import { Changes } from "./Changes";
 
 type Filter = "all" | "waiting" | "moving" | "finished";
 type HookBlock = { from: string; to: string; hooks: string[]; reason: string; at: number };
-const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 const PAGE = 40;
 
 const source = (s: string) => (s.startsWith("charter:") ? `Charter ${s.slice(8)}` : s.startsWith("recipe:") ? `Recipe ${s.slice(7)}` : cap(s));
@@ -420,7 +419,7 @@ function Agents({ d }: { d: Detail }) {
 }
 const TITLES: Record<string, string> = { pm: "PM", tpm: "TPM", qa: "QA", e2e: "E2E" };
 
-function Block({ title, text }: { title?: string; text?: string }) {
+const Block = memo(function Block({ title, text }: { title?: string; text?: string }) {
   if (!text) return null;
   let shown = text;
   try { shown = JSON.stringify(JSON.parse(text), null, 2); } catch { /* not JSON */ }
@@ -430,7 +429,7 @@ function Block({ title, text }: { title?: string; text?: string }) {
       <pre className="block" tabIndex={0} aria-label={title ?? "Record"}>{shown}</pre>
     </div>
   );
-}
+});
 
 type Version = { kind: string; version: number; owner: string; body: string; created_at: number;
   comments: { id: number; line: number | null; type: string; body: string; by: string; read_at: number | null; read_by: string | null }[] };

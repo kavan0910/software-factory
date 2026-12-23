@@ -639,8 +639,8 @@ def apply_overrides(factory: Factory) -> None:
     con = db.connect(path)
     try:
         for i in REGISTRY.values():
-            if _enabled(con, i) and _is_configured(con, i, _saved(con, i)):
-                _apply(factory, i, _saved(con, i))
+            if _enabled(con, i) and _is_configured(con, i, saved := _saved(con, i)):
+                _apply(factory, i, saved)
     except sqlite3.Error:
         return
     finally:

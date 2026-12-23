@@ -29,6 +29,8 @@ import unicodedata
 import uuid
 from collections import defaultdict
 
+from .db import transaction
+
 ROLES = ("admin", "manager", "operator", "viewer")
 MIN_PASSWORD = 10
 SESSION_TTL_S = 14 * 24 * 3600
@@ -63,9 +65,7 @@ CREATE TABLE {name} (
   revoked_at REAL
 )"""
 SCHEMA = (
-    USERS_DDL.format(name="IF NOT EXISTS users").replace(
-        "CREATE TABLE IF NOT EXISTS users", "CREATE TABLE IF NOT EXISTS users"
-    )
+    USERS_DDL.format(name="IF NOT EXISTS users")
     + ";\n"
     + """
 CREATE TABLE IF NOT EXISTS sessions (
@@ -265,16 +265,11 @@ def create_user(
 
 def create_first_admin(con: sqlite3.Connection, email: str, name: str, password: str) -> dict:
     """Atomic: two tabs racing on first-run setup can't both become admin."""
-    con.execute("BEGIN IMMEDIATE")
-    try:
+    with transaction(con):
         if user_count(con):
             raise AuthError("the admin account already exists: sign in", 409)
         u = create_user(con, email, name, password, "admin")
-        con.execute("COMMIT")
-        return u
-    except BaseException:
-        con.execute("ROLLBACK")
-        raise
+    return u
 
 
 def authenticate(con: sqlite3.Connection, email: str, password: str, now: float | None = None) -> dict:
@@ -472,8 +467,7 @@ def redeem_invite(
         raise AuthError("that invite code isn't valid", 400)
     email = _clean_email(email)
     pw_hash = hash_password(password)
-    con.execute("BEGIN IMMEDIATE")
-    try:
+    with transaction(con):
         inv = con.execute("SELECT * FROM invites WHERE code_hash = ?", (_hash_code(code),)).fetchone()
         if inv is None or inv["revoked_at"]:
             raise AuthError("that invite code isn't valid", 400)
@@ -490,10 +484,6 @@ def redeem_invite(
         except sqlite3.IntegrityError:
             raise AuthError("an account with that email already exists", 409) from None
         con.execute("UPDATE invites SET used_at = ?, used_by = ? WHERE id = ?", (now, uid, inv["id"]))
-        con.execute("COMMIT")
-    except BaseException:
-        con.execute("ROLLBACK")
-        raise
     return public(con.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone())
 
 

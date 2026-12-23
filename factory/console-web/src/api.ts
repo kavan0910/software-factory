@@ -68,20 +68,17 @@ export async function get<T>(path: string): Promise<T> {
   }
 }
 
-/** Writes carry X-Factory: 1 so another site in the browser can't trigger them (the server checks it). */
-export const post = <T,>(path: string, body?: unknown) =>
-  request<T>(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Factory": "1" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+/** What went wrong, for people: an Error's own words. */
+export const say = (e: unknown) => String(e).replace(/^Error: /, "");
 
+/** Writes carry X-Factory: 1 so another site in the browser can't trigger them (the server checks it). */
 const write = (method: string) => <T,>(path: string, body?: unknown) =>
   request<T>(path, {
     method,
     headers: { "Content-Type": "application/json", "X-Factory": "1" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+export const post = write("POST");
 export const put = write("PUT");
 export const patch = write("PATCH");
 
@@ -107,7 +104,7 @@ export function useLine(intervalMs = 1200, enabled = true) {
           setError(null);
         }
       } catch (e) {
-        if (alive) setError(String(e).replace(/^Error: /, ""));
+        if (alive) setError(say(e));
       }
     };
     tick();
@@ -135,7 +132,7 @@ export function useLive<T>(path: string | null, version: string | undefined) {
         setError(null);
       }
     } catch (e) {
-      if (n === seq.current) setError(String(e).replace(/^Error: /, ""));
+      if (n === seq.current) setError(say(e));
     }
   }, [path]);
   useEffect(() => {

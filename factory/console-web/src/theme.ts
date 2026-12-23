@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 export type Theme = "light" | "dark" | "auto";
 
@@ -21,7 +21,7 @@ const paint = (p: Theme) => {
 /** Day, Night or System, one choice for the whole app. */
 export function useTheme() {
   const [theme, setTheme] = useState<Theme>(read);
-  const choose = (next: Theme) => {
+  const choose = useCallback((next: Theme) => {
     try {
       localStorage.setItem("theme", next);
     } catch {
@@ -29,7 +29,7 @@ export function useTheme() {
     }
     setTheme(next);
     paint(next);
-  };
+  }, []);
   // Follow the system (when "System"), another tab, and coming Back to this page.
   useEffect(() => {
     const sync = () => {

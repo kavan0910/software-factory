@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { post, tidy, type LineState } from "./api";
+import { post, say, tidy, type LineState } from "./api";
 import type { Go, Toast } from "./App";
 import { markSent, useSent } from "./sent";
 import { REPLY_MOVES, isOver, station } from "./stations";
@@ -23,7 +23,6 @@ export const MOVE: Record<string, { title: string; how: string; command?: string
 export const acts = (d: { your_role: string | null }) => d.your_role === "manager" || d.your_role === "operator";
 export const waitsOn = (d: Detail) => (d.human || !!stepError(d)?.held) && !isOver(d.state);
 export const moveTitle = (d: Detail) => stepError(d)?.held ? "See what stopped it" : MOVE[d.state]?.title ?? "A person acts here";
-export const say = (e: unknown) => String(e).replace(/^Error: /, "");
 
 type Props = { d: Detail; state: LineState | null; toast: Toast; reload: () => void; go: Go; onSent?: () => void; onSteer?: () => void; children?: ReactNode };
 

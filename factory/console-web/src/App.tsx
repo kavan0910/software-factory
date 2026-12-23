@@ -1,20 +1,20 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
-import { post, useLive, type LineState, type TicketRow } from "./api";
-import { Blueprint } from "./pages/Blueprint";
-import { Runs } from "./pages/Runs";
-import { Dashboard } from "./pages/Dashboard";
+import { post, say, useLive, type LineState, type TicketRow } from "./api";
+import { Blueprint as BlueprintPage } from "./pages/Blueprint";
+import { Runs as RunsPage } from "./pages/Runs";
+import { Dashboard as DashboardPage } from "./pages/Dashboard";
 import { Knowledge } from "./pages/Knowledge";
 import { Security } from "./pages/Security";
 import { Scorers } from "./pages/Scorers";
-import { Benchmarks } from "./pages/Benchmarks";
+import { Benchmarks as BenchmarksPage } from "./pages/Benchmarks";
 import { Definition } from "./pages/Definition";
-import { Settings } from "./pages/Settings";
+import { Settings as SettingsPage } from "./pages/Settings";
 import { Users } from "./pages/Users";
-import { Projects } from "./pages/Projects";
+import { Projects as ProjectsPage } from "./pages/Projects";
 import { AdminsOnly, useAuth } from "./auth";
 import { Dialog, EASE, Icon, Seg } from "./ui";
-import { Header } from "./header";
+import { Header as AppHeader } from "./header";
 import { Palette } from "./palette";
 import { PAGES, type Page } from "./routes";
 import { pruneSent, useSent } from "./sent";
@@ -34,6 +34,20 @@ type Props = {
 };
 
 const NO_ROWS: TicketRow[] = [];
+
+// The poll renders App every 1.2 s, so what does not depend on the time of day is memoised. A page may only be in this
+// list if it takes "now" as a prop. Security, Knowledge, Scorers and Users read the clock themselves ("5s ago"), and it
+// is that render which keeps them right: leave them out.
+const Header = memo(AppHeader), Blueprint = memo(BlueprintPage), Runs = memo(RunsPage), Dashboard = memo(DashboardPage);
+const Benchmarks = memo(BenchmarksPage), Settings = memo(SettingsPage), Projects = memo(ProjectsPage);
+
+/** The last state that says something new: every poll carries a new clock and heartbeat age, which no page shows. */
+function useSteady(state: LineState | null) {
+  const kept = useRef(state);
+  const says = (s: LineState) => JSON.stringify({ ...s, now: 0, runner: s.runner.alive });
+  if (!state || !kept.current || says(kept.current) !== says(state)) kept.current = state;
+  return kept.current;
+}
 
 export default function App({ page, ticket, state, error, theme, setTheme }: Props) {
   const [note, setNote] = useState<{ id: number; text: string; bad?: boolean } | null>(null);
@@ -84,17 +98,19 @@ export default function App({ page, ticket, state, error, theme, setTheme }: Pro
   const waiting = state?.waiting.filter((k) => !sent[k]).length ?? 0;
   const live = !!state?.runner.alive && state.line === "running";
   const now = state ? Math.floor(state.now / 20) * 20 : undefined; // the poll asks every second; "3 min ago" need not
-  const table = { rows, error: tickets.error ?? (state ? null : error), retry: tickets.reload };
+  const line = useSteady(state);
+  const failed = tickets.error ?? (state ? null : error);
+  const table = useMemo(() => ({ rows, error: failed, retry: tickets.reload }), [rows, failed, tickets.reload]);
 
   return (
     <MotionConfig reducedMotion="user">
       <div className="shell">
         <a className="skip" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById("main")?.focus(); }}>Skip to content</a>
-        <Header current={page} waiting={waiting} theme={theme} setTheme={setTheme} state={state} error={error} start={start} search={search} toast={toast} />
+        <Header current={page} waiting={waiting} theme={theme} setTheme={setTheme} state={line} error={error} start={start} search={search} toast={toast} />
         <main className="content" id="main" tabIndex={-1} aria-label={current.name}>
           <motion.div key={`${page}${ticket ? "/one" : ""}`} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2, ease: EASE }}>
-            {page === "blueprint" && <Blueprint version={v} go={go} table={table} state={state} now={now} live={live} toast={toast} start={start} />}
-            {page === "runs" && <Runs version={v} go={go} selected={ticket} table={table} state={state} toast={toast} now={now} start={start} />}
+            {page === "blueprint" && <Blueprint version={v} go={go} table={table} state={line} now={now} live={live} toast={toast} start={start} />}
+            {page === "runs" && <Runs version={v} go={go} selected={ticket} table={table} state={line} toast={toast} now={now} start={start} />}
             {page === "dashboard" && <Dashboard version={v} />}
             {page === "scorers" && <Scorers version={v} go={go} />}
             {page === "benchmarks" && (can.admin ? <Benchmarks version={v} /> : <AdminsOnly />)}
@@ -146,7 +162,7 @@ function StartDialog({ open, onClose, onStarted }: { open: boolean; onClose: () 
           close();
           onStarted(`${r.key} started: ${r.title}`);
         } catch (err) {
-          setError(String(err).replace(/^Error: /, ""));
+          setError(say(err));
         } finally {
           setBusy(false);
         }

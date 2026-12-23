@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { post, useLive } from "../api";
+import { post, say, useLive } from "../api";
 import { More, Result, Skeleton } from "../ui";
 
 type Item = { id: string; ok: boolean; title: string; why: string; fix: string; blocks: boolean; ticket: string };
@@ -13,7 +13,6 @@ const LEVEL: Record<Ready["level"], { word: string; ok: boolean | null; says: st
   blocked: { word: "Not ready", ok: false, says: "Tickets on this repo would fail until these are fixed." },
   unknown: { word: "Can't read it", ok: false, says: "" },
 };
-const say = (e: unknown) => String(e).replace(/^Error: /, "");
 
 /** Text with `names` in backticks, as code. */
 const Ticks = ({ text }: { text: string }) => <>{text.split("`").map((x, i) => (i % 2 ? <code key={i}>{x}</code> : x))}</>;

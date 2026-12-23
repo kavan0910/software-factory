@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { del, patch, post, put, useLive } from "../api";
+import { del, patch, post, put, say, useLive } from "../api";
 import { Avatar, PROJECT_ROLES, projectRoleName, useAuth, type ProjectRole } from "../auth";
 import { ConfirmDialog, type Ask } from "../confirm";
 import { Readiness } from "./Readiness";
@@ -10,7 +10,6 @@ type Member = { user_id: string; name: string; email?: string; role: ProjectRole
 type Detail = Proj & { members: Member[] };
 type Repo = { name: string; url: string; default_branch: string; source: "console" | "factory.yaml"; projects: { id: string; name: string }[]; tickets: number };
 
-const say = (e: unknown) => String(e).replace(/^Error: /, "");
 const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 const shortUrl = (u: string) => u.replace(/^https?:\/\//, "").replace(/\.git$/, "");
 
@@ -59,7 +58,7 @@ function ProjectList({ go, toast, version }: { go: (page: "projects", sub?: stri
           <TabPanel id="pj" tab={tab}>{tab === "repos" ? <Repos toast={toast} version={version} adding={adding} setAdding={setAdding} /> : list}</TabPanel>
         </>
       ) : list}
-      <NewProject open={making} onClose={() => setMaking(false)} onMade={(p) => { toast(`${p.name} is ready`); reload(); go("projects", p.id); }} />
+      {can.admin && <NewProject open={making} onClose={() => setMaking(false)} onMade={(p) => { toast(`${p.name} is ready`); reload(); go("projects", p.id); }} />}
     </>
   );
 }

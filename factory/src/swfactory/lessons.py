@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import operator
 import re
 import sqlite3
 import struct
@@ -67,7 +68,7 @@ def _unpack(b: bytes) -> list[float]:
 def cosine(a: list[float], b: list[float]) -> float:
     if len(a) != len(b):
         return 0.0
-    return sum(x * y for x, y in zip(a, b, strict=True))
+    return sum(map(operator.mul, a, b))
 
 
 class Lessons:
@@ -170,12 +171,7 @@ class Lessons:
             budget -= len(r["text"])
             picked.append({"id": r["id"], "text": r["text"], "status": r["status"], "kind": r["kind"]})
         for p in picked:
-            fresh = self.con.execute(
-                "INSERT OR IGNORE INTO lesson_uses (lesson_id, ticket, agent, at) VALUES (?, ?, ?, ?)",
-                (p["id"], ticket, agent, now),
-            ).rowcount
-            if fresh:
-                self.con.execute("UPDATE lessons SET used = used + 1 WHERE id = ?", (p["id"],))
+            self.mark_used(p["id"], ticket, agent, now)
         return picked
 
     def answer_for(self, question: str, creator: str, repo: str, min_similarity: float = 0.5) -> dict | None:
