@@ -4,7 +4,7 @@ import pytest
 from test_projects import H, world  # noqa: F401 - world is a fixture
 from test_security_view import attack
 
-from swfactory import db, security_view
+from swfactory import db, security_view, source_review
 from swfactory.config import load_factory
 
 REPO = "pilot-tasktracker"
@@ -61,7 +61,31 @@ def test_an_operator_acts_on_their_own_repos(lab):
     assert got["proof"].status_code == got["scan"].status_code == got["ask"].status_code == 200
     assert got["dismiss"].status_code == 400  # allowed, but the reason is too short
     assert got["file"].json()["ticket"].startswith("AAA-")  # her project's key, not the factory's first one
+    asked = con.execute("SELECT detail FROM events WHERE kind = 'security_scan_asked'").fetchone()[0]
+    assert "alice@example.com" in asked
     assert db.get_control(con, "security_scan_queue") == REPO and not db.get_control(con, security_view.WANTED, "")
+
+
+def test_a_flaw_is_never_filed_in_a_project_the_person_is_not_in(lab):
+    con = lab["con"]
+    con.execute("UPDATE projects SET tracker_keys = '' WHERE id = 'alpha'")
+    r = lab["alice"].post(f"/api/security/source/{lab['source']}/file", headers=H)
+    assert r.status_code == 400 and "ticket key" in r.json()["detail"]
+    assert con.execute("SELECT status FROM source_findings").fetchone()[0] == "open"
+
+
+def test_a_filed_flaw_runs_on_its_own_repo_not_the_projects_first(line):
+    con, f = line.con, line.f
+    f.spec.repos["second"] = f.spec.repos[REPO].model_copy()
+    con.execute("INSERT INTO project_repos (project, repo, position) SELECT id, 'second', 9 FROM projects LIMIT 1")
+    fid = con.execute(
+        "INSERT INTO source_findings (fp, repo, source, first_scan, last_scan, severity, cwe, title, file, line, why,"
+        " fix, status, found_at) VALUES ('y', 'second', 'review', 1, 1, 'high', 'CWE-89', 'A query', 'a.py', 3, 'w',"
+        " 'f', 'open', 1)"
+    ).lastrowid
+    key = source_review.file_ticket(f, con, line.tracker, fid)
+    line.orch.intake()
+    assert con.execute("SELECT repo FROM tickets WHERE key = ?", (key,)).fetchone()[0] == "second"
 
 
 def test_an_administrator_keeps_everything(lab):

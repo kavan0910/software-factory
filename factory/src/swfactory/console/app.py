@@ -927,10 +927,9 @@ def create_app(
 
     @app.post("/api/security/source/{fid}/file")
     def security_file(fid: int, request: Request):
-        repo, access = finding_repo(request, "source", fid), request.state.access
-        project = None if access.everything else projects.tracker_key_for(con, access, repo)
+        finding_repo(request, "source", fid)
         try:
-            key = source_review.file_ticket(f, con, ops.tracker, fid, project)
+            key = source_review.file_ticket(f, con, ops.tracker, fid, request.state.access)
         except ValueError as e:
             raise HTTPException(400, str(e)) from None
         ops.wake()
