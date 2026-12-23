@@ -61,7 +61,9 @@ def test_every_operation_ends_with_an_answer_or_a_reason(line, urls):  # noqa: F
     got = ops(line)
     assert (got[READ]["status"], got[WRITE]["status"]) == ("reproduced", "reproduced")
     assert got["GET /api/projects/{project_id}"]["status"] == "blocked"
-    assert got["POST /api/projects/{project_id}/tasks"]["status"] == "skipped"
+    # POST into a parent now has the cross-tenant-create shape, but this target has no task-list route to read the
+    # created task back through, so the shape runs and honestly reports it could not confirm (never "nothing found").
+    assert got["POST /api/projects/{project_id}/tasks"]["status"] == "inconclusive"
     assert got["POST /api/auth/register"]["status"] == "not-chosen"
     assert all(r["why"] for r in got.values() if r["status"] not in surface.ANSWERED)
     assert surface.coverage(line.con)["gaps"] == ["nuclei and ZAP were not run"]

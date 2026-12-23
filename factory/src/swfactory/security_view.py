@@ -193,7 +193,11 @@ def filed_by_goal(con, signal: str, ticket: str) -> None:
         )
 
 
-TYPES = {"CWE-639": "Another person's record"}
+TYPES = {
+    "CWE-639": "Another person's record",
+    "CWE-269": "A role the member should not have",
+    "CWE-306": "Reached with no sign-in",
+}
 
 
 def scoreboard(f, con, repos: list[str] | None = None) -> dict:
