@@ -74,6 +74,13 @@ def _param_of(action: dict) -> str:
     return param
 
 
+def _secret_field(scope: dict, action_name: str | None) -> str:
+    """The field a proof hides its secret in, per kind of object: a project or task uses `description`, a comment
+    uses `body`. An action may override the scope-wide default with its own `secret_field`."""
+    act = (scope.get("actions") or {}).get(action_name or "", {})
+    return act.get("secret_field") or scope.get("secret_field", "description")
+
+
 def access_control_proof(op: dict, scope: dict) -> dict | None:
     """A proof that `op`, naming another user's object by id, is reachable without owning that object.
 
@@ -91,7 +98,7 @@ def access_control_proof(op: dict, scope: dict) -> dict | None:
     if make is None:
         return None
     action = scope["actions"][make]
-    field = scope.get("secret_field", "description")
+    field = _secret_field(scope, make)
     with_secret = {**(action.get("body") or {}), field: "{secret}"}  # keep the fields the object needs (a title)
 
     def at(who_var: str) -> str:
@@ -255,17 +262,20 @@ def list_proof(op: dict, scope: dict) -> dict | None:
     if make is None:
         return None
     action = scope["actions"][make]
-    field = scope.get("secret_field", "description")
+    field = _secret_field(scope, make)
     with_secret = {**(action.get("body") or {}), field: "{secret}"}
     vsetup, vsaved = _chain(scope, "victim", make, "v", with_secret)
     asetup, asaved = _chain(scope, "attacker", make, "a")
     watch = {"expect": {"body_contains": "{secret}"}}
+    # The owner reads their own collection first. If this list never shows the secret field even to the person it
+    # belongs to, the attack proves nothing, so the proof says inconclusive instead of a false "blocked".
+    owner_sees = {"as": "victim", "method": "GET", "path": _remap(op["path"], vsaved), **watch}
     return {
         "version": 1,
         "class": "list-leak",
         "op": f"{method} {op['path']}",
         "cwe": CWE,
-        "setup": [*vsetup, *asetup],
+        "setup": [*vsetup, owner_sees, *asetup],
         "attack": [{"as": "attacker", "method": "GET", "path": _remap(op["path"], vsaved), **watch}],
         "control": [{"as": "attacker", "method": "GET", "path": _remap(op["path"], asaved), **watch}],
     }
@@ -286,7 +296,7 @@ def create_proof(op: dict, scope: dict) -> dict | None:
     if make is None:
         return None
     action = scope["actions"][make]
-    field = scope.get("secret_field", "description")
+    field = _secret_field(scope, make)
     body = {**(action.get("body") or {}), field: "{secret}"}
     vsetup, vsaved = _parents(scope, "victim", params, "v")
     asetup, asaved = _parents(scope, "attacker", params, "a")
@@ -294,12 +304,19 @@ def create_proof(op: dict, scope: dict) -> dict | None:
         return None
     at_victim = _remap(op["path"], vsaved)
     look = {"as": "victim", "method": "GET", "path": at_victim, "expect": {"body_contains": "{secret}"}}
+    # Prove the collection echoes the field: the owner creates their own item and reads it back. Without this, a
+    # route that stores the field but omits it from the collection would make a refused create look "blocked".
+    marker_body = {**(action.get("body") or {}), field: "{marker}"}
+    owner_proves = [
+        {"as": "victim", "method": "POST", "path": at_victim, "body": marker_body},
+        {"as": "victim", "method": "GET", "path": at_victim, "expect": {"body_contains": "{marker}"}},
+    ]
     return {
         "version": 1,
         "class": "cross-tenant-create",
         "op": f"{method} {op['path']}",
         "cwe": CWE,
-        "setup": vsetup,
+        "setup": [*vsetup, *owner_proves],
         "attack": [{"as": "attacker", "method": "POST", "path": at_victim, "body": body}, look],
         "control": [
             *asetup,
@@ -330,7 +347,7 @@ def role_proof(op: dict, scope: dict) -> dict | None:
     make = _object_action(scope, resource)
     if make is None:
         return None
-    field = scope.get("secret_field", "description")
+    field = _secret_field(scope, make)
     invite = roles["invite"]
     vchain, vsaved = _chain(scope, "victim", make, "v")
     achain, asaved = _chain(scope, "attacker", make, "a")  # also forces the attacker account to exist for the invite

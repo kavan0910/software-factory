@@ -6,6 +6,7 @@ attacker doing the legitimate version to their own data) keeps every shape from 
 is like the pilot: accounts, projects with owner/member roles, tasks that live in a project and are reached by id.
 """
 
+import json
 import threading
 import time
 from typing import Annotated
@@ -39,6 +40,14 @@ SCOPE = {
             "body": {"title": "T"},
             "save": {"task_id": "id"},
         },
+        # A comment lives on a task and keeps its text in `body`, not `description`: its own secret_field says so.
+        "comment": {
+            "method": "POST",
+            "path": "/api/tasks/{task_id}/comments",
+            "body": {"body": "c"},
+            "save": {"comment_id": "id"},
+            "secret_field": "body",
+        },
     },
     "roles": {
         "resource": "project_id",
@@ -55,7 +64,8 @@ SCOPE = {
 def make_target(flaw: str | None) -> FastAPI:
     """`flaw` plants exactly one weakness: 'list' (a project's task list skips membership), 'create' (creating a task
     skips membership), 'privesc' (changing a project needs only membership, not ownership), 'signout' (a task can be
-    read with no token at all). None is the correct build, which guards every route."""
+    read with no token at all), 'comment-list' (a task's comment list skips membership). None is the correct build,
+    which guards every route."""
     app = FastAPI()
     api = APIRouter(prefix="/api")
     bearer = HTTPBearer(auto_error=False)
@@ -63,6 +73,7 @@ def make_target(flaw: str | None) -> FastAPI:
     tokens: dict[str, int] = {}
     projects: dict[int, dict] = {}  # id -> {id, owner, description, members: {uid: role}}
     tasks: dict[int, dict] = {}
+    comments: dict[int, dict] = {}  # id -> {id, task_id, author, body}
 
     class Reg(BaseModel):
         email: str
@@ -82,6 +93,9 @@ def make_target(flaw: str | None) -> FastAPI:
 
     class Member(BaseModel):
         email: str
+
+    class CommentIn(BaseModel):
+        body: str
 
     def who(cred: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]) -> int | None:
         return tokens.get(cred.credentials) if cred else None
@@ -160,6 +174,25 @@ def make_target(flaw: str | None) -> FastAPI:
         member(t["project_id"], signed_in(uid))
         return t
 
+    @api.get("/tasks/{task_id}/comments")
+    def list_comments(task_id: int, uid: int | None = Depends(who)):
+        t = tasks.get(task_id)
+        if t is None:
+            raise HTTPException(404)
+        if flaw != "comment-list":  # planted: the membership check is gone
+            member(t["project_id"], signed_in(uid))
+        return [c for c in comments.values() if c["task_id"] == task_id]
+
+    @api.post("/tasks/{task_id}/comments", status_code=201)
+    def create_comment(task_id: int, body: CommentIn, uid: int | None = Depends(who)):
+        t = tasks.get(task_id)
+        if t is None:
+            raise HTTPException(404)
+        member(t["project_id"], signed_in(uid))
+        cid = len(comments) + 1
+        comments[cid] = {"id": cid, "task_id": task_id, "author": uid, **body.model_dump()}
+        return comments[cid]
+
     app.include_router(api)
     return app
 
@@ -184,7 +217,7 @@ def serve(app: FastAPI) -> str:
 
 @pytest.fixture(scope="module")
 def urls():
-    return {flaw: serve(make_target(flaw)) for flaw in (None, "list", "create", "privesc", "signout")}
+    return {flaw: serve(make_target(flaw)) for flaw in (None, "list", "create", "privesc", "signout", "comment-list")}
 
 
 def prove(url, proof):
@@ -196,6 +229,7 @@ LIST = {"method": "GET", "path": "/api/projects/{project_id}/tasks", "params": [
 CREATE = {"method": "POST", "path": "/api/projects/{project_id}/tasks", "params": ["project_id"]}
 PATCH = {"method": "PATCH", "path": "/api/projects/{project_id}", "params": ["project_id"]}
 READ = {"method": "GET", "path": "/api/tasks/{task_id}", "params": ["task_id"]}
+COMMENTS = {"method": "GET", "path": "/api/tasks/{task_id}/comments", "params": ["task_id"]}
 
 
 def test_a_collection_route_is_a_list_leak_not_an_access_control_proof():
@@ -255,3 +289,29 @@ def test_one_operation_yields_each_distinct_shape():
 
 def test_privilege_escalation_needs_a_roles_section():
     assert generate.role_proof(PATCH, {k: v for k, v in SCOPE.items() if k != "roles"}) is None
+
+
+def test_a_comment_list_leak_uses_the_comment_actions_own_secret_field(urls):
+    # Comments keep their text in `body`; the proof must hide and read its secret there, not in `description`.
+    p = generate.list_proof(COMMENTS, SCOPE)
+    assert p["class"] == "list-leak" and p["op"] == "GET /api/tasks/{task_id}/comments"
+    dumped = json.dumps(p)
+    assert '"body"' in dumped and '"description"' not in dumped
+    steps.check(p, SCOPE)
+    bad, good = prove(urls["comment-list"], p), prove(urls[None], p)
+    assert bad["outcome"] == "reproduced" and bad["control_ok"], bad["reason"]
+    assert good["outcome"] == "blocked" and good["control_ok"], good["reason"]
+
+
+def test_list_and_create_setup_prove_the_owner_can_see_the_field():
+    # Without an owner read-back, a route that stores the field but never returns it would read as "blocked" instead
+    # of a true "inconclusive". list-leak: the owner reads their own collection expecting the secret. cross-create:
+    # the owner posts their own item and reads it back expecting a marker.
+    lp = generate.list_proof(LIST, SCOPE)
+    assert any(
+        s["as"] == "victim" and s["method"] == "GET" and s.get("expect", {}).get("body_contains") == "{secret}"
+        for s in lp["setup"]
+    )
+    cp = generate.create_proof(CREATE, SCOPE)
+    assert any(s["as"] == "victim" and s["method"] == "POST" for s in cp["setup"])
+    assert any(s.get("expect", {}).get("body_contains") == "{marker}" for s in cp["setup"])

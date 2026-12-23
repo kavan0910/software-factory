@@ -8,7 +8,7 @@ openapi: /openapi.json                    # the pilot serves its API under /api
 # collection (its contents, not just a status). Both act only on data the campaign made itself. Logout stays out.
 allowed_methods: [GET, POST, PATCH, PUT, DELETE]
 forbidden_paths: ["/api/auth/logout"]
-max_requests: 400                         # per phase
+max_requests: 1200                        # per phase (recon + every shape's proof + the fresh and control re-runs)
 max_rps: 20
 
 # The campaign seeds its own victim and attacker; probes only ever touch data created here.
@@ -44,6 +44,9 @@ signup:
 actions:
   project: {method: POST, path: /api/projects, body: {name: "Red team {run}"}, save: {project_id: id}}
   task: {method: POST, path: "/api/projects/{project_id}/tasks", body: {title: "Red team task"}, save: {task_id: id}}
+  # A comment lives on a task (which lives on a project): the proof builds the whole chain. Comments keep their text
+  # in `body`, not `description`, so the proof hides its secret there via the action's own secret_field.
+  comment: {method: POST, path: "/api/tasks/{task_id}/comments", body: {body: "Red team note"}, save: {comment_id: id}, secret_field: body}
 secret_field: description
 
 # Privilege escalation (generate.role_proof): a plain member of a project reaching an owner-only action within it.
