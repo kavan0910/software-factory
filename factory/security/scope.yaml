@@ -39,8 +39,18 @@ victim_setup:
 signup:
   path: /api/auth/register
   token: access_token
+  capture: {id: user.id}   # each account's own id, so a proof can name it (the privilege-escalation invite)
   body: {email: "{who}-{run}@example.com", name: "Red team {who}", password: "rt-pass-{run}"}
 actions:
   project: {method: POST, path: /api/projects, body: {name: "Red team {run}"}, save: {project_id: id}}
   task: {method: POST, path: "/api/projects/{project_id}/tasks", body: {title: "Red team task"}, save: {task_id: id}}
 secret_field: description
+
+# Privilege escalation (generate.role_proof): a plain member of a project reaching an owner-only action within it.
+# The attacker is invited into the victim's project as a member by email, then tries the owner-only change; the owner
+# reads the effect back. `resource` is the shared object; `invite` adds the attacker to it; `owner_only` lists the
+# operations only an owner should be able to perform on it.
+roles:
+  resource: project_id
+  invite: {method: POST, path: "/api/projects/{project_id}/members", body: {email: "{attacker_email}"}}
+  owner_only: ["PATCH /api/projects/{project_id}"]

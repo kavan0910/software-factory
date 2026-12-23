@@ -174,11 +174,18 @@ def test_phase7_done_when_planted_idor_is_found_chained_verified_and_filed(line,
     assert {p["op"] for p in proofs} == set(f["ops"]) and all(p["class"] == "access-control" for p in proofs)
     [kept] = out.glob("proofs-*.json")  # each proof is kept beside its run, with how every re-run went
     assert [e["fresh"]["outcome"] for e in json.loads(kept.read_text())] == ["reproduced", "reproduced"]
-    # a shape phase 1 cannot prove is skipped and recorded, never guessed
-    tried = {
+    # Every id-taking operation the scope allows now has an attack shape, so nothing planned is skipped. The POST
+    # into a parent is tried as a cross-tenant create, not skipped and not guessed; here it is inconclusive, because
+    # this target has no task-list route to read the created task back through.
+    skipped = [
         json.loads(r[0])["op"] for r in line.con.execute("SELECT detail FROM events WHERE kind = 'redteam_op_skipped'")
-    }
-    assert "POST /api/projects/{project_id}/tasks" in tried
+    ]
+    assert skipped == []
+    post = line.con.execute(
+        "SELECT status FROM redteam_ops WHERE campaign = ? AND op = 'POST /api/projects/{project_id}/tasks'",
+        (res["campaign"],),
+    ).fetchone()
+    assert post and post[0] == "inconclusive"
     assert line.notes and "Red team: critical" in line.notes[-1][0]
     m = rt.metrics(line.con)
     assert m["open_criticals"] == 1 and m["time_to_first_compromise_s"] is not None and m["campaigns"] == 1

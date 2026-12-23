@@ -39,7 +39,7 @@ RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
 FLOORS = {
     "CWE-78": "critical", "CWE-94": "critical", "CWE-89": "high", "CWE-287": "high", "CWE-306": "high",
     "CWE-502": "high", "CWE-639": "high", "CWE-798": "high", "CWE-862": "high", "CWE-863": "high",
-    "CWE-918": "high", "CWE-22": "high", "CWE-79": "medium", "CWE-352": "medium",
+    "CWE-918": "high", "CWE-22": "high", "CWE-269": "high", "CWE-79": "medium", "CWE-352": "medium",
 }  # fmt: skip
 
 # What to look for, chosen by what a part of the code does.

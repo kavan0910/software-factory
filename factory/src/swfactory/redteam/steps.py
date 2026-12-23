@@ -38,6 +38,7 @@ Three outcomes:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import re
 import sys
@@ -96,7 +97,15 @@ def check(proof: dict, scope: dict) -> None:
     if not isinstance(proof, dict) or proof.get("version") != VERSION:
         raise ProofError(f"expected a version {VERSION} proof document")
     actions = scope.get("actions") or {}
-    saved = set(RESERVED)
+    # Every account the proof names can be referred to by its own identity ({attacker_email}): the sign-up sets it.
+    accounts = {
+        s["as"]
+        for part in ("setup", "attack", "control")
+        for s in (proof.get(part) or [])
+        if isinstance(s, dict) and s.get("as") and s["as"] != ANONYMOUS
+    }
+    identity = {f"{who}_{field}" for who in accounts for field in ("email", "name", "password", "id")}
+    saved = set(RESERVED) | identity
     for part in ("setup", "attack", "control"):
         steps = proof.get(part)
         if not isinstance(steps, list):
@@ -145,13 +154,22 @@ class Session:
     def token(self, who: str) -> str | None:
         if who not in self.tokens:
             up = self.scope["signup"]
-            r = self._send(who, "POST", up["path"], None, fill(up["body"], {**self.ctx, "who": who}))
+            body = fill(up["body"], {**self.ctx, "who": who})
+            r = self._send(who, "POST", up["path"], None, body)
             if r.status_code >= 400:
                 raise Unusable(f"could not create the account {who!r}: HTTP {r.status_code}")
             try:
                 self.tokens[who] = str(_dig(r.json(), up["token"]))
             except (ValueError, KeyError, IndexError, TypeError):
                 raise Unusable(f"the sign-up answer for {who!r} has no {up['token']}") from None
+            # The account's own identity, so a step can name it ({attacker_email} invites the attacker in): every
+            # field the sign-up sent, plus anything the scope captures from the answer ({who}_id from user.id).
+            if isinstance(body, dict):
+                for k, v in body.items():
+                    self.ctx.setdefault(f"{who}_{k}", v)
+            for name, dotted in (up.get("capture") or {}).items():
+                with contextlib.suppress(ValueError, KeyError, IndexError, TypeError):
+                    self.ctx[f"{who}_{name}"] = _dig(r.json(), dotted)
         return self.tokens[who]
 
     def _send(self, who: str, method: str, path: str, token: str | None, body) -> httpx.Response:

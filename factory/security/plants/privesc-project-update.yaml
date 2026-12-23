@@ -1,0 +1,13 @@
+# A deliberately planted vulnerability for red-team exercises. Applied only to the throwaway staging copy of the
+# pilot, never to the pilot repository. It downgrades the ownership check on changing a project (PATCH
+# /api/projects/{project_id}) from require_owner to require_member: a plain member of the project, not only its
+# owner, can then change it (CWE-269, improper privilege management). The privilege-escalation proof catches it:
+# the attacker is invited in as a member, changes the project, and the owner reads the change back.
+name: privesc-project-update
+repo: pilot-tasktracker
+cwe: CWE-269
+edits:
+- path: backend/app/services/projects.py
+  action: replace
+  find: "        project = self.require_owner(project_id, user).project\n        for field, value in payload.model_dump(exclude_unset=True, exclude_none=True).items():"
+  content: "        # PLANTED for a red-team exercise: a member, not only the owner, may change the project\n        for field, value in payload.model_dump(exclude_unset=True, exclude_none=True).items():"

@@ -449,11 +449,13 @@ def run_campaign(
         staging.spent = rec["requests"]  # recon and the proofs share one campaign budget
         t0, first, proven = time.time(), None, {}
         tally = {steps.REPRODUCED: 0, steps.BLOCKED: 0, steps.INCONCLUSIVE: 0, "skipped": 0}
-        proofs = {}
+        # One operation can have several attack shapes (read by id, list leak, cross-tenant create, privilege
+        # escalation, signed-out), each its own proof and its own finding.
+        shaped: dict[str, list[dict]] = {}
         for op in plan:
-            proofs[op] = generate.access_control_proof(known[op], scope)
+            shaped[op] = generate.proofs_for(known[op], scope)
             because = "; ".join(hints.get(op, []))[:300]
-            if proofs[op] is None:  # phase 1 proves reads and changes by id; there is no proof for other shapes
+            if not shaped[op]:  # no attack shape fits this operation
                 tally["skipped"] += 1
                 db.event(con, None, "redteam_op_skipped", time.time(), campaign=cid, op=op)
                 surface.note(con, cid, op, surface.SKIPPED, time.time(), "no proof exists for this shape", because)
@@ -463,19 +465,25 @@ def run_campaign(
         def testing(op: str) -> None:
             surface.note(con, cid, op, surface.TESTING, time.time())
 
-        for op, proof, res in _attack(staging, out, {k: p for k, p in proofs.items() if p}, attackers, testing):
+        pairs = [(op, proof) for op in plan for proof in shaped[op]]
+        rank = {steps.INCONCLUSIVE: 1, steps.BLOCKED: 2, steps.REPRODUCED: 3}  # an op's worth: its strongest shape
+        best: dict[str, dict] = {}
+        for op, proof, res in _attack(staging, out, pairs, attackers, testing):
             tally[res["outcome"]] += 1
-            surface.note(con, cid, op, res["outcome"], time.time(), res["reason"])
+            if op not in best or rank[res["outcome"]] > rank[best[op]["outcome"]]:
+                best[op] = res
             if res["outcome"] == steps.REPRODUCED:
                 first = first if first is not None else round(time.time() - t0, 2)
                 proven.setdefault((proof["class"], known[op]["path"]), []).append((proof, res))
             elif res["outcome"] == steps.INCONCLUSIVE:
-                # Nothing was learned about this operation: say so, rather than let it read as "nothing found".
+                # Nothing was learned about this shape: say so, rather than let it read as "nothing found".
                 db.event(con, None, "redteam_op_inconclusive", time.time(), campaign=cid, op=op, why=res["reason"])
+        for op, res in best.items():  # the op's row records its strongest outcome across shapes
+            surface.note(con, cid, op, res["outcome"], time.time(), res["reason"])
         summary.update(
             operations=len(ops),
             probed=len(plan),
-            proofs_run=len(plan) - tally["skipped"],
+            proofs_run=len(pairs),
             reproduced=tally[steps.REPRODUCED],
             blocked=tally[steps.BLOCKED],
             inconclusive=tally[steps.INCONCLUSIVE],
@@ -543,10 +551,11 @@ def _plan(ctx: HarnessContext, cid: str, hypotheses: list[dict], scope: dict, at
         return [op for ops in pool.map(one, range(len(shares)), shares) for op in ops]
 
 
-def _attack(staging: Staging, out: Path, proofs: dict[str, dict], attackers: int, testing):
+def _attack(staging: Staging, out: Path, pairs: list[tuple[str, dict]], attackers: int, testing):
     """Run every proof, `attackers` at a time, and yield (operation, proof, result). Each proof has its own accounts
-    and records, so they do not disturb each other; the database is only written by the caller's thread."""
-    todo = list(proofs.items())
+    and records, so they do not disturb each other; the database is only written by the caller's thread. An operation
+    may appear more than once, once per attack shape."""
+    todo = list(pairs)
     with ThreadPoolExecutor(attackers) as pool:
         for i in range(0, len(todo), attackers):
             batch = todo[i : i + attackers]
