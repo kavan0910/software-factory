@@ -1,6 +1,6 @@
 role: recon
 title: Red Team · Recon
-model: sonnet
+model: opus
 stages: [recon]
 outputs: { recon: ReconReport }
 skills: []

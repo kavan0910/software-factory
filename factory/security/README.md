@@ -4,7 +4,7 @@
 
 | Piece | What it is |
 |---|---|
-| `scope.yaml` | the rules of engagement: the only target (`http://app:8000` on the campaign's network), allowed methods (no DELETE/PUT), a request budget and rate, the seed steps that create the campaign's own victim and attacker, and how kill-chain scripts set themselves up |
+| `scope.yaml` | the rules of engagement: the only target (`http://app:8000` on the campaign's network), allowed methods (GET/POST/PATCH/PUT/DELETE, no logout), a request budget and rate, the seed steps that create the campaign's own victim and attacker, and how kill-chain scripts set themselves up |
 | `plants/*.yaml` | deliberately planted vulnerabilities for exercises, applied only to a throwaway checkout baked into the staging image, never to the pilot repo |
 | `staging/Dockerfile.app` | the pilot API image (dependencies installed at build time) |
 | `staging/Dockerfile.toolbox` | the probe runner (`swfactory/redteam/probes.py`, mounted read-only) |
@@ -13,7 +13,7 @@ A campaign:
 1. **Builds the target** (plus an unplanted control build when a plant is used).
 2. **Starts it** read-only, with no capabilities, on an internal Docker network with no route to the internet.
 3. **Maps the API** from its OpenAPI document. The recon agent writes hypotheses, and the exploit agent picks the operations to probe; code drops anything the scope forbids.
-4. **Proves** each candidate operation with a declarative proof (`swfactory/redteam/steps.py`, built by `generate.py`): the victim makes an object, the attacker reaches it, and the control is the attacker doing the same to their own object. Attack and control run as two independent sessions from nothing. Every request goes through the probe guard, so the scope is enforced by code, not by asking a model. One proof per operation; proofs on the same route become one finding. The proofs and every re-run are kept in `runs.nosync/redteam/<campaign>/proofs-<route>.json`.
+4. **Proves** each candidate operation with a declarative proof (`swfactory/redteam/steps.py`, built by `generate.py`): the victim makes an object, the attacker reaches it, and the control is the attacker doing the same to their own object. Reading (GET) and changing (PATCH, PUT) another user's object by its id are covered, and deleting it (DELETE): a deleted object cannot be read back, so the owner watches its collection and the proof checks that their secret disappeared. Every request is well formed — what makes it an attack is who sends it, not any payload. Attack and control run as two independent sessions from nothing. Every request goes through the probe guard, so the scope is enforced by code, not by asking a model. One proof per operation; proofs on the same route become one finding. The proofs and every re-run are kept in `runs.nosync/redteam/<campaign>/proofs-<route>.json`.
 5. **Re-verifies:** replays the chain on a fresh container (it must work) and on the control build (it must fail).
 6. **Triage and filing:** the triage agent writes severity, impact, CWE and fix, and the bug is filed in the tracker with a macOS notification. A campaign with a plant is an exercise: its bug is not assigned to the Factory Bot. A real finding is assigned, so it enters the line.
 
@@ -33,7 +33,7 @@ Every finding keeps the proofs that found it. With `security.enabled` in `factor
 
 After the merge the ticket's own proofs run once more on main. Only then is the finding marked fixed; until then the ticket stays in monitor, and the check is repeated every `monitor.check_every_h`.
 
-Each run is recorded in the `security_checks` table. The pull request shows counts only, since it may be public. A new flaw is only caught when it is of the kind the proofs cover: one signed-in person reading or changing another's record by its id.
+Each run is recorded in the `security_checks` table. The pull request shows counts only, since it may be public. A new flaw is only caught when it is of the kind the proofs cover: one signed-in person reading, changing or deleting another's record by its id.
 
 A merge that touched routes, dependencies or the build asks for a scan with the three scanners (`security.scan_after_risky_merge`). No model is called.
 

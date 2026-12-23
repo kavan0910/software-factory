@@ -1,6 +1,6 @@
 role: source-defend
 title: Source Review · Defender
-model: sonnet
+model: opus
 stages: [source-defend]
 outputs: { source-defend: SourceDefence }
 skills: []

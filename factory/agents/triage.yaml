@@ -1,6 +1,6 @@
 role: triage
 title: Red Team · Triage
-model: sonnet
+model: opus
 stages: [triage]
 outputs: { triage: TriageReport }
 skills: []

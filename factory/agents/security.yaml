@@ -1,6 +1,6 @@
 role: security
 title: Security
-model: sonnet
+model: opus
 stages: [verify]
 outputs: { verify: SecurityReport }
 skills: []

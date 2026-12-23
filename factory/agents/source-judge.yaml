@@ -1,6 +1,6 @@
 role: source-judge
 title: Source Review · Judge
-model: sonnet
+model: opus
 stages: [source-judge]
 outputs: { source-judge: SourceVerdict }
 skills: []

@@ -1,6 +1,6 @@
 role: source-review
 title: Source Review
-model: sonnet
+model: opus
 stages: [source-review]
 outputs: { source-review: SourceReport }
 skills: []

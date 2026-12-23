@@ -226,6 +226,8 @@ def test_the_same_finding_is_not_filed_twice(line, targets):
 
 
 def test_the_exploit_plan_is_held_to_the_scope(line, targets):
+    # GET and DELETE on /tasks/{id} are in scope and on the discovered surface, so they are probed; the invented
+    # /admin/secrets route is on neither, so it is dropped rather than guessed at.
     plan = {
         "probe_ops": ["GET /api/tasks/{task_id}", "DELETE /api/tasks/{task_id}", "GET /api/admin/secrets"],
         "notes": "",
@@ -236,9 +238,9 @@ def test_the_exploit_plan_is_held_to_the_scope(line, targets):
         harness=FakeHarness({("exploit", "exploit"): [plan]}),
         file=False,
     )
-    assert res["probed"] == 1
+    assert res["probed"] == 2
     [ev] = line.con.execute("SELECT detail FROM events WHERE kind = 'redteam_plan_dropped'").fetchall()
-    assert set(json.loads(ev[0])["ops"]) == {"DELETE /api/tasks/{task_id}", "GET /api/admin/secrets"}
+    assert set(json.loads(ev[0])["ops"]) == {"GET /api/admin/secrets"}
 
 
 def test_verify_marks_fixed_then_catches_a_regression(line, targets):
@@ -301,6 +303,15 @@ def test_the_plant_is_declared_and_loads(line):
     assert p.repo == "pilot-tasktracker" and p.cwe == "CWE-639"
     [e] = p.edits
     assert e.action == "replace" and "get_membership" in e.find and "get_membership" not in e.content
+
+
+def test_the_delete_plant_removes_both_delete_guards(line):
+    p = rt.load_plant(line.f, "idor-delete-tasks")
+    assert p.repo == "pilot-tasktracker" and p.cwe == "CWE-639"
+    assert len(p.edits) == 2 and all(e.action == "replace" for e in p.edits)
+    # the membership check and the create-or-own check both go, so a non-member can delete another's task
+    assert any("get_membership" in e.find and "get_membership" not in e.content for e in p.edits)
+    assert any("ProjectRole.OWNER" in e.find and "ProjectRole.OWNER" not in e.content for e in p.edits)
 
 
 def test_jira_files_a_bug_with_priority():
