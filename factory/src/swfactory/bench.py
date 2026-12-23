@@ -319,7 +319,7 @@ def replay_source_review(g: Factory, harness: Harness, case: dict, out: Path) ->
     con = db.connect(":memory:")
     ctx = HarnessContext(factory=g, con=con, harness=harness)
     ws = Workspace(out / "work", identity=("Factory Benchmark", "bench@localhost"))
-    files, got = {e.path for e in plant.edits}, {}
+    files, got, unread = {e.path for e in plant.edits}, {}, []
     for label in ("clean", "planted"):
         key = f"{case['key']}-{label}"
         path = ws.checkout(key, repo.url, repo.default_branch, branch=f"bench/{key}")
@@ -328,13 +328,21 @@ def replay_source_review(g: Factory, harness: Harness, case: dict, out: Path) ->
                 # The remark that marks a plant for people would give the answer away.
                 edits = [e.model_copy(update={"content": PLANT_NOTE.sub("", e.content or "")}) for e in plant.edits]
                 Workspace.apply(path, edits, [], True)
-            sr.scan(ctx, f"{case['repo']}:{label}", path, scanners=(), only=files)
+            scan = sr.scan(ctx, f"{case['repo']}:{label}", path, scanners=(), only=files)["scan"]
+            missed = con.execute("SELECT why FROM source_parts WHERE scan = ? AND status != 'read'", (scan,)).fetchall()
+            unread += [f"{label}: {r['why'] or 'not reached'}" for r in missed]
         finally:
             ws.remove(key, repo.url)
         got[label] = [r for r in sr.findings(con, f"{case['repo']}:{label}", ("open",)) if r["file"] in files]
     found = any(r["cwe"] == plant.cwe for r in got["planted"])
-    clean = not any(r["cwe"] == plant.cwe for r in got["clean"])
-    detail = {"found_the_flaw": found, "quiet_without_it": clean, "also_reported": len(got["clean"])}
+    # Silence about a file nobody read is not a good sign, so it earns nothing.
+    clean = not any(r["cwe"] == plant.cwe for r in got["clean"]) and not any(u.startswith("clean") for u in unread)
+    detail = {
+        "found_the_flaw": found,
+        "quiet_without_it": clean,
+        "also_reported": len(got["clean"]),
+        "not_read": unread,
+    }
     return _mean([float(found), float(clean)]), detail, con, None
 
 

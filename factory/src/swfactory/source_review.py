@@ -315,6 +315,16 @@ def _save(con, scan: int, repo: str, source: str, f: dict, status: str, now: flo
     ).lastrowid  # fmt: skip
 
 
+def _close_read(con, scan: int, repo: str) -> None:
+    """After a review with gaps: only a file it read to the end can lose a finding it no longer reports."""
+    con.execute(
+        "UPDATE source_findings SET status = 'gone' WHERE repo = ? AND source = 'review' AND last_scan < ?"
+        " AND status IN ('open', 'unsure') AND file IN"
+        " (SELECT file FROM source_parts WHERE scan = ? GROUP BY file HAVING sum(status != 'read') = 0)",
+        (repo, scan, scan),
+    )
+
+
 def _close_gone(con, scan: int, repo: str, source: str) -> int:
     """After a source ran in full: what it no longer reports is gone."""
     return con.execute(
@@ -462,8 +472,11 @@ def _review(
     failed = con.execute("SELECT count(*) FROM source_parts WHERE scan = ? AND status = 'failed'", (sid,)).fetchone()[0]
     if failed:
         gaps.append(
-            f"{failed} parts of the source were not reviewed: the model's answer could not be used. Scan again to retry"
+            f"{failed} parts of the source were not reviewed: the model declined, or its answer could not be used."
+            " Scan again to retry"
         )
+        if only is None:
+            _close_read(con, sid, repo)
     elif only is None:  # a review of some files says nothing about the others
         _close_gone(con, sid, repo, "review")
     return True

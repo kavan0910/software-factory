@@ -207,6 +207,19 @@ def test_a_ticket_for_a_flaw_two_tools_found_covers_both(line, tree):
         sr.file_ticket(line.f, line.con, line.tracker, one["id"])
 
 
+def test_a_part_the_model_declines_is_a_gap_and_other_files_can_still_close(line, tree):
+    scan(line, tree, flaw())
+    assert [f["file"] for f in sr.findings(line.con)] == ["app.py"]
+    (tree / "app.py").write_text("def nothing():\n    return 1\n")
+    commit(tree)
+
+    def report(call):
+        return {"_unparseable": "", "_finish": "SAFETY"} if "db.py" in call.inputs["files"] else {"findings": []}
+
+    res = scan(line, tree, script={("source-review", "source-review"): report})
+    assert any("declined" in g for g in res["gaps"]) and sr.findings(line.con) == []
+
+
 REPORTS = {
     "gitleaks": [{"RuleID": "aws-key", "Description": "AWS key", "File": "/src/app.py",
                   "StartLine": 2, "Secret": "AKIAREAL"}],
