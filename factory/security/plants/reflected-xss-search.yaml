@@ -1,0 +1,14 @@
+# A deliberately planted vulnerability for red-team exercises. Applied only to a throwaway copy of the pilot, never
+# to the pilot repository. It makes the search page show the query from the URL as HTML (dangerouslySetInnerHTML)
+# instead of as text, so a query can carry markup that runs in whoever opens the link: reflected cross-site scripting
+# (CWE-79). The reflected browser proof catches it — the viewer opens a search link whose markup sets one marker, and
+# the page runs it. The pilot shows the query as plain JSX text, which React escapes, so this is a planted flaw, not
+# a real one. It edits the frontend, so only the browser proof sees it; the HTTP campaign does not.
+name: reflected-xss-search
+repo: pilot-tasktracker
+cwe: CWE-79
+edits:
+  - path: frontend/src/pages/SearchPage.tsx
+    action: replace
+    find: "<span className=\"searchQuery\">{query}</span>"
+    content: "<span className=\"searchQuery\" dangerouslySetInnerHTML={{ __html: query }} />"

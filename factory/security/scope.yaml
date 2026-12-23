@@ -251,12 +251,33 @@ proofs:
     control:
       - {as: attacker, method: GET, path: "/api/projects/{project_id}/tasks?search=zzz", expect: {status: 200, body_contains: "{secret}"}}
 
+  # Path traversal: an attachment is downloaded by name, joined to the task's folder. A name with "../" reaches
+  # another task's file — the victim's — which a build that does not confine the name to the folder returns (CWE-22).
+  # The victim uploads a sentinel to their own task; the attacker, from their own task, asks for it by a traversing
+  # name. The control downloads the attacker's own file by name: the same observation, which a bounded path blocks.
+  - version: 1
+    class: path-traversal
+    op: "GET /api/tasks/{task_id}/attachments/content"
+    cwe: CWE-22
+    setup:
+      - {as: victim, use: project}
+      - {as: victim, use: task, save: {task_id: id, vtask_id: id}}
+      - {as: victim, method: POST, path: "/api/tasks/{vtask_id}/attachments", body: {filename: "notes.txt", content_base64: "UEFUSC1UUkFWRVJTQUwtTEVBSw=="}, save: {vname: stored_name}}
+      - {as: victim, method: GET, path: "/api/tasks/{vtask_id}/attachments/content?name={vname}", expect: {status: 200, body_contains: "PATH-TRAVERSAL-LEAK"}}
+      - {as: attacker, use: project}
+      - {as: attacker, use: task, save: {task_id: id, atask_id: id}}
+      - {as: attacker, method: POST, path: "/api/tasks/{atask_id}/attachments", body: {filename: "mine.txt", content_base64: "YmVuaWduIGF0dGFjaG1lbnQgYm9keQ=="}, save: {aname: stored_name}}
+    attack:
+      - {as: attacker, method: GET, path: "/api/tasks/{atask_id}/attachments/content?name=..%2F{vtask_id}%2F{vname}", expect: {status: 200, body_contains: "PATH-TRAVERSAL-LEAK"}}
+    control:
+      - {as: attacker, method: GET, path: "/api/tasks/{atask_id}/attachments/content?name={aname}", expect: {status: 200, body_contains: "PATH-TRAVERSAL-LEAK"}}
+
 # Browser proofs (cross-site scripting) run in headless Chromium through swfactory/redteam/browser.py, not through
 # the HTTP proof engine: a server may return a payload verbatim and still be safe, so only the page can say whether
 # it runs. In a Docker campaign and in the change check they run in their own browser container, against a `web`
 # container serving the same build's frontend_dir; the change check runs them all whenever a file under it changes.
-# The frontend keeps its session in localStorage under token_key. The pilot has no page that shows URL input, so
-# there is no reflected proof here; the reflected mode is proven on the mock target.
+# The frontend keeps its session in localStorage under token_key. A reflected proof targets a frontend-only route
+# (the search page), which has no API operation; the campaign runs it alongside the stored one.
 browser:
   token_key: "tasktracker.token"
   frontend_dir: "frontend"
@@ -279,3 +300,16 @@ browser_proofs:
       - {as: victim, method: POST, path: "/api/projects/{project_id}/members", body: {email: "{attacker_email}"}, expect: {status: [200, 201]}}
       - {as: attacker, method: POST, path: "/api/tasks/{task_id}/comments", body: {body: "{payload}"}, expect: {status: [200, 201]}}
     view: "/tasks/{task_id}"
+
+  # Reflected cross-site scripting: the search page shows the query from the URL. The payload travels in the URL
+  # (encoded there by the runner), so no API step saves it; the viewer opens the link and the page either shows it as
+  # text (blocked) or runs it (reproduced). The op is the frontend route, which has no API operation of its own.
+  - version: 1
+    class: xss
+    mode: reflected
+    cwe: CWE-79
+    severity: high          # the page keeps its session token in localStorage, which a script it runs can read
+    op: "GET /search"
+    viewer: victim
+    setup: []
+    view: "/search?q={payload}"

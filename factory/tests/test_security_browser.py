@@ -25,16 +25,7 @@ from swfactory.redteam.probes import ScopeViolation  # noqa: E402
 _REAL = yaml.safe_load((pathlib.Path(__file__).resolve().parents[1] / "security" / "scope.yaml").read_text())
 BSCOPE = {**SCOPE, "browser": _REAL["browser"]}
 STORED = next(p for p in _REAL["browser_proofs"] if p["mode"] == "stored")
-REFLECTED = {  # the pilot shows no URL input, so this one lives here rather than in its scope file
-    "version": 1,
-    "class": "xss",
-    "mode": "reflected",
-    "cwe": "CWE-79",
-    "op": "GET /search",
-    "viewer": "victim",
-    "setup": [],
-    "view": "/search?q={payload}",
-}
+REFLECTED = next(p for p in _REAL["browser_proofs"] if p["mode"] == "reflected")
 
 
 @pytest.fixture(scope="module")

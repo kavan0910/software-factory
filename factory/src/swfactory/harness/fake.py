@@ -558,6 +558,7 @@ class FakeHarness:
             "throttle": f"No rate limit on authentication: wrong-password attempts are not throttled ({oplist})",
             "sql-injection": f"SQL injection: user input is run as part of a database query ({oplist})",
             "xss": f"Cross-site scripting: text a user saves runs as script in another user's page ({oplist})",
+            "path-traversal": f"Path traversal: a file is read by a name that escapes its folder ({oplist})",
         }
         fix = {
             "access-control": f"Check the caller has access to the record before returning or changing it (404 "
@@ -574,6 +575,8 @@ class FakeHarness:
             "sql-injection": f"Bind user input as query parameters in {res}; never build SQL text from it.",
             "xss": f"Show user text as text on the page behind {res} (no dangerouslySetInnerHTML or innerHTML); if "
             f"markup must be allowed, sanitize it with an allow-list first.",
+            "path-traversal": f"Confine file access behind {res} to the intended folder; reject any name that "
+            f"resolves outside it.",
         }
         impact = {
             "access-control": f"A signed-in user with no access to the record can reach it through {res} by changing "
@@ -595,6 +598,8 @@ class FakeHarness:
             f"the query: read or change rows they should never reach.",
             "xss": f"Text saved through {res} runs as script in the page of whoever opens it, where it can act as that "
             f"user and read their session token from the page's storage.",
+            "path-traversal": f"A name sent to {res} is joined to a server path with no confinement, so a caller can "
+            f"read files outside the intended folder.",
         }
         # CORS matters where sign-in uses cookies, so a bearer-token API is lower risk; injection can reach every row
         severity = {"cors": "medium", "sql-injection": "critical"}

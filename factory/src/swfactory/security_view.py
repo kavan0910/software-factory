@@ -204,6 +204,7 @@ TYPES = {
     "CWE-307": "No limit on sign-in attempts",
     "CWE-79": "Script runs from user text (XSS)",
     "CWE-89": "User input run as SQL (injection)",
+    "CWE-22": "A file reached outside its folder",
 }
 
 
