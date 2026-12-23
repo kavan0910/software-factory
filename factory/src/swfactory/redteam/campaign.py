@@ -615,13 +615,13 @@ def _handle(
         control_clean = all(fresh[p["op"]].get("control_ok") for p in proofs)
     confirmed = [{"op": p["op"], "impact": _impact(p)} for p in proofs]
     ops = sorted(c["op"] for c in confirmed)
-    evidence = out / f"proofs-{_slug(path)}.json"  # what proved it, and how each re-run went: the audit trail
+    evidence = out / f"proofs-{klass}-{_slug(path)}.json"  # what proved it, and how each re-run went: the audit trail
     evidence.write_text(
         json.dumps(
             [{"proof": p, "fresh": fresh[p["op"]], "unplanted": on_control.get(p["op"])} for p in found], indent=2
         )
     )
-    (out / f"verify-{_slug(path)}.txt").write_text(
+    (out / f"verify-{klass}-{_slug(path)}.txt").write_text(
         "".join(f"{op}: fresh target {r['outcome']} ({r['reason']})\n" for op, r in fresh.items())
         + "".join(f"{op}: unplanted build {r['outcome']} ({r['reason']})\n" for op, r in on_control.items())
     )

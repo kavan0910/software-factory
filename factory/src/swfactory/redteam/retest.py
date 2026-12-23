@@ -6,8 +6,9 @@ Four kinds of check run on a ticket's branch:
             back by this change; at a blocking severity that stops it, otherwise it is shown as advice
   sibling   the same attack on routes like the one this ticket fixes: a flaw is often on more than one. One the
             change opened stops it like a standing flaw; one main already had is advice, not this ticket's to fix
-  changed   the same attack on the routes the change can reach, known flaw or not: this is what catches a new one. It
-            stops the change when main refuses the attack, or does not have the route
+  changed   every attack shape that fits each route the change can reach, known flaw or not: this is what catches a
+            new one. A route is counted once; it stops the change when any shape works that main refuses, or the
+            route is new on the branch
 
 A proof that cannot run proves nothing. If it also cannot run on main the environment is at fault (a person looks);
 if it runs on main, the change broke the ordinary use of the route, which is the Dev's to repair.
@@ -82,13 +83,19 @@ class Result:
     def summary(self) -> dict:
         """Counts and verdicts for the report. No operations: a pull request may be public."""
         n = lambda v: sum(c.verdict == v for c in self.checks)  # noqa: E731
+        # A changed route gets one check per attack shape; roll them up so the report counts routes, not proofs:
+        # a route "refuses another person's record" only when every shape tried on it was refused.
+        changed = [c for c in self.checks if c.kind == "changed"]
+        changed_ops = {c.op for c in changed}
+        refused = {op for op in changed_ops if all(c.verdict == "pass" for c in changed if c.op == op)}
         return {
             "own": sum(c.kind == "own" for c in self.checks),
             "standing": sum(c.kind == "standing" for c in self.checks),
             "similar_routes": sum(c.kind == "sibling" for c in self.checks),
-            "changed_routes": sum(c.kind == "changed" for c in self.checks),
-            "changed_passed": sum(c.kind == "changed" and c.verdict == "pass" for c in self.checks),
+            "changed_routes": len(changed_ops),
+            "changed_passed": len(refused),
             "changed_not_tried": self.not_tried,
+            "known_passed": sum(c.verdict == "pass" and c.kind != "changed" for c in self.checks),
             "passed": n("pass"),
             "blocked_the_change": n("block"),
             "advice": n("advice"),
@@ -159,8 +166,11 @@ def _changed(ops: list[dict], touched: list[dict], scope: dict, done: set[str]) 
     where, undocumented = surface.join(ops, touched)
     by_name = {f"{o['method']} {o['path']}": o for o in ops}
     todo = [op for op in where if op not in done]  # nearest first: `touched` is in that order
-    proofs = [p for op in todo if (p := generate.access_control_proof(by_name[op], scope))][:CHANGED]
-    return proofs, len(todo) - len(proofs) + len(undocumented)
+    chosen = todo[:CHANGED]  # cap the routes we reach, not the proofs: a route yields one proof per shape that fits
+    proofs = [p for op in chosen for p in generate.proofs_for(by_name[op], scope)]
+    tried = {p["op"] for p in proofs}
+    untried = sum(op not in tried for op in chosen)  # a reached route no shape fits
+    return proofs, untried + (len(todo) - len(chosen)) + len(undocumented)
 
 
 def _new_on_branch(staging, out: Path, scope: dict, op: str) -> bool:

@@ -54,7 +54,8 @@ def security_checks_line(s: dict) -> str:
     known = s["own"] + s["standing"] + alike
     parts = []
     if known:
-        parts.append(f"{s['passed'] - s.get('changed_passed', 0)} of {known} known flaws stay closed")
+        known_closed = s.get("known_passed", s["passed"] - s.get("changed_passed", 0))
+        parts.append(f"{known_closed} of {known} known flaws stay closed")
         if alike:
             parts[0] += f" ({alike} of them tried on similar routes)"
     if new:
