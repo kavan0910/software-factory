@@ -295,7 +295,7 @@ export default function Overview({ theme, setTheme }: { waiting?: number; theme:
               <figure className="hl" aria-label="A stack of three sieves: move the pointer to lift one clear of the stack"><Sieve play intensity={0.7} /></figure>
               <Kicker>Guardrails and knowledge</Kicker>
               <Split id="guard-title">Private by default, informed by your&nbsp;docs</Split>
-              <p className="sub">Personal data is masked before any text reaches a model, and the documents you upload are retrieved as background, so the questions and the spec use your own terms.</p>
+              <p className="sub">Personal data in tickets, answers and documents is masked before a model sees them, and the documents you upload are retrieved as background, so the questions and the spec use your own terms.</p>
             </div>
             <div className="rv"><Guardrails /></div>
           </div>
@@ -391,7 +391,7 @@ export default function Overview({ theme, setTheme }: { waiting?: number; theme:
                 <ul>
                   <li>Every API key lives in the macOS Keychain; only the orchestrator reads it.</li>
                   <li>Agents return JSON. Only the orchestrator posts comments, changes status and opens PRs.</li>
-                  <li>Personal data is masked before any text leaves for a model.</li>
+                  <li>Personal data in tickets, answers and documents is masked before it leaves for a model.</li>
                   <li>State, runs, lessons, documents and the code graph stay on the host.</li>
                 </ul>
               </div>
