@@ -6,6 +6,7 @@ import { Runs as RunsPage } from "./pages/Runs";
 import { Dashboard as DashboardPage } from "./pages/Dashboard";
 import { Knowledge } from "./pages/Knowledge";
 import { Security } from "./pages/Security";
+import { System } from "./pages/System";
 import { Scorers } from "./pages/Scorers";
 import { Benchmarks as BenchmarksPage } from "./pages/Benchmarks";
 import { Definition } from "./pages/Definition";
@@ -36,7 +37,7 @@ type Props = {
 const NO_ROWS: TicketRow[] = [];
 
 // The poll renders App every 1.2 s, so what does not depend on the time of day is memoised. A page may only be in this
-// list if it takes "now" as a prop. Security, Knowledge, Scorers and Users read the clock themselves ("5s ago"), and it
+// list if it takes "now" as a prop. Security, System, Knowledge, Scorers and Users read the clock themselves ("5s ago"), and it
 // is that render which keeps them right: leave them out.
 const Header = memo(AppHeader), Blueprint = memo(BlueprintPage), Runs = memo(RunsPage), Dashboard = memo(DashboardPage);
 const Benchmarks = memo(BenchmarksPage), Settings = memo(SettingsPage), Projects = memo(ProjectsPage);
@@ -116,6 +117,7 @@ export default function App({ page, ticket, state, error, theme, setTheme }: Pro
             {page === "benchmarks" && (can.admin ? <Benchmarks version={v} /> : <AdminsOnly />)}
             {page === "security" && <Security version={v} go={go} toast={toast} />}
             {page === "knowledge" && <Knowledge version={v} toast={toast} />}
+            {page === "system" && <System version={v} toast={toast} />}
             {page === "definition" && (can.admin ? <Definition /> : <AdminsOnly />)}
             {page === "projects" && <Projects id={ticket} go={go} toast={toast} version={v} />}
             {page === "users" && (user && can.admin ? <Users toast={toast} /> : <AdminsOnly />)}

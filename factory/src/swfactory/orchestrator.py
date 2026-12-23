@@ -50,6 +50,7 @@ from .config import Factory
 from .githost import GitHost, make_githost
 from .harness import DailyBudgetExceeded, HarnessContext, OverBudget, run_agent
 from .harness.base import Harness
+from .knowledge import line as knowledge_line
 from .lessons import Lessons
 from .missions import MissionHandlers
 from .recipes import RecipeHandlers
@@ -129,6 +130,7 @@ class TicketFlags(TypedDict, total=False):
     catch_up_note: str | None
     main_seen: str
     plan_holds: list[str]  # why a person must approve this plan (extras.py)
+    plan_breaks: dict[str, list[str]]  # routes the plan breaks on purpose -> the callers the approver was told of
     check_holds: list[str]  # what a check asked a person to decide, waiting on them
     accepted_holds: list[str]  # decided: the same finding does not stop this ticket again
     plan_level: str
@@ -285,6 +287,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
             self.recipes_tick()  # chores on their schedule (the chore lane)
             security_view.tick(self)  # source scans, each in its own process
             confluence.tick(self)  # wiki pages into the knowledge base, in its own process
+            knowledge_line.tick(self)  # the system map, when a default branch moved
         except DailyBudgetExceeded:  # the line is now paused (COST-1); stop this tick here
             return {"new": new, "advanced": 0, "paused": "daily budget"}
         feature_flags.tick(self)  # one step for each flag on its way

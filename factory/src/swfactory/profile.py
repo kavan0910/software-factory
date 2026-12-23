@@ -19,6 +19,9 @@ class Commands(BaseModel):
     test: dict[str, str] = {}
     e2e: str | None = None
     perf: str | None = None
+    # Does this repo still work with a service it calls? Run by the service's tickets with that service's code in
+    # $FACTORY_PROVIDER_DIR: first as main has it, then as the ticket leaves it (knowledge/impact.py).
+    contract: str | None = None
 
 
 class SealedSpec(BaseModel):

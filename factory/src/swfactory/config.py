@@ -426,6 +426,14 @@ class ConfluenceSpec(Strict):
     max_pages: int = Field(2000, ge=1)  # per space; a bigger one is refused whole rather than read in part
 
 
+class SystemMapSpec(Strict):
+    """What each repo serves, calls and is for (knowledge/system_map.py). Read from git, never by running a repo."""
+
+    enabled: bool = True
+    every_min: float = Field(10, ge=0)  # how often each default branch is looked at; it is read again only if it moved
+    max_chars: int = Field(9000, ge=1000)  # of it that one agent call may be given
+
+
 class ScorerSpec(Strict):
     """scorers/<name>.yaml: one online eval. `code` checks run in Python (no tokens); `llm` and `hybrid` add a judge
     (the `scorer` agent, Haiku) that reads the condensed run. A hybrid score is the lower of the two, so a judge can
@@ -578,6 +586,7 @@ class FactorySpec(Strict):
     guardrails: GuardrailSpec = GuardrailSpec()
     rag: RagSpec = RagSpec()
     confluence: ConfluenceSpec = ConfluenceSpec()
+    system_map: SystemMapSpec = SystemMapSpec()
     lessons: LessonsSpec = LessonsSpec()
     self_improvement: SelfImprovementSpec = SelfImprovementSpec()
     monitor: MonitorSpec = MonitorSpec()
