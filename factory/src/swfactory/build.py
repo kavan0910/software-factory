@@ -19,7 +19,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 from typing import NamedTuple
 
-from . import alerts, clarify, db, security_view, trust
+from . import alerts, clarify, db, extras, security_view, trust
 from . import artifacts as A
 from . import report as reports
 from . import sealed as S
@@ -555,6 +555,7 @@ class BuildHandlers:
         )
         sec, unreviewed = self.security_review(t, diff, changed)
         retest = self.security_retest(t, path, loop, changed)
+        more = extras.checks(self, t, extras.VerifyContext(path, profile, changed, diff, loop))
         summary = {
             "suites": [{k: s[k] for k in ("name", "ok", "seconds")} for s in suites],
             "criteria": [c.model_dump() for c in qa.criteria],
@@ -564,6 +565,7 @@ class BuildHandlers:
             "changed_files": changed,
             **({"security_checks": retest.summary()} if retest.checks or retest.error or retest.not_tried else {}),
             "sealed": {k: sealed[k] for k in ("status", "passed", "total", "results", "problem") if k in sealed},
+            **({"extra_checks": [c.summary() for c in more]} if more else {}),
         }
         (self.run_dir(t) / f"verify-{loop + 1}.json").write_text(json.dumps(summary, indent=2, default=str))
         self.set_flags(t, verify=summary)
@@ -612,10 +614,17 @@ class BuildHandlers:
             for f in sec.findings
             if f.severity in ("critical", "high")
         ]
+        evidence += [e for c in more for e in c.evidence]
         if not changed:
             evidence.append({"check": "diff", "output_tail": "No files changed on the branch."})
         if evidence:
             return self.rework(self.ticket(t.key), evidence, why=f"{len(evidence)} failing checks")
+        holds = [c for c in more if c.hold and c.hold not in t.flags.get("accepted_holds", [])]
+        if holds:  # everything the Dev can fix is fixed; what is left is a person's decision
+            for c in holds:
+                self.post(t, f"escalated:check:{c.name}:{loop + 1}", f"Escalated: {c.hold}", mention=False)
+            self.set_flags(self.ticket(t.key), check_holds=[c.hold for c in holds])
+            return self.transition(self.ticket(t.key), "escalated", why=f"{holds[0].name}: a person must decide")
         self.transition(self.ticket(t.key), "report", "verify_passed", why="all checks passed")
 
     # ------------------------------------------------------------------ stored security proofs (redteam/retest.py)

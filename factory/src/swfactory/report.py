@@ -129,6 +129,8 @@ def build(
         lines.append(f"| hidden acceptance tests | {sealed_line(verify['sealed'])} | |")
     if verify.get("security_checks"):
         lines.append(f"| security attacks on this change | {security_checks_line(verify['security_checks'])} | |")
+    for c in verify.get("extra_checks", []):
+        lines.append(f"| {c['name']} | {'FAIL' if c['status'] == 'fail' else c['status']}: {c['line']} | |")
     sec = verify.get("security") or {}
     if sec:
         lines.append(f"| security review | {sec.get('verdict', '?')} ({len(sec.get('findings', []))} findings) | |")
