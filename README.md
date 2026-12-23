@@ -48,7 +48,7 @@ The first time you open the console you are asked to **create the admin account*
 | Account | Can |
 |---|---|
 | `admin` | everything: every project, repo and account, plus invite codes |
-| `manager` | owns **Settings** (API keys, integrations), the knowledge base and the line's pause switch, but cannot touch accounts. Works in the projects they are added to |
+| `manager` | owns **Settings** (API keys, integrations) and the line's pause switch, but cannot touch accounts. Works in the projects they are added to |
 | member (`operator` or `viewer` on older accounts) | works only in the projects they are added to |
 
 ### Projects
@@ -59,9 +59,9 @@ What someone may do is their **role in each project**:
 
 | Project role | Can |
 |---|---|
-| `manager` | everything below, plus add and remove people and change their roles |
+| `manager` | everything below, plus add and remove people, change their roles, and add and remove the project's knowledge documents |
 | `operator` | start and steer tickets, approve at the gates |
-| `viewer` | look, change nothing |
+| `viewer` | look (tickets, runs, the project's knowledge documents), change nothing |
 
 People see only the projects they belong to; anything else answers "not found", so ticket keys cannot be probed. Admins see and manage every project, and **Projects → Repositories** shows which repo is used by which project. Repos are declared in `factory.yaml` (which is also where their hooks live); admins can add simple ones (an https address and a branch) from the console. Upgrading creates a `default` project holding every existing repo and ticket, and keeps everyone's current access.
 

@@ -175,7 +175,7 @@ type Run = <T>(fn: () => Promise<T>, then: (r: T) => void) => Promise<void>;
 function Unassigned({ docs, projects, run, done }: { docs: Doc[]; projects: Data["projects"]; run: Run; done: (m: string) => void }) {
   const [to, setTo] = useState<Record<number, string>>({});
   return (
-    <section className="card" aria-labelledby="unassigned-h">
+    <section className="card" aria-labelledby="unassigned-h" style={{ marginBottom: 16 }}>
       <h2 id="unassigned-h">Which project are these for?<small>{docs.length}</small></h2>
       <p className="muted">No agent and no project member sees these documents until you choose.</p>
       <ul className="rows">
