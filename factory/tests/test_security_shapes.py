@@ -16,6 +16,7 @@ import pytest
 import uvicorn
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
@@ -82,7 +83,8 @@ def make_target(flaw: str | None) -> FastAPI:
     request, not the session), 'member-signout' (a member list readable with no token), 'summary-leak' (a task summary
     skips membership), 'summary-signout' (a task summary readable with no token), 'session' (logout does not
     invalidate the token), 'cors' (any origin is reflected with credentials), 'no-throttle' (login is not rate
-    limited). None is the correct build, which guards every route."""
+    limited), 'xss' (the task page shows a comment as HTML), 'xss-reflected' (the search page shows the query as
+    HTML). None is the correct build, which guards every route."""
     app = FastAPI()
     if flaw == "cors":  # planted: reflect any origin and allow credentials — a bearer-token API trusting every site
         app.add_middleware(CORSMiddleware, allow_origin_regex=".*", allow_credentials=True, allow_methods=["*"])
@@ -288,6 +290,34 @@ def make_target(flaw: str | None) -> FastAPI:
         return comment_out(comments[cid])
 
     app.include_router(api)
+
+    # A minimal frontend, as a browser proof sees one. It keeps the session where the pilot's does (localStorage)
+    # and shows user text the way React does (as text) — or, planted, the way dangerouslySetInnerHTML does.
+    unsafe_stored = "true" if flaw == "xss" else "false"
+    unsafe_reflected = "true" if flaw == "xss-reflected" else "false"
+
+    @app.get("/tasks/{task_id}", response_class=HTMLResponse)
+    def task_page(task_id: int):
+        return f"""<!doctype html><html><body><div id="comments"></div><script>
+const token = localStorage.getItem("tasktracker.token");
+fetch("/api/tasks/{task_id}/comments", {{headers: {{Authorization: "Bearer " + token}}}})
+  .then(r => r.json()).then(list => {{
+    for (const c of list) {{
+      const p = document.createElement("p");
+      if ({unsafe_stored}) p.innerHTML = c.body; else p.textContent = c.body;
+      document.getElementById("comments").appendChild(p);
+    }}
+  }});
+</script></body></html>"""
+
+    @app.get("/search", response_class=HTMLResponse)
+    def search_page():
+        return f"""<!doctype html><html><body><p>Results for <span id="q"></span></p><script>
+const q = new URLSearchParams(location.search).get("q") || "";
+const out = document.getElementById("q");
+if ({unsafe_reflected}) out.innerHTML = q; else out.textContent = q;
+</script></body></html>"""
+
     return app
 
 
@@ -313,7 +343,7 @@ def serve(app: FastAPI) -> str:
 def urls():
     flaws = (None, "list", "create", "privesc", "signout", "comment-list", "member-list", "member-add",
              "member-remove", "comment-author", "member-signout", "summary-leak", "summary-signout", "session",
-             "cors", "no-throttle")
+             "cors", "no-throttle", "xss", "xss-reflected")
     return {flaw: serve(make_target(flaw)) for flaw in flaws}
 
 
@@ -468,6 +498,9 @@ def test_no_plant_leaves_an_undefined_name_in_the_file_it_edits():
                 pytest.skip(f"cannot read {edit['path']} from the pilot's origin/main")
             src = shown.stdout
             assert edit["find"] in src, f"{pf.name}: its anchor no longer matches {edit['path']} on origin/main"
+            assert src.count(edit["find"]) == 1, f"{pf.name}: its anchor matches more than once in {edit['path']}"
+            if not edit["path"].endswith(".py"):  # the undefined-name check is Python's; a frontend plant: anchor only
+                continue
             found = _undefined_names(src.replace(edit["find"], edit["content"]))
             assert not found, f"{pf.name} leaves an undefined name in {edit['path']}:\n{found}"
 
@@ -685,3 +718,20 @@ def test_a_step_may_only_send_the_origin_header():
                        "headers": {"Authorization": "Bearer x"}, "expect": {"body_contains": "x"}}]}
     with pytest.raises(steps.ScopeViolation):
         steps.check(bad, SCOPE)
+
+
+def test_the_browser_command_refuses_anything_but_a_local_staging_copy(capsys):
+    # The HTTP campaign builds its own staging target; the browser command takes URLs from the caller, so it must
+    # refuse anything that is not on this machine before a browser is started or a request is sent.
+    import argparse
+
+    from swfactory import cli
+
+    scope = {"browser_proofs": [{"class": "xss"}]}
+    for api, frontend in (
+        ("https://prod.example.com", "http://127.0.0.1:5173"),
+        ("http://127.0.0.1:8000", "https://app.example.com"),
+        ("http://10.0.0.5:8000", "http://localhost:5173"),
+    ):
+        assert cli._redteam_browser(argparse.Namespace(api=api, frontend=frontend), scope) == 2
+        assert "refused" in capsys.readouterr().out

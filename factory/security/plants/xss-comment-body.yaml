@@ -1,0 +1,14 @@
+# A deliberately planted vulnerability for red-team exercises. Applied only to a throwaway copy of the pilot, never
+# to the pilot repository. It makes the task page show a comment's text as HTML (dangerouslySetInnerHTML) instead of
+# as text, so a comment can carry markup that runs in whoever opens the task: stored cross-site scripting (CWE-79).
+# The browser proof catches it: an attacker invited into the project leaves a comment whose markup sets one marker,
+# and the victim's page runs it. The pilot shows comments as plain JSX text, which React escapes, so this is a
+# planted flaw, not a real one. It edits the frontend, so only the browser proof sees it; the HTTP campaign does not.
+name: xss-comment-body
+repo: pilot-tasktracker
+cwe: CWE-79
+edits:
+- path: frontend/src/components/CommentList.tsx
+  action: replace
+  find: "            <p className=\"comment-body\">{comment.body}</p>"
+  content: "            {/* PLANTED for a red-team exercise: the comment is shown as HTML, so its markup runs */}\n            <p className=\"comment-body\" dangerouslySetInnerHTML={{ __html: comment.body }} />"

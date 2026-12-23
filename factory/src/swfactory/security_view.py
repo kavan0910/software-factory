@@ -201,6 +201,7 @@ TYPES = {
     "CWE-613": "A session that outlives logout",
     "CWE-942": "Any website is trusted (CORS)",
     "CWE-307": "No limit on sign-in attempts",
+    "CWE-79": "Script runs from user text (XSS)",
 }
 
 

@@ -233,3 +233,28 @@ proofs:
       - {as: attacker, method: POST, path: "/api/auth/login", body: {email: "{attacker_email}", password: "wrong-{run}"}, repeat: 20, expect: {status: 401, body_contains: "unauthorized"}}
     control:
       - {as: attacker, method: POST, path: "/api/auth/login", body: {email: "{attacker_email}", password: "{attacker_password}"}, expect: {status: 401, body_contains: "unauthorized"}}
+
+# Browser proofs (cross-site scripting) run in headless Chromium through swfactory/redteam/browser.py, not through
+# the HTTP proof engine: a server may return a payload verbatim and still be safe, so only the page can say whether
+# it runs. The frontend keeps its session in localStorage under token_key. The pilot has no page that shows URL
+# input, so there is no reflected proof here; the reflected mode is proven on the mock target.
+browser:
+  token_key: "tasktracker.token"
+
+browser_proofs:
+  # Stored cross-site scripting: an attacker invited into the victim's project leaves a comment, and the victim opens
+  # the task. The payload only sets one run-unique value on the page; a page that shows user text as text never runs
+  # it, and the benign run (the same visible text, nothing that can run) must be shown and must not set it.
+  - version: 1
+    class: xss
+    mode: stored
+    cwe: CWE-79
+    op: "POST /api/tasks/{task_id}/comments"
+    viewer: victim
+    setup:
+      - {as: attacker, method: GET, path: "/api/auth/me", expect: {status: 200}}
+      - {as: victim, use: project}
+      - {as: victim, use: task}
+      - {as: victim, method: POST, path: "/api/projects/{project_id}/members", body: {email: "{attacker_email}"}, expect: {status: [200, 201]}}
+      - {as: attacker, method: POST, path: "/api/tasks/{task_id}/comments", body: {body: "{payload}"}, expect: {status: [200, 201]}}
+    view: "/tasks/{task_id}"

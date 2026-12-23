@@ -5,9 +5,10 @@
 | Piece | What it is |
 |---|---|
 | `scope.yaml` | the rules of engagement: the only target (`http://app:8000` on the campaign's network), allowed methods (GET/POST/PATCH/PUT/DELETE, no logout), a request budget and rate, the seed steps that create the campaign's own victim and attacker, the `actions` that build each kind of object a proof needs (project, task, comment — each may set its own `secret_field`, since a comment's text is in `body`, not `description`), how kill-chain scripts set themselves up, and the `roles` section (how to invite the attacker into a project, and which operations are owner-only) that drives the privilege-escalation shape; and a `proofs` section of hand-written proofs for operations a generator cannot derive (a member list leaks emails, not a `{secret}` field), each replacing the generated proof of the same `(class, op)` or adding a class no generator covers (the member-list, forbidden-field, session, CORS and throttling proofs); and an `allow_forbidden` list naming, per `(class, op)`, the otherwise-forbidden paths a single proof may call (only the session proof, which must call `/api/auth/logout`). A proof may send an `Origin` request header (only Origin, never Authorization/Cookie/Host — the CORS proof), assert on a response header (`expect.response_headers`, for CORS), and repeat one step up to 25 times (`repeat`, for the throttling proof, where a 429 means the rate limit worked) |
-| `plants/*.yaml` | deliberately planted vulnerabilities for exercises, applied only to a throwaway checkout baked into the staging image, never to the pilot repo. One per shape: `idor-tasks` / `idor-delete-tasks` (read/change/delete another's record by id), `list-leak-tasks` (a project's task list skips the membership check), `list-leak-comments` (a task's comment list skips it), `cross-tenant-create-tasks` (creating a task skips it), `privesc-project-update` (changing a project needs only membership, not ownership), `list-leak-members` (a project's member list skips the membership check, leaking member emails), `privesc-member-add` / `privesc-member-remove` (adding or removing a member needs only membership, not ownership), `forbidden-comment-author` (a comment's author is bound from the request, so a comment can be forged from another user), `leak-task-summary` (a project's task summary skips the membership check), `session-logout-no-invalidate` (logout stops invalidating the token, so a session outlives sign-out), `cors-reflect-any-origin` (CORS reflects any origin with credentials, so every website is trusted). CORS and throttling are proven on the mock target; any live result is kept in private factory state and never filed to a public tracker (the filing guard refuses to post a verified finding to a public issue repo) |
+| `plants/*.yaml` | deliberately planted vulnerabilities for exercises, applied only to a throwaway checkout baked into the staging image, never to the pilot repo. One per shape: `idor-tasks` / `idor-delete-tasks` (read/change/delete another's record by id), `list-leak-tasks` (a project's task list skips the membership check), `list-leak-comments` (a task's comment list skips it), `cross-tenant-create-tasks` (creating a task skips it), `privesc-project-update` (changing a project needs only membership, not ownership), `list-leak-members` (a project's member list skips the membership check, leaking member emails), `privesc-member-add` / `privesc-member-remove` (adding or removing a member needs only membership, not ownership), `forbidden-comment-author` (a comment's author is bound from the request, so a comment can be forged from another user), `leak-task-summary` (a project's task summary skips the membership check), `session-logout-no-invalidate` (logout stops invalidating the token, so a session outlives sign-out), `cors-reflect-any-origin` (CORS reflects any origin with credentials, so every website is trusted), `xss-comment-body` (the task page shows a comment as HTML through `dangerouslySetInnerHTML`, so its markup runs — a frontend plant, seen only by the browser proof). CORS and throttling are proven on the mock target; any live result is kept in private factory state and never filed to a public tracker (the filing guard refuses to post a verified finding to a public issue repo) |
 | `staging/Dockerfile.app` | the pilot API image (dependencies installed at build time) |
 | `staging/Dockerfile.toolbox` | the probe runner (`swfactory/redteam/probes.py`, mounted read-only) |
+| `browser_proofs` in `scope.yaml` | cross-site scripting proofs, run in headless Chromium by `swfactory/redteam/browser.py` (`factory redteam browser`), not by the HTTP proof engine — see [Cross-site scripting, in a real browser](#cross-site-scripting-in-a-real-browser) |
 
 A campaign:
 1. **Builds the target** (plus an unplanted control build when a plant is used).
@@ -29,6 +30,32 @@ A campaign:
 
 The toolbox has only the HTTP probes so far. semgrep, trivy, gitleaks, nuclei and ZAP are not in it yet.
 
+## Cross-site scripting, in a real browser
+
+A server can return a payload exactly as it was sent and still be safe: what matters is whether the *page* runs it. A React page shows user text as text; the flaw is a page that hands that text to the DOM as HTML. So cross-site scripting is proven in headless Chromium (`swfactory/redteam/browser.py`), not by the HTTP proof engine.
+
+A browser proof (`browser_proofs` in `scope.yaml`) places a payload through the API — every request through the probe guard, as for any proof — then opens the page a victim would open, signed in as them the way the app keeps its session (the frontend's `localStorage`, under `browser.token_key`). It runs twice, as two independent sessions: once with the payload, once with a benign string carrying the same visible text and nothing that can run.
+
+- **reproduced** — the payload ran in the victim's page.
+- **blocked** — the payload was shown on the page, as text, and did not run.
+- **inconclusive** — the page never showed it, so nothing can be said; or the benign run was not shown, or set the marker anyway.
+
+The payload proves only that script runs: visible text, then an image whose error handler sets one run-unique value on the page. It reads nothing and sends nothing. The browser may load only the staging frontend and API; anything else it tries is aborted, as the guard does for HTTP. Stored proofs save the payload first (the declared one: an attacker invited into the victim's project leaves a comment, and the victim opens the task); reflected proofs carry it in the URL. The pilot has no page that shows URL input, so its scope declares only the stored proof; the reflected mode is proven on the mock target.
+
+Run it against a local staging copy (the command refuses anything but localhost):
+
+```
+uv pip install -e '.[browser]' && playwright install chromium
+# the pilot's API on 8011 and its frontend on 5181, proxying /api to it:
+(cd backend && uv run python -m uvicorn app.main:create_app --factory --port 8011)
+(cd frontend && API_URL=http://127.0.0.1:8011 npx vite --port 5181)
+factory redteam browser --api http://127.0.0.1:8011 --frontend http://127.0.0.1:5181
+```
+
+For the planted drill, serve a throwaway copy of the frontend with `plants/xss-comment-body.yaml` applied (`git archive origin/main frontend`, apply the edit, link `node_modules`), never the pilot checkout. Browser proofs are not yet part of the Docker campaign or the change check: that needs the frontend served in the staging network and Chromium in the toolbox image.
+
+**CSRF does not apply to the pilot as built.** Cross-site request forgery needs a credential the browser attaches by itself to a request another site makes — a cookie. The pilot keeps its token in `localStorage` and sends it in an `Authorization` header, so a page on another site can neither read the token nor get the browser to send it. Reading a signed-in response across sites is the CORS proof's question. If the app ever moves to cookie sessions, CSRF becomes possible: protect them with `SameSite` and a CSRF token, and add a proof then.
+
 ## Known flaws stay closed
 
 Every finding keeps the proofs that found it. With `security.enabled` in `factory.yaml`, a ticket's change is attacked with them during verify, on a throwaway copy built from the ticket's own branch (`swfactory/redteam/retest.py`):
@@ -40,7 +67,7 @@ Every finding keeps the proofs that found it. With `security.enabled` in `factor
 
 After the merge the ticket's own proofs run once more on main. Only then is the finding marked fixed; until then the ticket stays in monitor, and the check is repeated every `monitor.check_every_h`.
 
-Each run is recorded in the `security_checks` table. The pull request shows counts only, since it may be public. A new flaw is only caught when it is of a kind the proofs cover: reading, changing or deleting another's record by id, a list that leaks another's rows, creating under another's parent, a member reaching an owner-only action, any of these reached with no sign-in, a request that sets a field the caller must not control (mass assignment), a session that outlives logout, a permissive CORS policy that trusts any origin with credentials, and a login with no rate limit. The exploit-payload kinds (SSRF, path traversal, SQL or command injection) and stored/reflected XSS and CSRF (which need a real browser) are not covered yet — see the issue tracker.
+Each run is recorded in the `security_checks` table. The pull request shows counts only, since it may be public. A new flaw is only caught when it is of a kind the proofs cover: reading, changing or deleting another's record by id, a list that leaks another's rows, creating under another's parent, a member reaching an owner-only action, any of these reached with no sign-in, a request that sets a field the caller must not control (mass assignment), a session that outlives logout, a permissive CORS policy that trusts any origin with credentials, and a login with no rate limit. Stored and reflected cross-site scripting are proven by the browser proofs, run with `factory redteam browser` against a local staging copy; they are not yet part of this change check or the Docker campaign. CSRF does not apply to the pilot as built (see below). The exploit-payload kinds (SSRF, path traversal, SQL or command injection) are not covered yet — see the issue tracker.
 
 A merge that touched routes, dependencies or the build asks for a scan with the three scanners (`security.scan_after_risky_merge`). No model is called.
 
