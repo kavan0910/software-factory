@@ -222,6 +222,9 @@ def create_app(
     from .knowledge_routes import register as register_knowledge
 
     register_knowledge(app, con=con, ops=ops)  # each project's documents
+    from .system_routes import register as register_system
+
+    register_system(app, con=con, f=f, wake=ops.wake)  # the system map and the decisions
 
     @app.middleware("http")
     async def guard_writes(request: Request, call_next):

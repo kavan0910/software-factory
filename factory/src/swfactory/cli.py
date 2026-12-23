@@ -24,6 +24,9 @@ factory kb add FILE... | list | search "TEXT" | rm N | assign N | reindex   a pr
 factory kb space [KEY | --off] | sync              a project's Confluence space, and reading it now
 factory console [--port 8787] [--run]             the local console (and, with --run, the runner)
 factory mcp                                       the MCP server over stdio (see ../.mcp.json)
+factory map [--project P] [--refresh] [--who "GET /x"] [--json]   what the repos serve and who calls whom
+factory decision [list] | add --title T --context C | activate ID | retire ID [--project P]   what the team decided
+factory knowledge-mcp --project P                 the project's map, decisions and documents over MCP, on their own
 factory security scan [--repo R] [--no-review] [--max-usd N] [--fail-on S] | findings | dismiss ID --reason R |
                 file ID | export [--format md|json|sarif]   source review and scanners
 factory redteam run [--plant P] [--no-file] | verify FINDING | status   red team on an isolated staging replica
@@ -847,6 +850,78 @@ def cmd_mcp(args) -> int:  # pragma: no cover - stdio loop
     return 0
 
 
+def cmd_map(args) -> int:
+    """What the project's repos serve and who calls whom. --refresh reads their default branches now."""
+    from . import projects
+    from .knowledge import system_map as sm
+
+    f, con = _setup(args)
+    projects.apply_repos(f, con)
+    names = projects.project_repo_names(con, args.project)
+    if not con.execute("SELECT 1 FROM projects WHERE id = ?", (args.project,)).fetchone():
+        sys.exit(f"no project called {args.project}")
+    if args.refresh:
+        for n in names:
+            if n in f.spec.repos:
+                spec = f.spec.repos[n]
+                sm.refresh(con, n, spec.url, spec.default_branch, sm.stores_of(f), time.time())
+    scope = sm.Scope(con, args.project)
+    if args.who:
+        view = scope.who_uses(args.who)
+        print(json.dumps(view, indent=2))
+        return 0
+    view = scope.view()
+    if args.json:
+        print(json.dumps(view, indent=2))
+        return 0
+    for c in view["components"]:
+        print(f"{c['repo']} ({c['kind'] or 'unknown kind'}, at {(c['sha'] or 'never read')[:12]}): {c['purpose']}")
+        for r in c["routes"]:
+            print(f"  {r['op']:<48} {r['source']}{'' if r['exact'] else ', address is a guess'}")
+    for u in view["uses"]:
+        if u["caller"] != u["provider"]:
+            print(f"{u['caller']} -> {u['provider']}: {u['op']} ({u['source']})")
+    for x in view["not_known"]:
+        print(f"not known: {x}")
+    return 0
+
+
+def cmd_decision(args) -> int:
+    """Decision records of a project. Making one active, or ending one, is a person's act: this command is one."""
+    from .knowledge import decisions as d
+
+    _, con = _setup(args)
+    now = time.time()
+    try:
+        if args.dcmd == "add":
+            made = d.propose(
+                con, args.project, title=args.title, context=args.context, repo=args.repo or "", by=args.by, now=now,
+                temporary=bool(args.target), target=args.target, review_by=args.review_by, review_when=args.review_when,
+                paths=args.path, supersedes=args.supersedes,
+            )  # fmt: skip
+            print(f"decision {made['id']} proposed; make it active: factory decision activate {made['id']}")
+        elif args.dcmd == "activate":
+            print(f"decision {d.activate(con, args.project, args.id, args.by, now)['id']} is active")
+        elif args.dcmd == "retire":
+            print(f"decision {d.retire(con, args.project, args.id, args.by, now, args.why)['id']} is retired")
+        else:
+            for x in d.listed(con, args.project, now):
+                word = "active, OVERDUE" if x["overdue"] else x["status"]
+                print(f"{x['id']:>4} {word:<16} {x['repo'] or 'every repo'}: {x['title']}")
+                if x["temporary"]:
+                    print(f"     goal: {x['target']}")
+    except d.DecisionError as e:
+        sys.exit(str(e))
+    return 0
+
+
+def cmd_knowledge_mcp(args) -> int:  # pragma: no cover - stdio loop, started for real in test_knowledge_mcp.py
+    from .knowledge.mcp import main as serve
+
+    serve(_root(args), args.project)
+    return 0
+
+
 def cmd_admin_create(args) -> int:
     """Make an account without the browser (the first admin, or a locked-out one). With no --password a strong one is
     generated and printed once, and never stored anywhere else."""
@@ -1145,6 +1220,34 @@ def main(argv: list[str] | None = None) -> int:
     ho.add_argument("--by", default="operator")
     ho.set_defaults(fn=cmd_handoff)
     sub.add_parser("mcp", help="the factory MCP server over stdio").set_defaults(fn=cmd_mcp)
+    km = sub.add_parser("knowledge-mcp", help="a project's map, decisions and documents over MCP (stdio)")
+    km.add_argument("--project", required=True)
+    km.set_defaults(fn=cmd_knowledge_mcp)
+    mp = sub.add_parser("map", help="what a project's repos serve and who calls whom")
+    mp.add_argument("--project", default="default")
+    mp.add_argument("--refresh", action="store_true", help="read the default branches now")
+    mp.add_argument("--who", metavar="ROUTE", help='who calls it, such as "GET /api/tasks/{id}"')
+    mp.add_argument("--json", action="store_true")
+    mp.set_defaults(fn=cmd_map)
+    de = sub.add_parser("decision", help="what the team decided about the code, and temporary designs")
+    de.add_argument("--project", default="default")
+    de.add_argument("--by", default=os.environ.get("USER", "operator"))
+    de.set_defaults(fn=cmd_decision)
+    dsub = de.add_subparsers(dest="dcmd")
+    dsub.add_parser("list")
+    da = dsub.add_parser("add")
+    da.add_argument("--title", required=True)
+    da.add_argument("--context", required=True, help="what the code does today, and why")
+    da.add_argument("--repo", help="only this repo (default: every repo of the project)")
+    da.add_argument("--path", action="append", help="a glob in the repo, such as src/auth/** (may be given again)")
+    da.add_argument("--target", default="", help="makes it temporary: the design that should replace it")
+    da.add_argument("--review-by", default="", metavar="2027-03-31")
+    da.add_argument("--review-when", default="", help="a condition to look at it again")
+    da.add_argument("--supersedes", type=int, metavar="ID")
+    dsub.add_parser("activate").add_argument("id", type=int)
+    dr = dsub.add_parser("retire")
+    dr.add_argument("id", type=int)
+    dr.add_argument("--why", default="")
     se = sub.add_parser("security", help="source review and scanners over a repo's whole code")
     sesub = se.add_subparsers(dest="scmd", required=True)
     ss = sesub.add_parser("scan")

@@ -1,11 +1,12 @@
-export type Page = "blueprint" | "runs" | "dashboard" | "scorers" | "benchmarks" | "knowledge" | "definition" | "projects" | "settings" | "users" | "security";
+export type Page = "blueprint" | "runs" | "dashboard" | "scorers" | "benchmarks" | "knowledge" | "definition" | "projects" | "settings" | "users" | "security" | "system";
 export type Route = { view: "overview" } | { view: "console"; page: Page; ticket?: string; join?: boolean; setup?: boolean };
 export type Group = "Work" | "Measure" | "Set up";
 
-export const PAGES: { id: Page; name: string; group: Group; icon: "line" | "runs" | "dashboard" | "scorers" | "benchmarks" | "doc" | "definition" | "settings" | "book" | "users" | "projects" | "shield" }[] = [
+export const PAGES: { id: Page; name: string; group: Group; icon: "line" | "runs" | "dashboard" | "scorers" | "benchmarks" | "doc" | "definition" | "settings" | "book" | "users" | "projects" | "shield" | "repo" }[] = [
   { id: "blueprint", name: "The line", icon: "line", group: "Work" },
   { id: "runs", name: "Runs", icon: "runs", group: "Work" },
   { id: "projects", name: "Projects", icon: "projects", group: "Work" },
+  { id: "system", name: "System", icon: "repo", group: "Work" },
   { id: "security", name: "Security", icon: "shield", group: "Work" },
   { id: "dashboard", name: "Dashboard", icon: "dashboard", group: "Measure" },
   { id: "scorers", name: "Scorers", icon: "scorers", group: "Measure" },
