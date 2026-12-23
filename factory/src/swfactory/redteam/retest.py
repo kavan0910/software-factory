@@ -57,6 +57,8 @@ _FIX = {
     "session": "The server must invalidate the session on logout so the token stops working.",
     "cors": "The server must allow CORS only for known origins and not send credentials to untrusted ones.",
     "throttle": "The server must rate-limit failed sign-in attempts, per account and per address.",
+    "sql-injection": "Bind user input as query parameters; never build SQL text from it.",
+    "xss": "Show user text as text on the page; never hand it to the DOM as HTML without an allow-list sanitizer.",
 }
 _REACH = {
     "access-control": "Any signed-in person can reach another person's record through this operation",
@@ -69,6 +71,8 @@ _REACH = {
     "cors": "This operation reflects an untrusted origin and allows credentials, so any website can read a "
     "credentialed response",
     "throttle": "This operation does not throttle repeated wrong-password attempts (no limit within those tried)",
+    "sql-injection": "Input to this operation is executed as part of a database query",
+    "xss": "Text saved through this operation runs as script in another user's page",
 }
 
 

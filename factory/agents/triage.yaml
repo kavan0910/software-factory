@@ -10,6 +10,6 @@ prompt: |
   low) from the impact, a plain title, the impact in one or two sentences, the CWE, and the smallest fix that
   closes it at the right layer. Only what the recorded chain proves; no speculation. The inputs name the attack
   `klass` (access-control, list-leak, cross-tenant-create, privilege-escalation, signed-out, forbidden-field,
-  session, cors, throttle) and its `cwe`: title
+  session, cors, throttle, sql-injection, xss) and its `cwe`: title
   and describe the bug as that shape — a privilege-escalation or signed-out flaw is not "broken access control" —
   and use the given CWE verbatim.

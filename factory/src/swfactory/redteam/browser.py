@@ -62,6 +62,9 @@ def check(proof: dict, scope: dict) -> None:
     """Refuse a malformed or out-of-scope browser proof before anything is sent or opened."""
     if not isinstance(proof, dict) or proof.get("version") != VERSION:
         raise BrowserError(f"expected a version {VERSION} browser proof")
+    for key in ("class", "op", "cwe"):
+        if not isinstance(proof.get(key), str) or not proof[key]:
+            raise BrowserError(f"a browser proof names its {key}")
     if proof.get("mode") not in MODES:
         raise BrowserError(f"mode must be one of {sorted(MODES)}")
     view = proof.get("view")
@@ -82,8 +85,10 @@ def check(proof: dict, scope: dict) -> None:
 
 
 def _origin(url: str) -> str:
+    """scheme://host:port, with a socket's ws/wss read as http/https so it is held to the same allow-list."""
     parts = urlsplit(url)
-    return f"{parts.scheme}://{parts.netloc}"
+    scheme = {"ws": "http", "wss": "https"}.get(parts.scheme, parts.scheme)
+    return f"{scheme}://{parts.netloc}"
 
 
 def _visit(browser, url: str, allowed: set[str], token_key: str, token: str | None, canary: str, marker: str):
@@ -91,10 +96,13 @@ def _visit(browser, url: str, allowed: set[str], token_key: str, token: str | No
     from playwright.sync_api import Error as PlaywrightError
     from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
-    context = browser.new_context()
+    context = browser.new_context(service_workers="block")  # a service worker's requests would skip the route below
     try:
-        # The browser stays on staging: anything it tries to load from elsewhere is aborted.
+        # The browser stays on staging: anything it tries to load from elsewhere is aborted, sockets included.
         context.route("**/*", lambda r: r.continue_() if _origin(r.request.url) in allowed else r.abort())
+        context.route_web_socket(
+            "**/*", lambda ws: ws.connect_to_server() if _origin(ws.url) in allowed else ws.close()
+        )
         if token:  # signed in as the viewer, the way the app itself keeps the session
             context.add_init_script(
                 f"try {{ localStorage.setItem({json.dumps(token_key)}, {json.dumps(token)}); }} catch (e) {{}}"
@@ -162,5 +170,9 @@ def run_browser_proof(browser, api: str, frontend: str, scope: dict, proof: dict
             out["reason"] = "the page never showed the payload, so it is not known whether it would run"
     except (steps.Unusable, ScopeViolation) as e:
         out["reason"] = str(e)
+    except Exception as e:  # noqa: BLE001 - the browser failed (a crash, a page reloaded mid-check): nothing learned
+        if type(e).__module__.split(".")[0] != "playwright":
+            raise
+        out["reason"] = f"the browser failed: {e}"[:300]
     out["requests"] = guard.sent
     return out

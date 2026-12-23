@@ -95,7 +95,14 @@ def test_a_browser_proof_is_checked_before_anything_is_sent():
     odd["setup"].append({"as": "victim", "method": "TRACE", "path": "/api/auth/me"})
     with pytest.raises(ScopeViolation):
         browser.check(odd, BSCOPE)
-    for bad in ({"mode": "dom"}, {"view": "https://evil.example/x"}, {"viewer": ""}, {"view": "/tasks/{nothing}"}):
+    for bad in (
+        {"mode": "dom"},
+        {"view": "https://evil.example/x"},
+        {"viewer": ""},
+        {"view": "/tasks/{nothing}"},
+        {"cwe": ""},
+        {"class": None},
+    ):
         with pytest.raises(browser.BrowserError):
             browser.check({**copy.deepcopy(STORED), **bad}, BSCOPE)
     browser.check(STORED, BSCOPE)
@@ -116,3 +123,32 @@ def test_the_payload_only_marks_the_page():
     p = browser.payload("rtcanary-abc", "mk-abc")
     assert p == "rtcanary-abc <img src=x onerror=\"window.__rt_xss='mk-abc'\">"
     assert "fetch" not in p and "cookie" not in p and "localStorage" not in p
+
+
+def test_a_socket_is_held_to_the_same_allow_list_as_a_page():
+    # A ws:// or wss:// socket is read as its http(s) origin, so the staging allow-list decides it like any request.
+    assert browser._origin("ws://127.0.0.1:5173/live") == "http://127.0.0.1:5173"
+    assert browser._origin("wss://elsewhere.example/x") == "https://elsewhere.example"
+    assert browser._origin("http://127.0.0.1:8000/api") == "http://127.0.0.1:8000"
+
+
+def test_one_broken_proof_is_inconclusive_and_the_others_still_run(urls, capsys):
+    # The command reports a malformed proof (here, one with no cwe) as inconclusive and goes on to the next one. It
+    # runs in its own thread: Playwright's sync API cannot start twice in one thread, and the chromium fixture is live.
+    import argparse
+    import json
+    import threading
+
+    from swfactory import cli
+
+    broken = {k: v for k, v in copy.deepcopy(STORED).items() if k != "cwe"}
+    scope = {**BSCOPE, "browser_proofs": [broken, STORED]}
+    args = argparse.Namespace(api=urls["xss"], frontend=urls["xss"])
+    code: list[int] = []
+    t = threading.Thread(target=lambda: code.append(cli._redteam_browser(args, scope)))
+    t.start()
+    t.join(120)
+    results = json.loads(capsys.readouterr().out)
+    assert code == [1]
+    assert results[0]["outcome"] == "inconclusive" and "cwe" in results[0]["reason"]
+    assert results[1]["outcome"] == "reproduced" and results[1]["control_ok"]
