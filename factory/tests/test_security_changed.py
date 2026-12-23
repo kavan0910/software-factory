@@ -48,6 +48,27 @@ def test_a_new_flaw_stops_the_change_that_makes_it(build_line, urls):  # noqa: F
     )
 
 
+def test_the_gate_blocks_a_new_signed_out_flaw_not_just_access_by_id(build_line, urls):  # noqa: F811
+    # The whole point of running every shape on a changed route: a change that makes a record readable with no
+    # token at all must be stopped, and the Dev told it is an authentication problem, not an access-control one.
+    from test_security_shapes import make_target
+    from test_security_shapes import serve as serve_shapes
+
+    signout, clean = serve_shapes(make_target("signout")), serve_shapes(make_target(None))
+    line = touching(build_line)
+    stage(line, signout, clean, main=clean)  # branch: the task reads with no token; main: it requires one
+    key = drive_to_implement(line)
+    for _ in range(2):
+        line.tick()
+    got = checks(line, key)
+    # On the branch the access-by-id attack is refused (the attacker is signed in but not a member); only the
+    # signed-out shape works, so the block must come from it.
+    assert any(c["op"] == READ and c["kind"] == "changed" and c["verdict"] == "block" for c in got)
+    told = [json.dumps(c.inputs) for c in line.harness.calls if (c.role, c.stage) == ("dev", "implement")][1]
+    assert "no sign-in" in told and "require authentication" in told  # the signed-out remedy, not access-control
+    assert "access to the record" not in told
+
+
 def test_a_flaw_main_already_has_does_not_stop_the_change(build_line, urls):  # noqa: F811
     line = touching(build_line)
     stage(line, urls["open"], main=urls["open"])

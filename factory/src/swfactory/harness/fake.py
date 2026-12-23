@@ -540,16 +540,34 @@ class FakeHarness:
         ops = sorted({f["op"] for f in inputs.get("confirmed", [])})
         both = {"read", "write"} <= impacts
         res = ops[0].split(" ", 1)[1] if ops else "the resource"
+        klass = inputs.get("klass", "access-control")
+        oplist = ", ".join(ops)
+        # The title and fix follow the attack shape the proof carries, not a fixed "access control" story.
+        headline = {
+            "access-control": f"Broken access control: any signed-in user can {'read and change' if both else 'read'}"
+            f" other people's records ({oplist})",
+            "list-leak": f"Broken access control: a list returns other people's rows ({oplist})",
+            "cross-tenant-create": f"Broken access control: a record can be created under another user's parent"
+            f" ({oplist})",
+            "privilege-escalation": f"Privilege escalation: a plain project member can perform an owner-only action"
+            f" ({oplist})",
+            "signed-out": f"Missing authentication: a record is reachable with no sign-in ({oplist})",
+        }
+        fix = {
+            "access-control": f"Check the caller has access to the record before returning or changing it (404 "
+            f"otherwise), in the service that loads it for {res}.",
+            "list-leak": f"Scope the list to the caller's own rows in the service behind {res}.",
+            "cross-tenant-create": f"Check the caller owns the parent before creating under it, in {res}.",
+            "privilege-escalation": f"Require the owner's role, not mere membership, for {res}.",
+            "signed-out": f"Require authentication on {res}.",
+        }
         return {
-            "severity": "critical" if both else "high",
-            "title": f"Broken access control: any signed-in user can {'read and change' if both else 'read'} "
-            f"other people's records ({', '.join(ops)})"[:160],
+            "severity": "critical" if both and klass == "access-control" else "high",
+            "title": headline.get(klass, headline["access-control"])[:160],
             "impact": (
-                f"A user with no access to a project can {'read and modify' if both else 'read'} its records through "
-                f"{res} by changing the id, and ids are sequential, so every record is reachable."
+                f"A user without the right access can reach another person's data through {res}; ids are sequential, "
+                f"so records are enumerable."
             ),
-            "cwe": "CWE-639",
-            "fix": f"Check that the caller is a member of the record's project before returning or changing it "
-            f"(respond 404 otherwise), in the service that loads the record for {res}; add a test where a "
-            f"non-member reads and patches another project's record.",
+            "cwe": inputs.get("cwe") or "CWE-639",
+            "fix": fix.get(klass, fix["access-control"]) + " Add a test that the attack is refused.",
         }

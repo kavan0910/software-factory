@@ -296,7 +296,8 @@ def test_the_changed_gate_keeps_shapes_a_known_proof_does_not_cover(monkeypatch)
     # shapes (signed-out, etc.). The gate must dedup by (class, op), not by op alone.
     from swfactory.redteam import retest, surface
 
-    monkeypatch.setattr(surface, "join", lambda ops, touched: (["GET /api/tasks/{task_id}"], []))
+    # surface.join returns `where` as a dict (op -> where-it-was-reached), not a list; the gate must handle that.
+    monkeypatch.setattr(surface, "join", lambda ops, touched: ({"GET /api/tasks/{task_id}": "routes.py"}, []))
     ops = [{"method": "GET", "path": "/api/tasks/{task_id}", "params": ["task_id"]}]
     done = {("access-control", "GET /api/tasks/{task_id}")}  # a known finding already runs this shape
     proofs, untried = retest._changed(ops, [{}], SCOPE, done)
@@ -321,36 +322,56 @@ def test_the_dev_is_told_the_remedy_for_the_actual_shape():
     assert "access to the record" not in told  # the generic access-control wording must not leak in
 
 
-def test_no_plant_leaves_an_undefined_name_in_the_file_it_edits():
-    # The bug that shipped: privesc-project-update.yaml dropped the line that defined `project`, so every PATCH
-    # 500-ed. Apply each plant to the pilot source and flag an undefined name (ruff F821) in the file it edits.
+def _undefined_names(py_source: str) -> str:
+    """ruff's F821 (undefined name) findings for a snippet, '' when clean. This only rules out undefined names; it
+    is not a proof the plant is otherwise correct."""
     import os
     import pathlib
     import shutil
     import subprocess
     import tempfile
 
+    ruff = shutil.which("ruff") or str(pathlib.Path(__file__).resolve().parents[1] / ".venv" / "bin" / "ruff")
+    with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False) as fh:
+        fh.write(py_source)
+        tmp = fh.name
+    try:
+        r = subprocess.run([ruff, "check", "--select", "F821", tmp], capture_output=True, text=True)
+    finally:
+        os.unlink(tmp)
+    return "" if r.returncode == 0 else r.stdout
+
+
+def test_the_undefined_name_check_catches_the_bug_class():
+    # Proves the guard below actually fires: a function body that uses a name nothing defined must be flagged.
+    assert _undefined_names("def f(x):\n    for k in payload.items():\n        return project\n")
+
+
+def test_no_plant_leaves_an_undefined_name_in_the_file_it_edits():
+    # The bug that shipped: privesc-project-update.yaml dropped the line that defined `project`, so every PATCH
+    # 500-ed. Apply each plant to the pilot source *as it ships* (origin/main) and flag an undefined name (F821).
+    import os
+    import pathlib
+    import subprocess
+
     import yaml
 
     pilot = pathlib.Path(os.environ.get("PILOT_REPO", pathlib.Path.home() / "code" / "pilot-tasktracker"))
     if not (pilot / ".git").exists():
         pytest.skip("pilot repo not checked out here (set PILOT_REPO to run this guard)")
-    ruff = shutil.which("ruff") or str(pathlib.Path(__file__).resolve().parents[1] / ".venv" / "bin" / "ruff")
     plants = pathlib.Path(__file__).resolve().parents[1] / "security" / "plants"
     for pf in sorted(plants.glob("*.yaml")):
         spec = yaml.safe_load(pf.read_text())
         for edit in spec.get("edits", []):
-            src = (pilot / edit["path"]).read_text()
-            assert edit["find"] in src, f"{pf.name}: its anchor no longer matches {edit['path']}"
-            patched = src.replace(edit["find"], edit["content"])
-            with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False) as fh:
-                fh.write(patched)
-                tmp = fh.name
-            try:
-                r = subprocess.run([ruff, "check", "--select", "F821", tmp], capture_output=True, text=True)
-            finally:
-                os.unlink(tmp)
-            assert r.returncode == 0, f"{pf.name} leaves an undefined name in {edit['path']}:\n{r.stdout}"
+            shown = subprocess.run(
+                ["git", "-C", str(pilot), "show", f"origin/main:{edit['path']}"], capture_output=True, text=True
+            )
+            if shown.returncode != 0:
+                pytest.skip(f"cannot read {edit['path']} from the pilot's origin/main")
+            src = shown.stdout
+            assert edit["find"] in src, f"{pf.name}: its anchor no longer matches {edit['path']} on origin/main"
+            found = _undefined_names(src.replace(edit["find"], edit["content"]))
+            assert not found, f"{pf.name} leaves an undefined name in {edit['path']}:\n{found}"
 
 
 def test_a_comment_list_leak_uses_the_comment_actions_own_secret_field(urls):
