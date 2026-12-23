@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class Commands(BaseModel):
@@ -45,12 +45,21 @@ class ReleaseProfile(BaseModel):
     traffic: list[dict | str] = []
 
 
+class FlagsProfile(BaseModel):
+    """Feature flags (flags.py). `file` lists them, {"name": {"default": false}}; the app reads {"name": percent} from
+    `env`, turns a flag on for that share of its users and treats a missing one as off."""
+
+    file: str = Field(pattern=r"^([A-Za-z0-9_-][A-Za-z0-9_.-]*/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.json$")
+    env: str = Field("APP_FEATURE_FLAGS", pattern=r"^[A-Z][A-Z0-9_]*FLAGS$")
+
+
 class RepoProfile(BaseModel):
     model_config = ConfigDict(extra="allow")
     name: str
     commands: Commands
     sealed: SealedSpec | None = None
     release: ReleaseProfile | None = None
+    flags: FlagsProfile | None = None
     sensitive_paths: list[str] = []
     perf_results: str = "perf/results/locust_stats.csv"
 

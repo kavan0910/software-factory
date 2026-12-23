@@ -20,6 +20,7 @@ ticket ─▶ clarify ─▶ spec ─▶ plan ─▶ implement ─▶ verify ─
 - **It keeps its pull requests mergeable.** When main moves under a waiting PR, the factory merges main in, has the Dev resolve any conflict, and checks the whole change again. It never force-pushes over someone's work and never merges the PR.
 - **You see the likely cost before you say yes.** A plan comes with a cost range, time and chance of rework, counted from finished tickets like it, or an honest "not enough history".
 - **It improves.** Eight scorers grade every run, the Lead's retro produces lessons, and the improver opens PRs against this repo, gated by benchmarks.
+- **Risky changes ship switched off.** A repo that declares feature flags gets schema and sensitive changes behind one. After release the flag goes to 10%, 50% and 100% of users, and goes back to off by itself if errors rise.
 - **Past the merge.** A release lane runs a canary on staging, rolls back on failure, and files a hot-fix with the failing requests.
 
 ## Quick start

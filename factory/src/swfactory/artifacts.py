@@ -123,6 +123,8 @@ def plan_md(plan: dict) -> str:
     for s in plan.get("subtasks", []):
         files = f" — {', '.join(s.get('files', []))}" if s.get("files") else ""
         lines.append(f"- {s['id']} [{s['owner']}] {s['title']}{files}")
+    if plan.get("flag"):
+        lines.append(f"- Feature flag: {plan['flag']}")
     for r in plan.get("risks", []):
         lines.append(f"- Risk: {r}")
     for b in plan.get("pattern_breaks", []):

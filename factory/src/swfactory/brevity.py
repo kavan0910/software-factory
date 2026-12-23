@@ -176,6 +176,8 @@ def plan_comment(
     lines += [f"{i}. [{s.owner}] {s.title}" for i, s in enumerate(plan.subtasks[:MAX_PLAN_SUBTASKS], 1)]
     if plan.pattern_breaks:
         lines.append("Pattern breaks: " + "; ".join(f"{b.pattern} ({b.expected_gain})" for b in plan.pattern_breaks))
+    if plan.flag:
+        lines.append(f"Ships behind the feature flag {plan.flag}, off until it is rolled out.")
     if forecast:
         lines += ["", *forecast]
     if holds:  # a person decides, so none of the "starts by itself" endings below may be said

@@ -28,6 +28,7 @@ from pathlib import Path
 import httpx
 
 from . import db
+from . import flags as feature_flags
 from .config import ReleaseSpec
 from .profile import ReleaseProfile, load_profile
 from .schemas import Postmortem
@@ -71,7 +72,9 @@ class LocalStaging:
 
     kind = "local"
 
-    def start(self, rid: int, path: Path, prof: ReleaseProfile, factory_root: Path) -> Instance:
+    def start(
+        self, rid: int, path: Path, prof: ReleaseProfile, factory_root: Path, env: dict[str, str] | None = None
+    ) -> Instance:
         if not prof.start:
             raise StagingError("the repo profile's release has no `start` command for local staging")
         port = free_port()
@@ -81,6 +84,7 @@ class LocalStaging:
             prof.start.replace("{port}", str(port)),
             shell=True,
             cwd=path,
+            env={**os.environ, **(env or {})},
             stdout=fh,
             stderr=subprocess.STDOUT,
             start_new_session=True,
@@ -169,7 +173,9 @@ class DockerStaging:
             raise StagingError(f"{' '.join(args[:3])} failed: {(p.stderr or p.stdout)[-800:]}")
         return p
 
-    def start(self, rid: int, path: Path, prof: ReleaseProfile, factory_root: Path) -> Instance:
+    def start(
+        self, rid: int, path: Path, prof: ReleaseProfile, factory_root: Path, env: dict[str, str] | None = None
+    ) -> Instance:
         d = prof.docker
         if d is None:
             raise StagingError("the repo profile's release has no `docker` section for docker staging")
@@ -202,6 +208,7 @@ class DockerStaging:
             "1g",
             "--pids-limit",
             "512",
+            *(x for k, v in (env or {}).items() for x in ("-e", f"{k}={v}")),
             tag,
         )
         self._forwarder(name, port, d.port)
@@ -377,6 +384,7 @@ class ReleaseHandlers:
         if stable and stable["sha"] != sha and self.workspace.is_ancestor(repo.url, sha, stable["sha"]):
             # A later merge was released first and already contains this change: never roll staging back to it.
             db.event(self.con, t.key, "release_included", now, release=stable["id"], sha=sha)
+            feature_flags.start(self, t)
             return self.transition(
                 self.ticket(t.key),
                 "monitor",
@@ -389,14 +397,16 @@ class ReleaseHandlers:
         )
         rid = cur.lastrowid
         path = self.workspace.detached(repo.url, sha, f"release-{rid}")
-        prof = load_profile(path, repo.profile).release
+        profile = load_profile(path, repo.profile)
+        prof = profile.release
         if prof is None:
             self.con.execute("UPDATE releases SET status = 'skipped', decided_at = ? WHERE id = ?", (now, rid))
             return self.transition(
                 self.ticket(t.key), "monitor", "no_release_config", why="the repo declares no release"
             )
         try:
-            inst = self.staging.start(rid, path, prof, self.f.root)
+            env = feature_flags.release_env(self.con, t.repo, profile)
+            inst = self.staging.start(rid, path, prof, self.f.root, env)
         except StagingError as e:
             self.con.execute(
                 "UPDATE releases SET status = 'failed', decided_at = ?, canary_json = ? WHERE id = ?",
@@ -420,6 +430,7 @@ class ReleaseHandlers:
     def h_canary(self, t) -> None:
         rel = self.con.execute("SELECT * FROM releases WHERE id = ?", (t.flags.get("release"),)).fetchone()
         if rel is not None and rel["status"] == "released":  # decided before a crash: finish the move
+            feature_flags.start(self, t)
             return self.transition(self.ticket(t.key), "released", "healthy", why="canary healthy (resumed)")
         if rel is not None and rel["status"] == "rolled_back":
             ev = json.loads(rel["canary_json"])
@@ -465,6 +476,7 @@ class ReleaseHandlers:
                 f"{spec.error_budget:.0%}, {spec.p95_ms:.0f} ms).",
                 mention=False,
             )
+            feature_flags.start(self, t)  # it shipped switched off; from here it is turned on in steps
             if t.flags.get("incident"):
                 self.resolve_incident(self.ticket(t.key), t.flags["incident"])
             return self.transition(
@@ -532,6 +544,7 @@ class ReleaseHandlers:
             "failures": res.get("failures", []),
             "logs": logs[-4000:],
             "repro": [curl("$STAGING", f) for f in res.get("failures", [])],
+            **({"mitigation": res["mitigation"]} if res.get("mitigation") else {}),
             **{k: res.get(k) for k in ("requests", "errors", "error_rate", "p95_ms", "stopped_early", "planned")},
         }
         if known is None:
@@ -596,7 +609,7 @@ class ReleaseHandlers:
             f"Caused by {cause.key} ({cause.title}), release {release['id']} at {release['sha'][:8]}."
             if cause and release
             else "",
-            "Staging was rolled back to the stable release." if mitigated else "",
+            evidence.get("mitigation", "Staging was rolled back to the stable release.") if mitigated else "",
             "",
             "Breach: " + "; ".join(evidence.get("breach", [])),
             "",

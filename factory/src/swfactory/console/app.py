@@ -730,7 +730,7 @@ def create_app(
 
     @app.get("/api/releases")
     def releases_view():
-        return {"releases": ops.releases(), "incidents": ops.incidents()}
+        return {"releases": ops.releases(), "incidents": ops.incidents(), "flags": ops.feature_flags()}
 
     @app.get("/api/recipes")
     def recipes_view():

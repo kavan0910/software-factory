@@ -109,6 +109,11 @@ release:
   p95_ms: 1500
   journeys: 10
   incident_budget_usd: 10  # a hot-fix's hard budget (a feature's is budget_usd.hard)
+  # A change shipped behind a feature flag (the repo profile's `flags:`) is released switched off, then turned on in
+  # these steps, each judged by the same error budget. A breach switches it off again; the release stays.
+  flag_steps: [10, 50, 100]
+  flag_step_hours: 1
+  flag_cleanup_days: 14    # fully on for this long: a ticket asks for the flag to be removed
 
 # Where `sentry` charter objectives read issues. `local` is a stand-in table until a Sentry project exists
 # (`factory sentry add` raises an issue); `api` reads Sentry's REST API with a token from the Keychain.

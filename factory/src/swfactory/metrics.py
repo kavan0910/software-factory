@@ -67,6 +67,7 @@ def outcomes(con: sqlite3.Connection, now: float | None = None) -> dict:
             "SELECT ticket, MIN(at) AS at FROM transitions WHERE to_state = 'released' GROUP BY ticket"
         )
     }
+    flags = con.execute("SELECT name, status, percent FROM flags WHERE status != 'removed' ORDER BY updated_at DESC")
     signal = [(released[t["key"]] - t["created_at"]) / 3600 for t in rows if t["key"] in released]
 
     def breakdown(col: str) -> dict:
@@ -100,6 +101,7 @@ def outcomes(con: sqlite3.Connection, now: float | None = None) -> dict:
                 [(i["mitigated_at"] - i["opened_at"]) / 3600 for i in inc if i["mitigated_at"]]
             ),
         },
+        "flags": [dict(r) for r in flags],
         "releases": {
             r["status"]: r["n"] for r in con.execute("SELECT status, COUNT(*) AS n FROM releases GROUP BY status")
         },

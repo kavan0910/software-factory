@@ -24,6 +24,7 @@ from . import artifacts as A
 from . import report as reports
 from . import sealed as S
 from . import verify as V
+from .flags import with_flag_on
 from .profile import RepoProfile, load_profile_at
 from .schemas import Change, Plan, QAReport, ReportSummary, SealedScenarios, SecurityReport
 from .workspace import SensitivePathError, Workspace, WorkspaceError, _git, branch_for
@@ -362,7 +363,7 @@ class BuildHandlers:
             db.event(self.con, t.key, "sealed_tampered", self.clock(), problem=problem)
             return {"status": "tampered", "problem": problem, "results": []}
         # Run from the snapshot taken at seal time (hashed into the digest), never from the worktree's profile.
-        cmd, rel_dir = manifest["run"]["command"], manifest["run"]["dir"]
+        cmd, rel_dir = with_flag_on(t, profile, manifest["run"]["command"]), manifest["run"]["dir"]
         Workspace.exclude(path, [rel_dir + "/"])
         timeout = self.f.spec.runner.timeout_s
         results, private = [], []
@@ -542,7 +543,7 @@ class BuildHandlers:
                     db.event(self.con, t.key, "edit_rejected", self.clock(), agent="e2e", error=str(e))
         out.suites = V.run_suites(self.runner, t.key, profile, timeout)
         if self.f.spec.verify.e2e and profile.commands.e2e:
-            out.e2e = self.runner.run(t.key, profile.commands.e2e, timeout)
+            out.e2e = self.runner.run(t.key, with_flag_on(t, profile, profile.commands.e2e), timeout)
         if self.f.spec.verify.perf and profile.commands.perf:
             out.perf = self.perf_vs_main(t, path, profile)
         loop = t.flags.get("rework", 0)

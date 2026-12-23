@@ -96,6 +96,7 @@ class Plan(Out):
     touches_sensitive: bool = False
     touches_schema: bool = False
     pattern_breaks: list[PatternBreak] = []
+    flag: str = Field(default="", max_length=60, description="The feature flag this ships behind, if any.")
     risks: list[str] = Field(default=[], max_length=5)
 
 
