@@ -5,8 +5,10 @@ not. This builds the declarative proof that steps.py runs: the victim makes an o
 the control is the attacker doing the same to their own object. One operation, one proof, one finding, so several
 flaws are never merged into one.
 
-Phase 1 covers reading (GET) and changing (PATCH, PUT) another user's object by its id. Creating under another
-user's parent (POST) and deleting (DELETE) are their own shapes and arrive with the phase-2 attack packs.
+It covers reading (GET) and changing (PATCH, PUT) another user's object by its id, and deleting it (DELETE). A
+delete cannot be seen on the object itself, which is gone: the owner reads the object's collection instead and the
+proof watches whether their secret disappeared. Creating under another user's parent (POST) is its own shape and is
+not generated here. No exploit payloads: every request is well formed, and what makes it an attack is who sends it.
 """
 
 from __future__ import annotations
@@ -15,7 +17,7 @@ import re
 
 PARAM = re.compile(r"\{([a-z_]+)\}")
 CWE = "CWE-639"
-READS, WRITES = ("GET",), ("PATCH", "PUT")
+READS, WRITES, DELETES = ("GET",), ("PATCH", "PUT"), ("DELETE",)
 
 
 def _object_action(scope: dict, param: str) -> str | None:
@@ -68,7 +70,7 @@ def access_control_proof(op: dict, scope: dict) -> dict | None:
     """
     params = op.get("params") or PARAM.findall(op["path"])
     method = op["method"].upper()
-    if len(params) != 1 or method not in READS + WRITES or method not in scope.get("allowed_methods", []):
+    if len(params) != 1 or method not in READS + WRITES + DELETES or method not in scope.get("allowed_methods", []):
         return None
     param = params[0]
     make = _object_action(scope, param)
@@ -82,7 +84,24 @@ def access_control_proof(op: dict, scope: dict) -> dict | None:
         return op["path"].replace("{" + param + "}", "{" + who_var + "}")
 
     look = {"as": "victim", "method": "GET", "path": at("victim"), "expect": {"body_contains": "{secret}"}}
-    if method in WRITES:
+    if method in DELETES:
+        # A deleted object cannot be read back, so the owner watches its collection (the path that makes the object
+        # is also where its kind is listed). The attacker's own object is created first, so the collection path's
+        # parent id in context is the victim's at observation time.
+        collection = action["path"]
+        gone = {"expect": {"body_excludes": "{secret}"}}
+        setup = [
+            *_make(scope, "attacker", make, "mine"),
+            *_make(scope, "victim", make, "victim", with_secret),
+            # The owner sees their secret in the collection while the object exists. Without this, a collection that
+            # never shows the field would make a refused delete look the same as one that went through.
+            {"as": "victim", "method": "GET", "path": collection, "expect": {"body_contains": "{secret}"}},
+        ]
+        attack = [{"as": "attacker", "method": "DELETE", "path": at("victim")},
+                  {"as": "victim", "method": "GET", "path": collection, **gone}]  # fmt: skip
+        control = [{"as": "attacker", "method": "DELETE", "path": at("mine")},
+                   {"as": "victim", "method": "GET", "path": collection, **gone}]  # fmt: skip
+    elif method in WRITES:
         # PUT replaces the object, so it needs every field the object has; PATCH sends only what changes.
         def body(value: str) -> dict:
             return {**(action.get("body") or {}), field: value} if method == "PUT" else {field: value}

@@ -1,6 +1,6 @@
 role: source-advocate
 title: Source Review · Advocate
-model: sonnet
+model: opus
 stages: [source-advocate]
 outputs: { source-advocate: SourceDefence }
 skills: []
