@@ -47,19 +47,26 @@ def sealed_line(sealed: dict) -> str:
 
 
 def security_checks_line(s: dict) -> str:
-    """Stored proofs re-run on the change: counts only, since a pull request may be public."""
+    """Attacks run on the change: counts only, since a pull request may be public."""
     if s.get("error"):
         return f"not run ({s['error']})"
-    alike = s.get("similar_routes", 0)
-    total = s["own"] + s["standing"] + alike
-    text = f"{'FAIL' if s['blocked_the_change'] else 'pass'}: {s['passed']} of {total} known flaws stay closed"
-    if alike:
-        text += f" ({alike} of them tried on similar routes)"
+    alike, new, untried = s.get("similar_routes", 0), s.get("changed_routes", 0), s.get("changed_not_tried", 0)
+    known = s["own"] + s["standing"] + alike
+    parts = []
+    if known:
+        parts.append(f"{s['passed'] - s.get('changed_passed', 0)} of {known} known flaws stay closed")
+        if alike:
+            parts[0] += f" ({alike} of them tried on similar routes)"
+    if new:
+        parts.append(f"{s['changed_passed']} of {new} routes this change can reach refuse another person's record")
+    if untried:
+        parts.append(f"{untried} of its routes have no attack that fits")
     if s["advice"]:
-        text += f"; {s['advice']} still open but not blocking"
+        parts.append(f"{s['advice']} still open but not blocking")
     if s["could_not_run"]:
-        text += f"; {s['could_not_run']} could not run"
-    return text
+        parts.append(f"{s['could_not_run']} could not run")
+    head = "FAIL" if s["blocked_the_change"] else "pass" if known or new else "not checked"
+    return f"{head}: " + "; ".join(parts)
 
 
 def build(
@@ -115,7 +122,7 @@ def build(
     if verify.get("sealed"):
         lines.append(f"| hidden acceptance tests | {sealed_line(verify['sealed'])} | |")
     if verify.get("security_checks"):
-        lines.append(f"| known security flaws, attacked again | {security_checks_line(verify['security_checks'])} | |")
+        lines.append(f"| security attacks on this change | {security_checks_line(verify['security_checks'])} | |")
     sec = verify.get("security") or {}
     if sec:
         lines.append(f"| security review | {sec.get('verdict', '?')} ({len(sec.get('findings', []))} findings) | |")

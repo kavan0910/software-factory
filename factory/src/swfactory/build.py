@@ -19,7 +19,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 from typing import NamedTuple
 
-from . import alerts, clarify, db, trust
+from . import alerts, clarify, db, security_view, trust
 from . import artifacts as A
 from . import report as reports
 from . import sealed as S
@@ -557,7 +557,7 @@ class BuildHandlers:
             t, "qa", "verify", {"criteria": spec["criteria"], "suites": suites, "changed_files": changed}
         )
         sec, unreviewed = self.security_review(t, diff, changed)
-        retest = self.security_retest(t, path, loop)
+        retest = self.security_retest(t, path, loop, changed)
         summary = {
             "suites": [{k: s[k] for k in ("name", "ok", "seconds")} for s in suites],
             "criteria": [c.model_dump() for c in qa.criteria],
@@ -565,7 +565,7 @@ class BuildHandlers:
             "perf": out.perf.__dict__ if out.perf else None,
             "security": {**sec.model_dump(), **({"unreviewed_chars": unreviewed} if unreviewed else {})},
             "changed_files": changed,
-            **({"security_checks": retest.summary()} if retest.checks or retest.error else {}),
+            **({"security_checks": retest.summary()} if retest.checks or retest.error or retest.not_tried else {}),
             "sealed": {k: sealed[k] for k in ("status", "passed", "total", "results", "problem") if k in sealed},
         }
         (self.run_dir(t) / f"verify-{loop + 1}.json").write_text(json.dumps(summary, indent=2, default=str))
@@ -629,7 +629,7 @@ class BuildHandlers:
 
         return DockerStaging(self.f, self.workspace, name, scope, tree=tree)
 
-    def security_retest(self, t, path: Path, loop: int):
+    def security_retest(self, t, path: Path, loop: int, changed: list[str] | None = None):
         from .redteam import retest
 
         if not self.f.spec.security.enabled:
@@ -644,6 +644,7 @@ class BuildHandlers:
             path,
             self.run_dir(t) / "security" / f"verify-{loop + 1}",
             self.clock(),
+            changed,
         )
 
     def security_close(self, t) -> bool:
@@ -941,6 +942,7 @@ class BuildHandlers:
             self.set_flags(t, scored_merged=True)
         if not t.flags.get("security_closed"):
             self.set_flags(t, security_closed=self.security_close(t))
+            security_view.after_merge(self.f, self.con, t.key, t.repo, t.flags.get("verify") or {}, self.clock())
             t = self.ticket(t.key)
         if not t.flags.get("retro_done"):
             try:

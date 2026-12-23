@@ -16,7 +16,7 @@ type Source = {
   id: number; repo: string; source: string; severity: Severity; cwe: string; title: string; file: string; line: number | null;
   why: string; fix: string; status: string; note: string; ticket: string | null; found_at: number;
 };
-type Check = { ticket: string; op: string; kind: "own" | "standing" | "sibling"; outcome: string; main_outcome: string | null; verdict: string; reason: string; at: number };
+type Check = { ticket: string; op: string; kind: "own" | "standing" | "sibling" | "changed"; outcome: string; main_outcome: string | null; verdict: string; reason: string; at: number };
 type Board = {
   plants: Record<string, { drills: number; caught: number }>; drills: number; detection_rate: number | null;
   sources: Record<string, { found: number; decided: number; false_alarm_rate: number | null }>;
@@ -36,7 +36,7 @@ const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? on
 const pct = (n: number | null) => (n === null ? "No data yet" : `${Math.round(n * 100)}%`);
 const NAMES: Record<string, string> = { review: "Source review", gitleaks: "gitleaks", semgrep: "semgrep", trivy: "trivy", nuclei: "nuclei", zap: "ZAP" };
 const RANK: Record<Severity, number> = { low: 0, medium: 1, high: 2, critical: 3 };
-const VERDICT: Record<string, string> = { pass: "Stays closed", block: "Stopped the change", advice: "Advice only", infra: "Could not run" };
+const VERDICT: Record<string, string> = { pass: "Attack refused", block: "Stopped the change", advice: "Advice only", infra: "Could not run" };
 const OUTCOME: Record<string, string> = { reproduced: "still works", blocked: "blocked", inconclusive: "could not be checked" };
 
 type Tab = "open" | "map" | "checks" | "score" | "ask";
@@ -351,7 +351,7 @@ function Checks({ data, go }: { data: Data; go: Go }) {
       {data.checks.map((c, i) => (
         <li key={i}><button className="rowline" onClick={() => go("runs", c.ticket)}>
           <Plate k={c.ticket} />
-          <span className="main"><b>{c.op}</b><span>{c.kind === "own" ? "The flaw this ticket fixes" : c.kind === "sibling" ? "A route like the one it fixes" : "Fixed before"}: {OUTCOME[c.outcome] ?? c.outcome}{c.main_outcome ? `; on main, ${OUTCOME[c.main_outcome] ?? c.main_outcome}` : ""}. {ago(c.at)}</span></span>
+          <span className="main"><b>{c.op}</b><span>{c.kind === "own" ? "The flaw this ticket fixes" : c.kind === "sibling" ? "A route like the one it fixes" : c.kind === "changed" ? "A route this change can reach" : "Fixed before"}: {OUTCOME[c.outcome] ?? c.outcome}{c.main_outcome ? `; on main, ${OUTCOME[c.main_outcome] ?? c.main_outcome}` : ""}. {ago(c.at)}</span></span>
           {c.verdict === "advice" || c.verdict === "infra" ? <span className="tag">{VERDICT[c.verdict]}</span> : <Result ok={c.verdict === "pass"}>{VERDICT[c.verdict] ?? c.verdict}</Result>}
         </button></li>
       ))}

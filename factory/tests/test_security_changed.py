@@ -1,0 +1,156 @@
+"""The attack on routes a change can reach: it catches a flaw nobody has reported, blames only the change that made
+it, and says what it did not try. Also: the scan a risky merge asks for."""
+
+import json
+
+import pytest
+from test_build import SUB, dev, drive_to_implement
+from test_security_loop import DEAD, READ, WRITE, checks, no_rate_limit, stage, urls  # noqa: F401 - fixtures
+
+from swfactory import db, report, security_view
+from swfactory.redteam import surface
+
+ROUTES = {
+    "action": "write",
+    "path": "calc/routes.py",
+    "content": 'from calc.service import get\n\n\n@app.get("/api/tasks/{task_id}")\ndef read(task_id):\n'
+    '    return get(task_id)\n\n\n@app.patch("/api/tasks/{task_id}")\ndef write(task_id):\n    return get(task_id)\n',
+}
+AGAIN = {"edits": [], "summary": "again"}
+
+
+def touching(build_line):
+    first = dev(SUB)
+    first["edits"] = [*first["edits"], ROUTES]
+    return build_line({("dev", "implement"): [first, AGAIN]})
+
+
+def test_a_new_flaw_stops_the_change_that_makes_it(build_line, urls):  # noqa: F811
+    line = touching(build_line)
+    stage(line, urls["open"], urls["clean"], main=urls["clean"])
+    key = drive_to_implement(line)
+    for _ in range(2):
+        line.tick()
+    got = checks(line, key)
+    assert {(c["op"], c["kind"], c["verdict"]) for c in got[:2]} == {
+        (READ, "changed", "block"),
+        (WRITE, "changed", "block"),
+    }
+    assert {c["verdict"] for c in got[2:]} == {"pass"}
+    assert ("verify", "implement") in line.transitions(key) and line.state(key) == "awaiting-review"
+    told = [json.dumps(c.inputs) for c in line.harness.calls if (c.role, c.stage) == ("dev", "implement")][1]
+    assert "main does not allow that" in told and "{secret}" not in told and "body_contains" not in told
+    body = line.githost.prs[max(line.githost.prs)]["body"]
+    assert "2 of 2 routes this change can reach refuse another person's record" in body and "/api/tasks" not in "".join(
+        ln for ln in body.splitlines() if "security attacks" in ln
+    )
+
+
+def test_a_flaw_main_already_has_does_not_stop_the_change(build_line, urls):  # noqa: F811
+    line = touching(build_line)
+    stage(line, urls["open"], main=urls["open"])
+    key = drive_to_implement(line)
+    for _ in range(2):
+        line.tick()
+    assert {c["verdict"] for c in checks(line, key)} == {"advice"} and line.state(key) == "awaiting-review"
+
+
+def test_a_flaw_on_a_route_main_does_not_have_is_the_changes_own(build_line, urls):  # noqa: F811
+    from fastapi import APIRouter, FastAPI
+    from test_phase7 import serve
+
+    bare, api = FastAPI(), APIRouter(prefix="/api")
+    api.add_api_route("/health", lambda: {}, methods=["GET"])
+    bare.include_router(api)
+    line = touching(build_line)
+    stage(line, urls["open"], urls["clean"], main=serve(bare))
+    key = drive_to_implement(line)
+    for _ in range(2):
+        line.tick()
+    first = checks(line, key)[:2]
+    assert {(c["main_outcome"], c["verdict"]) for c in first} == {("inconclusive", "block")}
+
+
+def test_staging_that_fails_is_reported_but_holds_nothing_without_a_known_flaw(build_line, urls):  # noqa: F811
+    line = touching(build_line)
+    stage(line, DEAD, main=DEAD)
+    key = drive_to_implement(line)
+    for _ in range(2):
+        line.tick()
+    assert line.state(key) == "awaiting-review" and checks(line, key) == []
+    said = json.loads((line.f.path("runs.nosync") / key / "verify-1.json").read_text())["security_checks"]
+    assert said["changed_not_tried"] == 2
+    assert report.security_checks_line(said).startswith("not checked")  # never "pass"
+
+
+def test_it_can_be_turned_off(build_line, urls):  # noqa: F811
+    line = touching(build_line)
+    line.f.spec.security.changed_routes = False
+    used = stage(line, urls["open"], main=urls["clean"])
+    key = drive_to_implement(line)
+    for _ in range(2):
+        line.tick()
+    assert used == [] and line.state(key) == "awaiting-review"
+
+
+@pytest.fixture
+def app(tmp_path):
+    files = {
+        "app/main.py": "from app.routers import (\n    tasks,\n    users,\n)\napp.include_router(tasks.router)\n",
+        "app/routers/tasks.py": "from app.services.tasks import S\n@router.get('/tasks/{id}')\ndef a(): ...\n",
+        "app/routers/users.py": "from app.db import con\n@router.get('/users/{id}')\ndef b(): ...\n",
+        "app/services/tasks.py": "from app.db import con\n",
+        "app/db.py": "con = 1\n",
+        "app/unused.py": "x = 1\n",
+        "tests/test_a.py": "from app.main import app\n",
+    }
+    for name, body in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(body)
+    return tmp_path, list(files)
+
+
+@pytest.mark.parametrize(
+    ("changed", "reached"),
+    [
+        (["app/routers/tasks.py"], ["/tasks/{id}"]),
+        (["app/services/tasks.py"], ["/tasks/{id}"]),
+        (["app/db.py"], ["/users/{id}", "/tasks/{id}"]),  # the closer one first
+        (["app/main.py"], ["/tasks/{id}", "/users/{id}"]),  # it mounts them all
+        (["app/unused.py"], []),
+        (["tests/test_a.py", "README.md"], []),
+    ],
+    ids=["route", "service", "shared", "mounts", "unused", "tests"],
+)
+def test_which_routes_a_change_can_reach(app, changed, reached):
+    tree, files = app
+    assert [r["path"] for r in surface.affected(tree, files, changed)] == reached
+
+
+@pytest.mark.parametrize(
+    ("verify", "asked"),
+    [
+        ({"changed_files": ["backend/uv.lock"]}, True),
+        ({"changed_files": [".github/workflows/ci.yml"]}, True),
+        ({"changed_files": ["a.py"], "security_checks": {"changed_routes": 1}}, True),
+        ({"changed_files": ["README.md", "docs/Dockerfile-notes/x.md"]}, False),
+    ],
+)
+def test_a_risky_merge_asks_for_one_scan_without_a_model(line, verify, asked):
+    for _ in range(2):
+        assert security_view.after_merge(line.f, line.con, "T-1", "pilot-tasktracker", verify, 0) is asked
+    started = []
+
+    class Proc:
+        def poll(self):
+            return 0
+
+    def start(f, repo, review):
+        started.append((repo, review))
+        return Proc()
+
+    line.f.spec.security.scan_review = True  # the paid review belongs to the schedule, not to a merge
+    for _ in range(2):
+        security_view.tick(line.orch, start=start)
+    assert started == ([("pilot-tasktracker", False)] if asked else [])
+    assert db.get_control(line.con, "security_scan_queue", "") == ""

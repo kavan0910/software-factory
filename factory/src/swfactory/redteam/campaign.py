@@ -80,7 +80,7 @@ class Staging(Protocol):
 
     def scanner(self, out: Path, name: str) -> str: ...
 
-    def recon(self, out: Path) -> dict: ...
+    def recon(self, out: Path, control: bool = False) -> dict: ...
 
     def attack(self, out: Path, campaign: str, plan: list[str]) -> dict: ...
 
@@ -265,7 +265,9 @@ class DockerStaging:
     def scanner(self, out: Path, name: str) -> str:
         return dast.in_docker(_sh, self.net, out, self.scope, name)
 
-    def recon(self, out: Path) -> dict:
+    def recon(self, out: Path, control: bool = False) -> dict:
+        if control:
+            self._start("control")
         self._probe(out, "--phase", "recon")
         return json.loads((out / "recon.json").read_text())
 
@@ -349,10 +351,10 @@ class LocalStaging:
     def scanner(self, out: Path, name: str) -> str:
         raise RuntimeError("a target given as a URL is not scanned")
 
-    def recon(self, out: Path) -> dict:
+    def recon(self, out: Path, control: bool = False) -> dict:
         import httpx
 
-        with httpx.Client(base_url=self.target, timeout=10) as c:
+        with httpx.Client(base_url=self.control_url if control else self.target, timeout=10) as c:
             return probes.run_recon(c, self.scope, out)
 
     def attack(self, out: Path, campaign: str, plan: list[str]) -> dict:

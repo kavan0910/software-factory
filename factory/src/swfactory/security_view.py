@@ -223,6 +223,27 @@ def request_scan(con, by: str) -> bool:
     return True
 
 
+RISKY = re.compile(
+    r"(^|/)(Dockerfile[^/]*|docker-compose[^/]*|pyproject\.toml|uv\.lock|requirements[^/]*\.txt|package(-lock)?\.json"
+    r"|yarn\.lock|pnpm-lock\.yaml|go\.(mod|sum)|Cargo\.(toml|lock)|Gemfile(\.lock)?)$|^\.github/workflows/"
+)
+
+
+def after_merge(f, con, ticket: str, repo: str, verify: dict, now: float) -> bool:
+    """Queue the scanners for a repo whose merge touched routes, dependencies or the build. No model is called."""
+    spec, checks = f.spec.security, verify.get("security_checks") or {}
+    routes = checks.get("changed_routes", 0) + checks.get("changed_not_tried", 0)
+    if not (spec.enabled and spec.scan_after_risky_merge):
+        return False
+    if not routes and not any(RISKY.search(n) for n in verify.get("changed_files", [])):
+        return False
+    queue = [r for r in db.get_control(con, "security_scan_queue", "").split(",") if r]
+    if repo not in queue:
+        db.set_control(con, "security_scan_queue", ",".join([*queue, repo]))
+        db.event(con, ticket, "security_scan_queued", now, repo=repo, why="risky merge")
+    return True
+
+
 def start_scan(f, repo: str, review: bool) -> subprocess.Popen:
     """In its own process: a scan takes minutes, and the line must not wait for it."""
     cmd = [sys.executable, "-m", "swfactory.cli", "--root", str(f.root), "security", "scan", "--repo", repo]

@@ -492,6 +492,8 @@ class SecuritySpec(Strict):
 
     enabled: bool = False
     block: list[Literal["critical", "high", "medium", "low"]] = ["critical", "high"]
+    changed_routes: bool = True  # also attack the routes a change can reach, for flaws nobody has reported yet
+    scan_after_risky_merge: bool = False  # run the scanners when a merge touched routes, dependencies or the build
     attackers: int = Field(1, ge=1, le=6)  # red-team agents that plan and attack at once, sharing one request budget
     # Source scans by the runner (source_review.py). 0: only on request. The review calls a model, so it is off here
     # unless asked for, and stops at its cap.
