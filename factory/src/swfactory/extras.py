@@ -1,5 +1,5 @@
 """Seams for the subsystems around the ticket line (knowledge, system map, flags, design). The line knows only these
-three lists; each subsystem adds a function to them from its own module, so one can be taken out and the line still runs.
+three lists; each subsystem adds a function to them from its own module, so the line still runs when one is taken out.
 
 * CONTEXT: more inputs for an agent call (`system_map`, `decisions`, ...). An extra: one that fails is recorded as a
   `context_error` event and the agent goes without it.
