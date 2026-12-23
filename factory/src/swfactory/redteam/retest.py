@@ -53,6 +53,7 @@ _FIX = {
     "cross-tenant-create": "The server must check the caller owns the parent it is creating under.",
     "privilege-escalation": "The server must require the owner's role for this action, not mere membership.",
     "signed-out": "The server must require authentication on this operation.",
+    "forbidden-field": "The server must not bind request fields the caller may not set; derive them from the session.",
 }
 _REACH = {
     "access-control": "Any signed-in person can reach another person's record through this operation",
@@ -60,6 +61,7 @@ _REACH = {
     "cross-tenant-create": "This operation creates a record under another person's parent",
     "privilege-escalation": "A plain project member can perform this owner-only action",
     "signed-out": "This operation can be reached with no sign-in at all",
+    "forbidden-field": "This operation lets the caller set a field they must not control, such as another's identity",
 }
 
 

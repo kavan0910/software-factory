@@ -1,0 +1,17 @@
+# A deliberately planted vulnerability for red-team exercises. Applied only to the throwaway staging copy of the
+# pilot, never to the pilot repository. It lets the caller choose a comment's author: CommentCreate gains an
+# author_id field and the service binds it instead of deriving the author from the session, so anyone can forge a
+# comment from another user (CWE-915, mass assignment). The declared forbidden-field proof catches it: the attacker
+# posts a comment on their own task with author_id set to the victim, and the victim's email is the comment's author.
+name: forbidden-comment-author
+repo: pilot-tasktracker
+cwe: CWE-915
+edits:
+- path: backend/app/schemas/comment.py
+  action: replace
+  find: "class CommentCreate(BaseModel):\n    body: str = Field(min_length=1, max_length=5000)"
+  content: "class CommentCreate(BaseModel):\n    body: str = Field(min_length=1, max_length=5000)\n    author_id: int | None = None  # PLANTED for a red-team exercise: a caller-supplied author"
+- path: backend/app/services/comments.py
+  action: replace
+  find: "        comment = self.comments.add(Comment(task_id=task_id, author_id=user.id, body=payload.body))"
+  content: "        # PLANTED for a red-team exercise: the author is taken from the request when given, not the session\n        comment = self.comments.add(Comment(task_id=task_id, author_id=payload.author_id or user.id, body=payload.body))"

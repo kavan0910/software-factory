@@ -128,3 +128,22 @@ proofs:
     control:
       - {as: attacker, method: DELETE, path: "/api/projects/{aproject_id}/members/{guest_id}"}
       - {as: victim, method: GET, path: "/api/projects/{vproject_id}/members", expect: {status: 200, body_excludes: "{guest_email}"}}
+
+  # A comment's author is bound from the request, not the session: the attacker posts a comment on their own task
+  # with author_id set to the victim, forging a comment from the victim (CWE-915, mass assignment). The correct
+  # build ignores the field, so the comment is authored by the attacker. The effect is read back from the list,
+  # where a comment's author carries its email.
+  - version: 1
+    class: forbidden-field
+    op: "POST /api/tasks/{task_id}/comments"
+    cwe: CWE-915
+    setup:
+      - {as: victim, use: project}                              # victim signs up, so {victim_email} and {victim_id} exist
+      - {as: attacker, use: project}                            # attacker's own project, saved as {project_id}
+      - {as: attacker, use: task, save: {atask_id: id}}         # a task in it, for the attacker to comment on
+    attack:
+      - {as: attacker, method: POST, path: "/api/tasks/{atask_id}/comments", body: {body: "{secret}", author_id: "{victim_id}"}}
+      - {as: attacker, method: GET, path: "/api/tasks/{atask_id}/comments", expect: {status: 200, body_contains: "{victim_email}"}}
+    control:
+      - {as: attacker, method: POST, path: "/api/tasks/{atask_id}/comments", body: {body: "{secret}"}}
+      - {as: attacker, method: GET, path: "/api/tasks/{atask_id}/comments", expect: {status: 200, body_contains: "{victim_email}"}}
