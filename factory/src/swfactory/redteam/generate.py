@@ -403,11 +403,34 @@ def signed_out_proof(op: dict, scope: dict) -> dict | None:
 
 # ------------------------------------------------------------------------------------------------- dispatch
 
+def _declared_proofs(op: dict, scope: dict) -> list[dict]:
+    """Proofs written out by hand in scope.yaml for this operation (deep-copied so callers can fill them in).
+
+    Some shapes are app-specific — a members list leaks a member's email, not a {secret} field; a comment can be
+    forged onto another author — and no generator can derive them. A declared proof is the same document a
+    generator would build (version, class, op, cwe, setup/attack/control), only hand-written, so run, verify,
+    store and retest need no special case.
+    """
+    key = f"{op['method']} {op['path']}"
+    return [copy.deepcopy(p) for p in scope.get("proofs", []) if p.get("op") == key]
+
+
 def proofs_for(op: dict, scope: dict) -> list[dict]:
-    """Every attack shape that applies to this operation, each a proof of its own so each is its own finding."""
+    """Every attack shape that applies to this operation, each a proof of its own so each is its own finding.
+
+    A hand-written proof in scope.yaml replaces the generated proof of the same (class, op) — so an app-specific
+    proof can stand in for a generated one that would always be inconclusive — and adds any class a generator does
+    not cover for this operation.
+    """
     out: list[dict] = []
     for generator in (access_control_proof, list_proof, create_proof, role_proof, signed_out_proof):
         proof = generator(op, scope)
         if proof is not None:
             out.append(proof)
+    declared = _declared_proofs(op, scope)
+    if declared:
+        by_key: dict[tuple[str, str], dict] = {(p["class"], p["op"]): p for p in out}
+        for d in declared:
+            by_key[(d["class"], d["op"])] = d
+        out = list(by_key.values())
     return out

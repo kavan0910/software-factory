@@ -440,8 +440,11 @@ def run_campaign(
         attackers = f.spec.security.attackers
         chosen = _plan(ctx, cid, [h.model_dump() for h in report.hypotheses], scope, attackers)
         known = {f"{o['method']} {o['path']}": o for o in ops}
+        # Every in-scope operation that has an attack shape is probed, even if recon or the agent left it out, so a
+        # provable route (a members list, a declared proof) is never skipped for want of a hypothesis.
+        provable = [op for op in known if generate.proofs_for(known[op], scope)]
         # What the source findings point at is attacked first, whether or not an agent chose it.
-        wanted = list(dict.fromkeys([*hints, *chosen]))
+        wanted = list(dict.fromkeys([*hints, *chosen, *provable]))
         plan = [op for op in wanted if op in known and op.split()[0] in scope["allowed_methods"]]
         dropped = sorted(set(chosen) - set(plan))
         if dropped:

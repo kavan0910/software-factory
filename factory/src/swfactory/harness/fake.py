@@ -552,6 +552,7 @@ class FakeHarness:
             "privilege-escalation": f"Privilege escalation: a plain project member can perform an owner-only action"
             f" ({oplist})",
             "signed-out": f"Missing authentication: a record is reachable with no sign-in ({oplist})",
+            "forbidden-field": f"Mass assignment: a request sets a field the caller must not control ({oplist})",
         }
         fix = {
             "access-control": f"Check the caller has access to the record before returning or changing it (404 "
@@ -560,14 +561,23 @@ class FakeHarness:
             "cross-tenant-create": f"Check the caller owns the parent before creating under it, in {res}.",
             "privilege-escalation": f"Require the owner's role, not mere membership, for {res}.",
             "signed-out": f"Require authentication on {res}.",
+            "forbidden-field": f"Do not bind request fields the caller must not set (owner, author, tenant) in {res}; "
+            f"accept only the editable fields and derive the rest from the session.",
+        }
+        impact = {
+            "access-control": f"A signed-in user with no access to the record can reach it through {res} by changing "
+            f"the id, and ids are sequential, so every record is enumerable.",
+            "list-leak": f"A signed-in user sees other people's rows in the list behind {res}, with no access to them.",
+            "cross-tenant-create": f"A signed-in user creates a record under another person's parent through {res}.",
+            "privilege-escalation": f"A plain member, not the owner, performs an owner-only action through {res}.",
+            "signed-out": f"The operation {res} is reachable with no sign-in at all, so the data is effectively open.",
+            "forbidden-field": f"A caller sets a field they must not control through {res} (for example another "
+            f"person's identity), so a record can be forged or moved across a boundary.",
         }
         return {
             "severity": "critical" if both and klass == "access-control" else "high",
             "title": headline.get(klass, headline["access-control"])[:160],
-            "impact": (
-                f"A user without the right access can reach another person's data through {res}; ids are sequential, "
-                f"so records are enumerable."
-            ),
+            "impact": impact.get(klass, impact["access-control"]),
             "cwe": inputs.get("cwe") or "CWE-639",
             "fix": fix.get(klass, fix["access-control"]) + " Add a test that the attack is refused.",
         }

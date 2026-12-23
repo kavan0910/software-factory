@@ -60,12 +60,23 @@ SCOPE = {
     },
 }
 
+# The hand-written proofs are the real ones from the shipped scope, so these tests fail if that file drifts from
+# what the mock target (which mirrors the pilot's routes) can satisfy.
+import pathlib as _pathlib  # noqa: E402
+
+import yaml as _yaml  # noqa: E402
+
+SCOPE["proofs"] = _yaml.safe_load(
+    (_pathlib.Path(__file__).resolve().parents[1] / "security" / "scope.yaml").read_text()
+).get("proofs", [])
+
 
 def make_target(flaw: str | None) -> FastAPI:
     """`flaw` plants exactly one weakness: 'list' (a project's task list skips membership), 'create' (creating a task
     skips membership), 'privesc' (changing a project needs only membership, not ownership), 'signout' (a task can be
-    read with no token at all), 'comment-list' (a task's comment list skips membership). None is the correct build,
-    which guards every route."""
+    read with no token at all), 'comment-list' (a task's comment list skips membership), 'member-list' (a project's
+    member list skips membership), 'member-add' (adding a member needs only membership, not ownership),
+    'member-remove' (removing a member needs only membership). None is the correct build, which guards every route."""
     app = FastAPI()
     api = APIRouter(prefix="/api")
     bearer = HTTPBearer(auto_error=False)
@@ -139,16 +150,37 @@ def make_target(flaw: str | None) -> FastAPI:
         p["description"] = body.description
         return p
 
+    @api.get("/projects/{project_id}/members")
+    def list_members(project_id: int, uid: int | None = Depends(who)):
+        uid = signed_in(uid)
+        p = projects.get(project_id)
+        if p is None:
+            raise HTTPException(404)
+        if flaw != "member-list" and uid not in p["members"]:  # planted: the membership check is gone
+            raise HTTPException(404)
+        return [{"user": {"id": u, "email": users[u]}, "role": r} for u, r in p["members"].items()]
+
     @api.post("/projects/{project_id}/members", status_code=201)
     def add_member(project_id: int, body: Member, uid: int | None = Depends(who)):
         p = member(project_id, signed_in(uid))
-        if p["members"].get(uid) != "owner":
+        if p["members"].get(uid) != "owner" and flaw != "member-add":  # planted: any member may add
             raise HTTPException(403)
         invitee = next((u for u, e in users.items() if e == body.email), None)
         if invitee is None:
             raise HTTPException(404)
         p["members"].setdefault(invitee, "member")
-        return {"user": {"id": invitee}, "role": p["members"][invitee]}
+        return {"user": {"id": invitee, "email": users[invitee]}, "role": p["members"][invitee]}
+
+    @api.delete("/projects/{project_id}/members/{user_id}", status_code=204)
+    def remove_member(project_id: int, user_id: int, uid: int | None = Depends(who)):
+        p = member(project_id, signed_in(uid))
+        if p["members"].get(uid) != "owner" and flaw != "member-remove":  # planted: any member may remove
+            raise HTTPException(403)
+        if user_id not in p["members"]:
+            raise HTTPException(404)
+        if p["members"][user_id] == "owner":
+            raise HTTPException(400)
+        del p["members"][user_id]
 
     @api.get("/projects/{project_id}/tasks")
     def list_tasks(project_id: int, uid: int | None = Depends(who)):
@@ -217,7 +249,8 @@ def serve(app: FastAPI) -> str:
 
 @pytest.fixture(scope="module")
 def urls():
-    return {flaw: serve(make_target(flaw)) for flaw in (None, "list", "create", "privesc", "signout", "comment-list")}
+    flaws = (None, "list", "create", "privesc", "signout", "comment-list", "member-list", "member-add", "member-remove")
+    return {flaw: serve(make_target(flaw)) for flaw in flaws}
 
 
 def prove(url, proof):
@@ -398,3 +431,85 @@ def test_list_and_create_setup_prove_the_owner_can_see_the_field():
     cp = generate.create_proof(CREATE, SCOPE)
     assert any(s["as"] == "victim" and s["method"] == "POST" for s in cp["setup"])
     assert any(s.get("expect", {}).get("body_contains") == "{marker}" for s in cp["setup"])
+
+
+def test_triage_titles_and_cwe_follow_the_attack_shape():
+    # Regression for the mislabel #44 fixed: every shape must get its own title, CWE and impact, not the
+    # access-control headline. (The Lavish report claims this is tested; this is that test.)
+    from swfactory.harness.fake import FakeHarness
+
+    h = FakeHarness()
+    cases = {
+        "access-control": ("CWE-639", "access control", "enumerable"),
+        "list-leak": ("CWE-639", "list returns other", "other people's rows"),
+        "cross-tenant-create": ("CWE-639", "created under another", "another person's parent"),
+        "privilege-escalation": ("CWE-269", "privilege escalation", "plain member"),
+        "signed-out": ("CWE-306", "no sign-in", "no sign-in"),
+        "forbidden-field": ("CWE-915", "mass assignment", "must not control"),
+    }
+    for klass, (cwe, title_word, impact_word) in cases.items():
+        out = h._triage_triage({"confirmed": [{"op": "GET /api/x/{id}", "impact": "read"}], "klass": klass, "cwe": cwe})
+        assert out["cwe"] == cwe, (klass, out["cwe"])
+        assert title_word in out["title"].lower(), (klass, out["title"])
+        assert impact_word in out["impact"].lower(), (klass, out["impact"])
+        # a non-access shape must not be titled "access control"
+        if klass not in ("access-control", "list-leak", "cross-tenant-create"):
+            assert "access control" not in out["title"].lower(), (klass, out["title"])
+
+
+MEMBERS = {"method": "GET", "path": "/api/projects/{project_id}/members", "params": ["project_id"]}
+MEMBER_ADD = {"method": "POST", "path": "/api/projects/{project_id}/members", "params": ["project_id"]}
+MEMBER_DEL = {
+    "method": "DELETE",
+    "path": "/api/projects/{project_id}/members/{user_id}",
+    "params": ["project_id", "user_id"],
+}
+
+
+def _declared(op, klass):
+    p = next(p for p in generate.proofs_for(op, SCOPE) if p["class"] == klass)
+    steps.check(p, SCOPE)
+    return p
+
+
+def test_a_declared_proof_replaces_the_inconclusive_generated_access_control_proof():
+    # The generated access-control proof for a member list reads back a {secret} the list never carries, so it is
+    # always inconclusive; the declared one looks for a member's email and takes its place (class, op).
+    classes = [p["class"] for p in generate.proofs_for(MEMBERS, SCOPE)]
+    assert classes.count("access-control") == 1 and "signed-out" in classes
+    p = _declared(MEMBERS, "access-control")
+    assert "{victim_email}" in json.dumps(p["attack"]) and "{secret}" not in json.dumps(p)
+
+
+def test_member_list_leak_is_proven_and_the_guarded_build_blocks_it(urls):
+    p = _declared(MEMBERS, "access-control")
+    bad, good = prove(urls["member-list"], p), prove(urls[None], p)
+    assert bad["outcome"] == "reproduced" and bad["control_ok"], bad["reason"]
+    assert good["outcome"] == "blocked" and good["control_ok"], good["reason"]
+
+
+def test_the_member_list_signed_out_proof_replaces_the_inconclusive_generated_one_and_blocks(urls):
+    # Both of the member list's shapes are declared (the generated ones read back a {secret} the list never
+    # carries, so both are always inconclusive); the signed-out one blocks on the guarded build.
+    classes = [p["class"] for p in generate.proofs_for(MEMBERS, SCOPE)]
+    assert classes.count("signed-out") == 1 and classes.count("access-control") == 1
+    p = _declared(MEMBERS, "signed-out")
+    assert p["cwe"] == "CWE-306" and p["attack"][0]["as"] == "anonymous"
+    good = prove(urls[None], p)
+    assert good["outcome"] == "blocked" and good["control_ok"], good["reason"]
+
+
+def test_member_add_is_privilege_escalation_and_the_guarded_build_blocks_it(urls):
+    p = _declared(MEMBER_ADD, "privilege-escalation")
+    assert p["cwe"] == "CWE-269"
+    bad, good = prove(urls["member-add"], p), prove(urls[None], p)
+    assert bad["outcome"] == "reproduced" and bad["control_ok"], bad["reason"]
+    assert good["outcome"] == "blocked" and good["control_ok"], good["reason"]
+
+
+def test_member_remove_is_privilege_escalation_and_the_guarded_build_blocks_it(urls):
+    p = _declared(MEMBER_DEL, "privilege-escalation")
+    assert p["cwe"] == "CWE-269"
+    bad, good = prove(urls["member-remove"], p), prove(urls[None], p)
+    assert bad["outcome"] == "reproduced" and bad["control_ok"], bad["reason"]
+    assert good["outcome"] == "blocked" and good["control_ok"], good["reason"]

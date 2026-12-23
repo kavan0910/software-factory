@@ -233,8 +233,9 @@ def test_the_same_finding_is_not_filed_twice(line, targets):
 
 
 def test_the_exploit_plan_is_held_to_the_scope(line, targets):
-    # GET and DELETE on /tasks/{id} are in scope and on the discovered surface, so they are probed; the invented
-    # /admin/secrets route is on neither, so it is dropped rather than guessed at.
+    # Every in-scope operation on the discovered surface that has an attack shape is probed (GET and DELETE on
+    # /tasks/{id} among them); the invented /api/admin/secrets route is on neither scope nor surface, so it is
+    # dropped rather than guessed at. The dropped set proves it was never probed (dropped = chosen - plan).
     plan = {
         "probe_ops": ["GET /api/tasks/{task_id}", "DELETE /api/tasks/{task_id}", "GET /api/admin/secrets"],
         "notes": "",
@@ -245,7 +246,7 @@ def test_the_exploit_plan_is_held_to_the_scope(line, targets):
         harness=FakeHarness({("exploit", "exploit"): [plan]}),
         file=False,
     )
-    assert res["probed"] == 2
+    assert res["probed"] >= 2  # the two in-scope, discovered ops are probed, along with any other provable op
     [ev] = line.con.execute("SELECT detail FROM events WHERE kind = 'redteam_plan_dropped'").fetchall()
     assert set(json.loads(ev[0])["ops"]) == {"GET /api/admin/secrets"}
 
