@@ -39,6 +39,7 @@
   --person-soft: oklch(67% 0.19 45 / 0.11);
   --person-edge: oklch(67% 0.19 45 / 0.5);
   --pass: oklch(45% 0.12 155);
+  --bad-text: oklch(48% 0.19 27);
   --on-ink: oklch(99% 0.003 85);
   --code: oklch(19% 0.012 270);
   --code-ink: oklch(94% 0.006 85);
@@ -68,6 +69,7 @@
   --person-soft: oklch(72% 0.17 50 / 0.14);
   --person-edge: oklch(72% 0.17 50 / 0.55);
   --pass: oklch(80% 0.15 158);
+  --bad-text: oklch(76% 0.15 25);
   --on-ink: oklch(16% 0.008 270);
   --code: oklch(11.5% 0.006 270);
   --code-ink: oklch(94% 0.006 85);
@@ -231,10 +233,22 @@ h3 { font: 500 clamp(18px, 1.35vw, 23px)/1.25 var(--sans); letter-spacing: -0.02
 .g-ticket figcaption { padding: 16px max(18px, calc(100% - 34rem)) 20px 18px; border-top: 1px solid var(--hair); font: 400 14px/1.6 var(--sans); color: var(--ink-2); }
 .g-ticket figcaption b { color: var(--ink); font-weight: 500; }
 .g-kb { display: grid; gap: clamp(10px, 1.2vw, 16px); }
+.lab-routes { display: grid; margin: 0; padding: 6px 18px; list-style: none; }
+.lab-routes li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px; padding: 18px 0; border-bottom: 1px solid var(--hair); }
+.lab-routes li:last-child { border-bottom: 0; }
+.lab-routes div { display: grid; gap: 4px; min-width: 0; }
+.lab-routes code { font-size: 15px; overflow-wrap: anywhere; }
+.lab-routes div span { font: 400 14px/1.4 var(--sans); color: var(--muted); }
+.lab-routes b { font: 500 14px/1 var(--sans); color: var(--pass); }
+.lab-routes b[data-broke] { color: var(--bad-text); }
+.lab-rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 22px clamp(18px, 2vw, 32px); margin: 14px 0 0; }
+.lab-rules dt { font: 500 16.5px/1.3 var(--sans); letter-spacing: -0.02em; }
+.lab-rules dd { margin: 6px 0 0; font: 400 15px/1.55 var(--sans); color: var(--ink-2); }
 .g-steps { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; margin: 0; padding: 0; list-style: none; }
-.g-steps li { display: grid; gap: 3px; padding: 14px 12px; border: 1px solid var(--hair); border-radius: var(--r-s); background: var(--surface); min-width: 0; }
+.g-steps li { align-content: start; display: grid; gap: 3px; padding: 14px 12px; border: 1px solid var(--hair); border-radius: var(--r-s); background: var(--surface); min-width: 0; }
 .g-steps i { width: 9px; height: 9px; margin-bottom: 8px; border-radius: 50%; background: var(--control); }
 .g-steps li:nth-child(2) { border-color: var(--person-edge); } .g-steps li:nth-child(2) i { background: var(--person); box-shadow: 0 0 0 4px var(--person-soft); }
+.lab-steps li:nth-child(2) { border-color: var(--hair); } .lab-steps li:nth-child(2) i { background: var(--control); box-shadow: none; }
 .g-steps b { font: 500 14px/1.2 var(--sans); letter-spacing: -0.02em; }
 .g-steps span { font: 400 12px/1.35 var(--sans); color: var(--muted); overflow-wrap: anywhere; }
 @media (max-width: 640px) { .g-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

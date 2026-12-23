@@ -14,6 +14,7 @@ import Roll from './Roll'
 import Lenis from 'lenis'
 import Guardrails from './Guardrails'
 import Capabilities from './Capabilities'
+import SecurityLab from './SecurityLab'
 import { FAQ, LAYERS, STATES } from './data'
 
 gsap.registerPlugin(useGSAP, ScrollTrigger, SplitText)
@@ -27,9 +28,9 @@ const NAV = [
   { href: '#blueprint', label: 'How it works' },
   { href: '#capabilities', label: 'Capabilities' },
   { href: '#guardrails', label: 'Guardrails' },
+  { href: '#security', label: 'Security' },
   { href: '#gates', label: 'You decide' },
   { href: '#learn', label: 'How it learns' },
-  { href: '#safety', label: 'Safety' },
   { href: '#faq', label: 'FAQ' },
 ]
 
@@ -247,7 +248,7 @@ export default function Overview({ theme, setTheme }: { waiting?: number; theme:
             <HeroStage />
             <dl className="stats" aria-label="At a glance">
               <div><dt>Stations on the line</dt><dd>{STATES.length}</dd></div>
-              <div><dt>Agents on the team</dt><dd>14</dd></div>
+              <div><dt>Agents on the team</dt><dd>19</dd></div>
               <div data-person><dt>Gates a person owns</dt><dd>3</dd></div>
             </dl>
           </div>
@@ -280,7 +281,7 @@ export default function Overview({ theme, setTheme }: { waiting?: number; theme:
           <div className="wrap">
             <div className="head rv">
               <Kicker>Capabilities</Kicker>
-              <Split id="cap-title">Nineteen things the line&nbsp;does</Split>
+              <Split id="cap-title">Twenty-four things the line&nbsp;does</Split>
               <p className="sub">Each one is declared in the repository, recorded in the run store and visible in the console. A mark in <span className="gate-word">orange</span> means a person decides there.</p>
             </div>
             <Capabilities />
@@ -297,6 +298,18 @@ export default function Overview({ theme, setTheme }: { waiting?: number; theme:
               <p className="sub">Personal data is masked before any text reaches a model, and the documents you upload are retrieved as background, so the questions and the spec use your own terms.</p>
             </div>
             <div className="rv"><Guardrails /></div>
+          </div>
+        </section>
+
+        {/* ---------- the Security Lab: a change attacked beside main ---------- */}
+        <section className="section" id="security" aria-labelledby="lab-title">
+          <div className="wrap">
+            <div className="head rv">
+              <Kicker>Security Lab</Kicker>
+              <Split id="lab-title">It attacks the change before you review&nbsp;it</Split>
+              <p className="sub">A scanner tells you what might be wrong. The factory tries it: the same attack on main and on the change, in a copy that is thrown away afterwards.</p>
+            </div>
+            <div className="rv"><SecurityLab /></div>
           </div>
         </section>
 
@@ -355,8 +368,8 @@ export default function Overview({ theme, setTheme }: { waiting?: number; theme:
                 </li>
               ))}
             </ol>
-            <ul className="scorers rv" aria-label="The six scorers">
-              {[['Stage compliance', 'Did the run follow the blueprint?'], ['Spec coverage', 'Is every criterion tested?'], ['Redundant tests', 'Does each new test earn its place?'], ['Verbosity', 'Are questions and reports short?'], ['Human feedback', 'What did the reviewer say?'], ['Scope creep', 'Did it do only what was asked?']].map(([b, q]) => (
+            <ul className="scorers rv" aria-label="The eight scorers">
+              {[['Stage compliance', 'Did the run follow the blueprint?'], ['Spec coverage', 'Is every criterion tested?'], ['Redundant tests', 'Does each new test earn its place?'], ['Verbosity', 'Are questions and reports short?'], ['Human feedback', 'What did the reviewer say?'], ['Scope creep', 'Did it do only what was asked?'], ['Pattern conformance', 'Does it follow the repo’s habits?'], ['Assumption accuracy', 'Were its guesses right?']].map(([b, q]) => (
                 <li key={b}><b>{b}</b><span>{q}</span></li>
               ))}
             </ul>
@@ -374,7 +387,7 @@ export default function Overview({ theme, setTheme }: { waiting?: number; theme:
             <div className="boundary">
               <div className="zone lit rv">
                 <p className="tag">The host</p>
-                <h3>Holds the keys, writes to Jira and&nbsp;GitHub</h3>
+                <h3>Holds the keys, writes to the tracker and&nbsp;GitHub</h3>
                 <ul>
                   <li>Every API key lives in the macOS Keychain; only the orchestrator reads it.</li>
                   <li>Agents return JSON. Only the orchestrator posts comments, changes status and opens PRs.</li>
@@ -389,7 +402,7 @@ export default function Overview({ theme, setTheme }: { waiting?: number; theme:
                 <ul>
                   <li>bash, files and tests run here, on a mounted git worktree.</li>
                   <li>No secrets, CPU and memory limits, network limited to PyPI, npm and GitHub.</li>
-                  <li>A separate red team attacks a staging copy and files a Critical bug when it gets in.</li>
+                  <li>The red team’s target is a container too: a copy of the app with made-up accounts, deleted afterwards.</li>
                 </ul>
               </div>
             </div>
@@ -424,7 +437,7 @@ export default function Overview({ theme, setTheme }: { waiting?: number; theme:
         <section className="final" aria-labelledby="final-title">
           <div className="wrap">
             <div className="signoff">
-              <h2 id="final-title" className="rv">Follow one ticket from Jira to a reviewed pull&nbsp;request</h2>
+              <h2 id="final-title" className="rv">Follow one ticket to a reviewed pull&nbsp;request</h2>
               <div className="actions rv">
                 <a className="btn btn-primary magnet" href={CONSOLE_URL}><Roll>Open the console</Roll><Arrow /></a>
                 <a className="btn btn-ghost" href="/plan.html"><Roll>Read the build plan</Roll></a>
