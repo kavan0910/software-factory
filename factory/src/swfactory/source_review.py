@@ -652,6 +652,19 @@ def dismiss(con, fid: int, reason: str, by: str) -> None:
     db.event(con, None, "source_dismissed", time.time(), finding=fid, by=by, reason=reason.strip())
 
 
+def mark_fixed(con, fid: int, reason: str, by: str) -> None:
+    """A person says the flaw was real and is fixed. Not a dismissal: that would count it as a false alarm. A later
+    scan that reports it opens it again."""
+    if len(reason.strip()) < 5:
+        raise ValueError("say what fixed it: the reason is kept with the finding")
+    row = _get(con, fid)
+    if row["status"] not in ("open", "unsure"):
+        raise ValueError(f"finding {fid} is {row['status']}")
+    for i in _group(con, fid):
+        con.execute("UPDATE source_findings SET status = 'gone', note = ? WHERE id = ?", (reason.strip(), i))
+    db.event(con, None, "source_marked_fixed", time.time(), finding=fid, by=by, reason=reason.strip())
+
+
 def file_ticket(f, con, tracker, fid: int, access: projects.Access | None = None) -> str:
     """Make a finding a ticket for the line, in a project that uses its repo and where `access` may file one (None:
     anywhere). Refused on a public issue repo: the flaw is not fixed yet."""

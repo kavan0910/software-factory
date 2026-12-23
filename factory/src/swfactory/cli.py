@@ -887,11 +887,14 @@ def cmd_security(args) -> int:
 
     orch = _orch(args)
     f, con = orch.f, orch.con
-    if args.scmd in ("dismiss", "file"):
+    if args.scmd in ("dismiss", "fixed", "file"):
         try:
             if args.scmd == "dismiss":
                 sr.dismiss(con, args.finding, args.reason, by="operator")
                 print(f"finding {args.finding} dismissed")
+            elif args.scmd == "fixed":
+                sr.mark_fixed(con, args.finding, args.reason, by="operator")
+                print(f"finding {args.finding} marked as fixed")
             else:
                 print(sr.file_ticket(f, con, orch.tracker, args.finding))
         except (KeyError, ValueError) as e:
@@ -1125,6 +1128,9 @@ def main(argv: list[str] | None = None) -> int:
     sd = sesub.add_parser("dismiss")
     sd.add_argument("finding", type=int)
     sd.add_argument("--reason", required=True)
+    sx = sesub.add_parser("fixed", help="the flaw was real and is fixed (a dismissal means it never was one)")
+    sx.add_argument("finding", type=int)
+    sx.add_argument("--reason", required=True)
     sesub.add_parser("file", help="make a finding a ticket").add_argument("finding", type=int)
     sx = sesub.add_parser("export")
     sx.add_argument("--repo")
