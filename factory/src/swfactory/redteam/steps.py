@@ -56,9 +56,13 @@ VERSION = 1
 ANONYMOUS = "anonymous"
 REPRODUCED, BLOCKED, INCONCLUSIVE = "reproduced", "blocked", "inconclusive"
 VAR = re.compile(r"\{(\w+)\}")
-STEP_KEYS = {"as", "use", "method", "path", "body", "save", "expect"}
-EXPECT_KEYS = {"status", "body_contains", "body_excludes"}
+STEP_KEYS = {"as", "use", "method", "path", "body", "save", "expect", "headers", "repeat"}
+EXPECT_KEYS = {"status", "body_contains", "body_excludes", "response_headers"}
 RESERVED = {"run", "marker", "secret"}
+# Request headers a step may send. Only Origin, for the CORS proof: never Authorization, Cookie or Host, which
+# would let a proof forge who it is or where it came from past the Guard.
+ALLOWED_REQUEST_HEADERS = {"origin"}
+REPEAT_CAP = 25  # the most times one step may repeat (the throttling proof), so a proof cannot hammer the target
 
 
 class ProofError(ValueError):
@@ -117,9 +121,10 @@ def check(proof: dict, scope: dict) -> None:
             _check_step(s, part, actions, scope, have)
     for part in ("attack", "control"):
         expect = _resolve(proof[part][-1], actions).get("expect") or {}
-        if not (expect.get("body_contains") or expect.get("body_excludes")):
-            # A status code alone says a request was accepted, not that it showed another person's data.
-            raise ProofError(f"the last {part} step must check the body (expect.body_contains or body_excludes)")
+        if not (expect.get("body_contains") or expect.get("body_excludes") or expect.get("response_headers")):
+            # A status code alone says a request was accepted, not that it showed another person's data (or, for
+            # CORS, which origins it trusts). The observation must read the body or a response header.
+            raise ProofError(f"the last {part} step must check the body or a response header")
 
 
 def _check_step(raw, part: str, actions: dict, scope: dict, have: set[str]) -> None:
@@ -129,13 +134,17 @@ def _check_step(raw, part: str, actions: dict, scope: dict, have: set[str]) -> N
         raise ProofError(f"{part}: unknown keys {sorted(extra)}")
     if extra := set(raw.get("expect") or {}) - EXPECT_KEYS:
         raise ProofError(f"{part}: unknown expectations {sorted(extra)}")
+    if bad := {h for h in (raw.get("headers") or {}) if h.lower() not in ALLOWED_REQUEST_HEADERS}:
+        raise ScopeViolation(f"{part}: request header(s) {sorted(bad)} not allowed (only Origin)")
+    if "repeat" in raw and not (isinstance(raw["repeat"], int) and 1 <= raw["repeat"] <= REPEAT_CAP):
+        raise ProofError(f"{part}: repeat must be an integer from 1 to {REPEAT_CAP}")
     s = _resolve(raw, actions)
     method, path = str(s.get("method", "")).upper(), str(s.get("path", ""))
     if method not in scope.get("allowed_methods", []):
         raise ScopeViolation(f"{part}: {method or 'a step with no method'} is not allowed by the scope")
     if not path.startswith("/") or "://" in path:
         raise ScopeViolation(f"{part}: only paths on the staging target are allowed: {path}")
-    used = set(VAR.findall(json.dumps([path, s.get("body"), s.get("expect")])))
+    used = set(VAR.findall(json.dumps([path, s.get("body"), s.get("expect"), s.get("headers")])))
     if missing := used - have:
         raise ProofError(f"{part}: {sorted(missing)} used before anything saved it")
     have.update(s.get("save") or {})
@@ -172,22 +181,35 @@ class Session:
                     self.ctx[f"{who}_{name}"] = _dig(r.json(), dotted)
         return self.tokens[who]
 
-    def _send(self, who: str, method: str, path: str, token: str | None, body) -> httpx.Response:
+    def _send(self, who, method, path, token, body, headers=None, tolerate_429=False) -> httpx.Response:
         try:
-            r = self.g.request(method, path, token=token, body=body)
+            r = self.g.request(method, path, token=token, body=body, headers=headers)
         except httpx.HTTPError as e:
             raise Unusable(f"{method} {path}: the target did not answer ({type(e).__name__})") from None
-        self.trace.append(
-            {"as": who, "method": method, "path": path, "body": body, "status": r.status_code, "answer": r.text[:600]}
-        )
-        if r.status_code >= 500 or r.status_code == 429:
+        entry = {"as": who, "method": method, "path": path, "body": body, "status": r.status_code,
+                 "answer": r.text[:600]}
+        if headers:  # the CORS proof: record the Origin sent and what the server allowed back, as the finding's proof
+            entry["sent_headers"] = headers
+            cors = {k: v for k, v in r.headers.items() if k.lower().startswith("access-control-")}
+            if cors:
+                entry["response_headers"] = cors
+        self.trace.append(entry)
+        # A 429 is normally a signal to stop hammering, so it raises — unless a repeat step opted in, where it means
+        # the target's rate limit worked and the caller handles it.
+        if r.status_code >= 500 or (r.status_code == 429 and not tolerate_429):
             raise Unusable(f"{method} {path}: HTTP {r.status_code}")
         return r
 
     def run(self, raw: dict) -> httpx.Response:
         s = _resolve(raw, self.scope.get("actions") or {})
         token = self.token(s["as"])
-        r = self._send(s["as"], s["method"].upper(), fill(s["path"], self.ctx), token, fill(s.get("body"), self.ctx))
+        method, path = s["method"].upper(), fill(s["path"], self.ctx)
+        body, headers = fill(s.get("body"), self.ctx), fill(s.get("headers"), self.ctx)
+        times = max(1, min(int(s.get("repeat", 1)), REPEAT_CAP))  # clamp the resolved step so an action can't exceed it
+        for _ in range(times):  # one attempt, unless the step repeats (throttling); stop early once the limit bites
+            r = self._send(s["as"], method, path, token, body, headers, tolerate_429=times > 1)
+            if r.status_code == 429:
+                break
         for name, dotted in (s.get("save") or {}).items():
             try:
                 self.ctx[name] = _dig(r.json(), dotted)
@@ -203,6 +225,9 @@ class Session:
             ok = ok and str(fill(expect["body_contains"], self.ctx)) in r.text
         if expect.get("body_excludes") is not None:
             ok = ok and str(fill(expect["body_excludes"], self.ctx)) not in r.text
+        for name, expected in (expect.get("response_headers") or {}).items():
+            # The CORS proof: every listed response header must carry the expected value (case-insensitive).
+            ok = ok and str(fill(expected, self.ctx)).lower() in r.headers.get(name, "").lower()
         return ok
 
     def setup(self, steps: list[dict]) -> None:
@@ -248,11 +273,21 @@ def run_proof(guard: Guard, scope: dict, proof: dict) -> dict:
     check(proof, scope)
     out: dict = {"outcome": INCONCLUSIVE, "reason": "", "effect": None, "control_ok": False}
     attack, control = Session(guard, scope), Session(guard, scope)
+    # A repeating attack (throttling) can exhaust a limit the server keeps per address, which both sessions share
+    # through the one Guard. Measure the legitimate control first, so a correct rate limit does not also refuse it.
+    repeats = any(int(_resolve(s, scope.get("actions") or {}).get("repeat", 1)) > 1 for s in proof["attack"])
     try:
-        attack.setup(proof["setup"])
-        out["effect"] = attack.attack(proof["attack"])
-        control.setup(proof["setup"])
-        if control.control(proof["control"]):
+        if repeats:
+            control.setup(proof["setup"])
+            control_passes = control.control(proof["control"])
+            attack.setup(proof["setup"])
+            out["effect"] = attack.attack(proof["attack"])
+        else:
+            attack.setup(proof["setup"])
+            out["effect"] = attack.attack(proof["attack"])
+            control.setup(proof["setup"])
+            control_passes = control.control(proof["control"])
+        if control_passes:
             raise Unusable("the observation also passes on a legitimate request, so it proves nothing")
         out["control_ok"] = True
         out["outcome"] = REPRODUCED if out["effect"] else BLOCKED

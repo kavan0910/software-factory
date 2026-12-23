@@ -55,6 +55,8 @@ _FIX = {
     "signed-out": "The server must require authentication on this operation.",
     "forbidden-field": "The server must not bind request fields the caller may not set; derive them from the session.",
     "session": "The server must invalidate the session on logout so the token stops working.",
+    "cors": "The server must allow CORS only for known origins and not send credentials to untrusted ones.",
+    "throttle": "The server must rate-limit failed sign-in attempts, per account and per address.",
 }
 _REACH = {
     "access-control": "Any signed-in person can reach another person's record through this operation",
@@ -64,6 +66,9 @@ _REACH = {
     "signed-out": "This operation can be reached with no sign-in at all",
     "forbidden-field": "This operation lets the caller set a field they must not control, such as another's identity",
     "session": "A token still works on this operation after the user has logged out",
+    "cors": "This operation reflects an untrusted origin and allows credentials, so any website can read a "
+    "credentialed response",
+    "throttle": "This operation does not throttle repeated wrong-password attempts (no limit within those tried)",
 }
 
 

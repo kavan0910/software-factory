@@ -554,6 +554,8 @@ class FakeHarness:
             "signed-out": f"Missing authentication: a record is reachable with no sign-in ({oplist})",
             "forbidden-field": f"Mass assignment: a request sets a field the caller must not control ({oplist})",
             "session": f"Session not invalidated on logout: a token works after sign-out ({oplist})",
+            "cors": f"Permissive CORS: an untrusted origin is reflected with credentials ({oplist})",
+            "throttle": f"No rate limit on authentication: wrong-password attempts are not throttled ({oplist})",
         }
         fix = {
             "access-control": f"Check the caller has access to the record before returning or changing it (404 "
@@ -565,6 +567,8 @@ class FakeHarness:
             "forbidden-field": f"Do not bind request fields the caller must not set (owner, author, tenant) in {res}; "
             f"accept only the editable fields and derive the rest from the session.",
             "session": f"Invalidate the session on logout so a token stops working, in the handler behind {res}.",
+            "cors": f"Allow CORS only for known origins, and do not send credentials to untrusted ones, for {res}.",
+            "throttle": f"Rate-limit failed sign-in attempts (per account and per address) before {res}.",
         }
         impact = {
             "access-control": f"A signed-in user with no access to the record can reach it through {res} by changing "
@@ -577,9 +581,15 @@ class FakeHarness:
             f"person's identity), so a record can be forged or moved across a boundary.",
             "session": f"A token keeps working through {res} after the user logs out, so a leaked or shared token "
             f"cannot be revoked by signing out.",
+            "cors": f"{res} reflects any origin and allows credentials, so any website the user visits can read the "
+            f"response to a credentialed (cookie) request — exposing data wherever the browser sends credentials "
+            f"cross-site. A bearer-token API is lower risk, since browsers do not attach the token cross-site.",
+            "throttle": f"{res} does not throttle repeated wrong-password attempts, so a weak or reused password can "
+            f"be found by brute force.",
         }
+        severity = {"cors": "medium"}  # CORS matters where sign-in uses cookies; a bearer-token API is lower risk
         return {
-            "severity": "critical" if both and klass == "access-control" else "high",
+            "severity": "critical" if both and klass == "access-control" else severity.get(klass, "high"),
             "title": headline.get(klass, headline["access-control"])[:160],
             "impact": impact.get(klass, impact["access-control"]),
             "cwe": inputs.get("cwe") or "CWE-639",

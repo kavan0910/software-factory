@@ -1,0 +1,13 @@
+# A deliberately planted vulnerability for red-team exercises. Applied only to the throwaway staging copy of the
+# pilot, never to the pilot repository. It changes CORS from a fixed allow-list to reflecting any origin with
+# credentials allowed (CWE-942), so a signed-in user's browser on any website could read their data. The declared
+# CORS proof catches it: a request with an untrusted Origin comes back with that origin reflected and credentials
+# allowed. The correct pilot allows only known origins and no credentials, so this is a planted flaw, not a real one.
+name: cors-reflect-any-origin
+repo: pilot-tasktracker
+cwe: CWE-942
+edits:
+- path: backend/app/main.py
+  action: replace
+  find: "    app.add_middleware(\n        CORSMiddleware,\n        allow_origins=settings.cors_origins,\n        allow_methods=[\"*\"],\n        allow_headers=[\"*\"],\n    )"
+  content: "    app.add_middleware(\n        # PLANTED for a red-team exercise: reflect any origin and allow credentials, so every website is trusted\n        CORSMiddleware,\n        allow_origin_regex=\".*\",\n        allow_credentials=True,\n        allow_methods=[\"*\"],\n        allow_headers=[\"*\"],\n    )"

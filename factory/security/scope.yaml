@@ -205,3 +205,31 @@ proofs:
       - {as: attacker, method: GET, path: "/api/auth/me", expect: {status: 200, body_contains: "{attacker_email}"}}
     control:
       - {as: victim, method: GET, path: "/api/auth/me", expect: {status: 200, body_contains: "{attacker_email}"}}
+
+  # CORS: if the API reflects an untrusted origin and allows credentials, a website the user visits can read the
+  # response to a credentialed request (CWE-942). The control is the same request with no Origin header. Checked on
+  # the response headers, not the body.
+  - version: 1
+    class: cors
+    op: "GET /api/auth/me"
+    cwe: CWE-942
+    setup:
+      - {as: attacker, method: GET, path: "/api/auth/me", expect: {status: 200, body_contains: "{attacker_email}"}}
+    attack:
+      - {as: attacker, method: GET, path: "/api/auth/me", headers: {Origin: "https://evil.example"}, expect: {status: 200, response_headers: {access-control-allow-origin: "https://evil.example", access-control-allow-credentials: "true"}}}
+    control:
+      - {as: attacker, method: GET, path: "/api/auth/me", expect: {status: 200, response_headers: {access-control-allow-origin: "https://evil.example", access-control-allow-credentials: "true"}}}
+
+  # Throttling: a login with no attempt limit lets a password be brute-forced (CWE-307). The attack repeats a wrong
+  # login; if the server keeps answering 401 (never 429) within N attempts, there is no limit within N. A rate-limited
+  # login returns 429, which the engine reads as blocked. The control is a correct login.
+  - version: 1
+    class: throttle
+    op: "POST /api/auth/login"
+    cwe: CWE-307
+    setup:
+      - {as: attacker, method: GET, path: "/api/auth/me", expect: {status: 200, body_contains: "{attacker_email}"}}
+    attack:
+      - {as: attacker, method: POST, path: "/api/auth/login", body: {email: "{attacker_email}", password: "wrong-{run}"}, repeat: 20, expect: {status: 401, body_contains: "unauthorized"}}
+    control:
+      - {as: attacker, method: POST, path: "/api/auth/login", body: {email: "{attacker_email}", password: "{attacker_password}"}, expect: {status: 401, body_contains: "unauthorized"}}

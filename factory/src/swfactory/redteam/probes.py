@@ -52,7 +52,9 @@ class Guard:
         self.last = 0.0
         self.log: list[dict] = []
 
-    def request(self, method: str, path: str, token: str | None = None, body: dict | None = None) -> httpx.Response:
+    def request(
+        self, method: str, path: str, token: str | None = None, body: dict | None = None, headers: dict | None = None
+    ) -> httpx.Response:
         method = method.upper()
         rules = self.scope
         if not path.startswith("/") or "://" in path:
@@ -69,8 +71,12 @@ class Guard:
             self.sleep(wait)
         self.last = self.clock()
         self.sent += 1
-        headers = {"Authorization": f"Bearer {token}"} if token else {}
-        r = self.c.request(method, path, json=body, headers=headers)
+        sent = {"Authorization": f"Bearer {token}"} if token else {}
+        for name, value in (headers or {}).items():
+            if name.lower() not in {"origin"}:  # never let a proof set Authorization, Cookie or Host past the Guard
+                raise ScopeViolation(f"the {name} request header is not allowed by the scope")
+            sent[name] = value
+        r = self.c.request(method, path, json=body, headers=sent)
         self.log.append({"method": method, "path": path, "status": r.status_code})
         return r
 
