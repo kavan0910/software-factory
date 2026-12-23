@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Factory Competitive Review</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Software Factory beside Agentastic and Factory</title>
 <script>try{var t=localStorage.getItem('lavish-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script><style>
 /* Memorable (memorable.sh) theme for Lavish artifacts — v2 "alive", LIGHT mode.
    Tokens measured from memorable.sh: warm off-white canvas, #18181b text, zinc greys,
@@ -349,231 +349,96 @@ section{margin-top:40px}
 .src li { margin:4px 0; }
 .lead-list li { margin:6px 0; }
 @media (max-width:640px){ .matrix td, .matrix th { font-size:13px; padding:6px 6px; } .matrix { min-width:720px; } }
+:root:not([data-theme="dark"]) { --accent:#a8480a; --ok:#04704f; --subtle:#62626b; }
+.matrix tr.grp td { font:500 12px/1 var(--font-mono); letter-spacing:.06em; color:var(--accent); padding-top:26px; }
+.matrix tr.lead td:first-child { box-shadow:inset 3px 0 0 var(--ok); }
+.matrix td:nth-child(5) { color:var(--muted); min-width:260px; }
+.tw:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+h2 { max-width:24ch; } .card p:last-child { margin-bottom:0; }
 </style>
 
+
 <div class="hero">
-<span class="label">COMPETITIVE REVIEW · RESEARCH 2026-12-09</span>
-<h1>Rivalling <em>Agentastic</em> and <em>Factory</em></h1>
-<p class="lede">A feature-by-feature look at two products that call themselves an "AI software factory", what Software Factory already does better, what it lacks, and a better version of each missing piece. Update 2026-12-09: Track A (the lifecycle track) has been adopted into the proof of concept as <b>Round 6 of the plan</b>, Phases 8–11. Everything else here is still a proposal.</p>
+<span class="label">Competitive review · 22 December 2026</span>
+<h1>Software Factory beside <em>Agentastic</em> and <em>Factory</em></h1>
+<p class="lede">The three compared again, now that every planned round and the Security Lab are built. Our column was checked against the code. Theirs comes from their public pages and was not tested. The <a href="history/competitive-v2.html">9 December version</a> is kept.</p>
 <div class="grid" style="margin-top:16px">
-<div class="stat"><div class="num">27</div>capabilities compared</div>
-<div class="stat"><div class="num ok">9</div>where we already lead</div>
-<div class="stat"><div class="num accent">16</div>gaps, each with a better design; 9 now adopted</div>
-<div class="stat"><div class="num ok">9</div>adopted into the POC as Round 6 (Phases 8–11)</div>
+<div class="stat"><div class="num">35</div>capabilities compared</div>
+<div class="stat"><div class="num ok">13</div>only we have in full</div>
+<div class="stat"><div class="num accent">9</div>a rival has in full and we do not</div>
 </div>
 </div>
 
 <section>
-<span class="label">01 · THE VERDICT</span>
-<h2>We have the better factory. They have the bigger floor.</h2>
+<span class="label">The verdict</span>
+<h2>Stronger control, less reach, almost no track record</h2>
 <div class="cols">
-<div class="card"><span class="label">WHERE WE LEAD</span>
-<p>Neither competitor governs the work the way we do: a declared, enforced state graph per ticket; people at gates that relax only as trust is earned; clarification that learns from sealed predictions; a factory that grades every run, keeps lessons and proposes changes to itself behind a benchmark gate; per-stage model choice proven on your own past tickets; and a red team that attacks the whole system. That is the part buyers worry about when they hand work to agents.</p></div>
-<div class="card"><span class="label">WHERE WE TRAIL</span>
-<p><b>Agentastic</b> wins on reach: any of 56 coding agents, 12 cloud sandboxes, an iPhone app for approvals, long-running Manager Agents aimed at a business metric, multi-agent code review and commentable artifacts. <b>Factory</b> wins on the lifecycle and the enterprise: work beyond the PR (rollouts, incidents, always-current docs), multi-day Missions, a five-level Agent Readiness score with auto-fix, a model router, lifecycle hooks, and SSO, audit and on-prem deployment.</p></div>
-</div>
-<div class="callout ok" style="margin-top:12px"><b>The plan to beat both:</b> keep our governed line as the core, and widen it. Let any agent or model work a station, let goals (not only tickets) feed the line, carry the line past merge, and prove it with outcome metrics. Every new capability runs <i>through</i> the blueprint, gates and scorers, which is what neither competitor can copy quickly.</div>
-</section>
-
-<section>
-<span class="label">02 · THE TWO PRODUCTS</span>
-<h2>What each one is</h2>
-<div class="cols">
-<div class="card"><span class="label">AGENTASTIC.DEV</span><h3>A native Mac multi-agent IDE</h3>
-<ul>
-<li><b>Positioning:</b> "the multi-agent IDE for your AI software factory". Free app; you bring your own agent subscriptions and API keys.</li>
-<li><b>Line:</b> five stations, Intake → Plan → Build → Review → Ship, with intake from Linear, Sentry, Slack mentions and schedules.</li>
-<li><b>Agents:</b> 56 built-in integrations (Claude Code, Codex, Gemini CLI, Cursor, Copilot…), each isolated in a worktree, Docker or Apple container, or one of 12 cloud sandboxes (Modal, Fly.io, Vercel, Daytona, E2B…).</li>
-<li><b>Manager Agents:</b> run for days or weeks against a charter and verifiable objectives (a test, a Sentry query, a model's judgement), keep a git-backed wiki and a live dashboard, and steer worker agents. Heartbeat from 15 minutes to daily.</li>
-<li><b>Review:</b> native diff viewer, multi-agent AI review (Claude, Codex, CodeRabbit, Greptile in parallel), Kanban board of runs, a built-in browser with Design Mode.</li>
-<li><b>Reach:</b> iPhone Companion over an end-to-end-encrypted link to answer approvals, review diffs and merge; artifacts with versions and comments; a skills library delivered per run.</li>
-</ul></div>
-<div class="card"><span class="label">FACTORY.COM</span><h3>An enterprise SDLC platform</h3>
-<ul>
-<li><b>Positioning:</b> "a self-improving system for your SDLC"; model-independent, deployable anywhere. Free with your own inference; Pro, Teams, Business and Enterprise plans.</li>
-<li><b>Line:</b> Signal → Triage → Plan → Execute → Validate → Ship → Monitor → Automate, on shared context.</li>
-<li><b>Execution:</b> Droid CLI and desktop, persistent Droid Computers, Automations, and <b>Missions</b>: multi-day projects of 1–500 features with a collaborative plan, milestones and Mission Control, validated by user-facing QA as they go.</li>
-<li><b>Quality gates:</b> Code Review on GitHub, GitLab, Bitbucket and Azure DevOps (P0–P3 severity, <code>@droid</code> commands), browser-driven QA, Security Review (STRIDE, OWASP, supply chain, with a multi-model jury validating findings).</li>
-<li><b>After merge:</b> <code>/incident</code> root cause and postmortem, AutoWiki regenerated on every push, Rollouts, Analytics.</li>
-<li><b>Foundation:</b> model Router across vendors, sovereign deployment (SaaS, hybrid, on-prem, air-gapped), governance (SSO/SAML/SCIM, audit logs, zero data retention, admin controls), lifecycle hooks, and an <b>Agent Readiness</b> model (levels 1–5, report, dashboard, API and <code>/readiness-fix</code>).</li>
-<li><b>Measures:</b> cycle time from signal to production, autonomy ratio, incident MTTR, code shelf life, cost per merged PR. Their published customer results are theirs, not verified here.</li>
-</ul></div>
+<div class="card"><h3>Where we lead</h3><p>Control and proof. The workflow is enforced, trust is earned, tests are sealed, and a ticket has a hard budget. Since this month a change is also attacked before anyone reviews it, and stopped only when the attack works on the change and not on main. We found neither rival claiming that comparison.</p></div>
+<div class="card"><h3>Where we trail</h3><p>Reach and maturity. Agentastic works with 59 coding agents, in the cloud and from a phone. Factory covers more trackers, routes models by itself, and has the controls a large company asks for. Both are products people pay for. Ours is a proof of concept.</p></div>
 </div>
 </section>
 
 <section>
-<span class="label">03 · FEATURE MATRIX</span>
-<h2>27 capabilities, side by side</h2>
-<p style="color:var(--muted)"><span class="m y">Has it</span> <span class="m pl">Planned (R6)</span> <span class="m p">Partly</span> <span class="m n">No</span> · "Us" is the current plan (Rounds 1–6). Competitors judged from their public pages on 2026-12-09.</p>
-<div class="tw"><table class="matrix"><thead><tr><th>Capability</th><th>Us</th><th>Agentastic</th><th>Factory</th><th>Notes</th></tr></thead><tbody>
-<tr><td>Declared, enforced ticket state graph</td><td><span class="m y">Has it</span></td><td><span class="m p">Partly</span></td><td><span class="m p">Partly</span></td><td>Ours rejects undeclared transitions; theirs are conventions or stages</td></tr>
-<tr><td>Human gates that relax with earned trust</td><td><span class="m y">Has it</span></td><td><span class="m p">Partly</span></td><td><span class="m p">Partly</span></td><td>They have approval modes / autonomy levels, not trust earned per person × repo</td></tr>
-<tr><td>Clarification that learns (sealed predictions)</td><td><span class="m y">Has it</span></td><td><span class="m n">No</span></td><td><span class="m n">No</span></td><td>Unique to us</td></tr>
-<tr><td>Self-improvement via scored runs + benchmark-gated PRs</td><td><span class="m y">Has it</span></td><td><span class="m n">No</span></td><td><span class="m p">Partly</span></td><td>Factory claims "self-improving"; no public mechanism like ours</td></tr>
-<tr><td>Per-stage model choice benchmarked on your tickets</td><td><span class="m y">Has it</span></td><td><span class="m n">No</span></td><td><span class="m p">Partly</span></td><td>Factory routes by model strengths; ours is proven on your own history</td></tr>
-<tr><td>Typed handoffs, per-ticket budget</td><td><span class="m y">Has it</span></td><td><span class="m p">Partly</span></td><td><span class="m p">Partly</span></td><td>Both show usage and cost; neither enforces a per-ticket cap with typed files</td></tr>
-<tr><td>Whole-system red team</td><td><span class="m y">Has it</span></td><td><span class="m n">No</span></td><td><span class="m p">Partly</span></td><td>Factory audits code (STRIDE/OWASP); we attack the running system</td></tr>
-<tr><td>Repo pattern analysis enforced on agents</td><td><span class="m y">Has it</span></td><td><span class="m n">No</span></td><td><span class="m p">Partly</span></td><td>Factory relies on AGENTS.md and skills</td></tr>
-<tr><td>Token-efficient repo index (TOON)</td><td><span class="m y">Has it</span></td><td><span class="m n">No</span></td><td><span class="m p">Partly</span></td><td>Factory's AutoWiki is human docs, not an agent lookup index</td></tr>
-<tr><td>Any coding agent as a worker (multi-vendor)</td><td><span class="m n">No</span></td><td><span class="m y">Has it</span></td><td><span class="m p">Partly</span></td><td>We run Agent SDK + Claude Code only</td></tr>
-<tr><td>Multi-vendor model routing</td><td><span class="m n">No</span></td><td><span class="m y">Has it</span></td><td><span class="m y">Has it</span></td><td>We are Anthropic-only</td></tr>
-<tr><td>Same task to N agents, pick the best (best-of-N)</td><td><span class="m n">No</span></td><td><span class="m p">Partly</span></td><td><span class="m n">No</span></td><td>Agentastic lets you compare diffs by hand</td></tr>
-<tr><td>Goal / metric-driven long-running managers</td><td><span class="m pl">Planned (R6)</span></td><td><span class="m y">Has it</span></td><td><span class="m y">Has it</span></td><td>Manager Agents; Triage goal agents and Missions</td></tr>
-<tr><td>Multi-feature missions / epics with milestones</td><td><span class="m pl">Planned (R6)</span></td><td><span class="m p">Partly</span></td><td><span class="m y">Has it</span></td><td>R6.2: oversized tickets become missions</td></tr>
-<tr><td>Intake beyond Jira (Linear, Sentry, Slack, schedule)</td><td><span class="m p">Partly</span></td><td><span class="m y">Has it</span></td><td><span class="m y">Has it</span></td><td>Jira only; Slack listed as "later"</td></tr>
-<tr><td>Cloud and remote runners (keep going when the Mac sleeps)</td><td><span class="m n">No</span></td><td><span class="m y">Has it</span></td><td><span class="m y">Has it</span></td><td>Ours is local Docker</td></tr>
-<tr><td>Answer gates from a phone</td><td><span class="m n">No</span></td><td><span class="m y">Has it</span></td><td><span class="m p">Partly</span></td><td>We use Jira replies and macOS notifications</td></tr>
-<tr><td>Multi-reviewer AI review with validated findings</td><td><span class="m p">Partly</span></td><td><span class="m y">Has it</span></td><td><span class="m y">Has it</span></td><td>We have one Security agent plus the human reviewer</td></tr>
-<tr><td>Browser QA / computer use</td><td><span class="m y">Has it</span></td><td><span class="m y">Has it</span></td><td><span class="m y">Has it</span></td><td>Our E2E agent writes Playwright specs with video</td></tr>
-<tr><td>Commentable, versioned artifacts (plans, reports)</td><td><span class="m pl">Planned (R6)</span></td><td><span class="m y">Has it</span></td><td><span class="m p">Partly</span></td><td>R6.5: spec, plan, report and postmortem become commentable</td></tr>
-<tr><td>Deploy, rollout and rollback</td><td><span class="m pl">Planned (R6)</span></td><td><span class="m n">No</span></td><td><span class="m y">Has it</span></td><td>R6.3: merged → deploy → canary → released, with rollback</td></tr>
-<tr><td>Incident triage → fix → postmortem</td><td><span class="m pl">Planned (R6)</span></td><td><span class="m p">Partly</span></td><td><span class="m y">Has it</span></td><td>Agentastic: a manager watching Sentry</td></tr>
-<tr><td>Always-current docs (wiki on every push)</td><td><span class="m p">Partly</span></td><td><span class="m p">Partly</span></td><td><span class="m y">Has it</span></td><td>Our index refreshes on commit, but isn't human docs</td></tr>
-<tr><td>Agent Readiness score + auto-fix</td><td><span class="m p">Partly</span></td><td><span class="m n">No</span></td><td><span class="m y">Has it</span></td><td>Our /agent-ready indexes; it doesn't score or fix</td></tr>
-<tr><td>Scheduled automation recipes (lint, deps, docs, drift)</td><td><span class="m pl">Planned (R6)</span></td><td><span class="m y">Has it</span></td><td><span class="m y">Has it</span></td><td>R6.6: a chore lane with recipes</td></tr>
-<tr><td>Lifecycle hooks and policy (org / project / user)</td><td><span class="m pl">Planned (R6)</span></td><td><span class="m p">Partly</span></td><td><span class="m y">Has it</span></td><td>Deterministic commands at agent lifecycle events</td></tr>
-<tr><td>Enterprise governance (SSO, audit, ZDR, on-prem)</td><td><span class="m n">No</span></td><td><span class="m n">No</span></td><td><span class="m y">Has it</span></td><td>Out of POC scope, needed to sell</td></tr>
+<span class="label">What changed since 9 December</span>
+<h2>What moved in two weeks</h2>
+<div class="cols">
+<div class="card"><h3>Us</h3><ul>
+<li>All nine planned gaps are built: goals, missions, release and rollback, sealed tests, comments, chores, hooks, outcome numbers and CI mode.</li>
+<li>Partly closed: a second vendor (Gemini), GitHub Issues, Slack alerts and a readiness check.</li>
+<li>New: projects and roles, and the Security Lab with source review, attacks on changes, drills and a scoreboard.</li></ul></div>
+<div class="card"><h3>Agentastic</h3><ul>
+<li><a href="https://www.agentastic.dev/whats-new">Agentastic Cloud</a> on Mac and phone, with shared tasks and single sign-on for workspaces.</li>
+<li>Android joins the iPhone app, both in beta.</li>
+<li>Switching agents in the middle of a conversation, and moving tasks between machines (22 December).</li></ul>
+<h3 style="margin-top:20px">Factory</h3><ul>
+<li><a href="https://docs.factory.com/missions/overview.md">Missions are being deprecated</a>; workstreams replace them.</li>
+<li><a href="https://docs.factory.com/changelog/release-notes.md">Releases almost daily</a>: cloud automations in the CLI, Office files, and more detail in audit events.</li></ul></div>
+</div>
+</section>
+
+<section>
+<span class="label">Side by side</span>
+<h2>35 capabilities</h2>
+<p><span class="m y">Has it</span> <span class="m p">Partly</span> <span class="m n">Not mentioned</span> A green edge marks the 13 that only we have in full. “Not mentioned” means we did not find it on the pages we read. The product may still have it.</p>
+<div class="tw" tabindex="0" role="region" aria-label="Capability table"><table class="matrix"><thead><tr><th>Capability</th><th>Us</th><th>Agentastic</th><th>Factory</th><th>Notes</th></tr></thead><tbody><tr class="grp"><td colspan="5">Govern the work</td></tr><tr class=lead><td>Ticket workflow that rejects undeclared moves</td><td><span class="m y">Has it</span></td><td><span class="m p">Partly</span></td><td><span class="m p">Partly</span></td><td>Both track status. Neither page describes enforced transitions (<a href="https://www.agentastic.dev/docs/features/manager-agents">1</a>, <a href="https://docs.factory.com/workstreams/overview.md">2</a>).</td></tr><tr class=lead><td>Approval gates that relax with earned trust</td><td><span class="m y">Has it</span></td><td><span class="m p">Partly</span></td><td><span class="m p">Partly</span></td><td>Both have approval modes that a person sets. Earning them is not mentioned (<a href="https://docs.factory.com/autonomy-and-safety/auto-run.md">autonomy levels</a>).</td></tr><tr class=lead><td>Questions that get fewer as it learns your answers</td><td><span class="m y">Has it</span></td><td><span class="m n">Not mentioned</span></td><td><span class="m n">Not mentioned</span></td><td>Agents in both products ask questions. Learning from past answers is not mentioned.</td></tr><tr class=lead><td>Hard budget per ticket</td><td><span class="m y">Has it</span></td><td><span class="m n">Not mentioned</span></td><td><span class="m p">Partly</span></td><td>Agentastic says its managers have <a href="https://www.agentastic.dev/docs/features/manager-agents">no caps or budgets</a>. Factory caps credits <a href="https://docs.factory.com/enterprise/shared-usage-limits.md">per person per month</a>.</td></tr><tr class=lead><td>Acceptance tests the coding agent never sees</td><td><span class="m y">Has it</span></td><td><span class="m n">Not mentioned</span></td><td><span class="m n">Not mentioned</span></td><td>QA seals them before the first line of code.</td></tr><tr class=lead><td>Personal data in tickets masked before a model sees it</td><td><span class="m y">Has it</span></td><td><span class="m n">Not mentioned</span></td><td><span class="m p">Partly</span></td><td>Ours covers tickets, answers and documents, not source code. Factory detects secrets and lets you <a href="https://docs.factory.com/enterprise/privacy-and-data-flows.md">build redaction hooks</a>.</td></tr><tr><td>Policy hooks</td><td><span class="m y">Has it</span></td><td><span class="m p">Partly</span></td><td><span class="m y">Has it</span></td><td>Factory’s run at <a href="https://docs.factory.com/harness/hooks.md">nine events</a>, with organization-wide control ours lacks.</td></tr><tr class="grp"><td colspan="5">Security</td></tr><tr><td>Reads code for flaws</td><td><span class="m y">Has it</span></td><td><span class="m p">Partly</span></td><td><span class="m y">Has it</span></td><td>Agentastic: a <a href="https://www.agentastic.dev/docs/features/code-review">review criterion</a> and a scheduled preset. Factory: <a href="https://docs.factory.com/automations/security-review.md">PR review and a full audit</a>.</td></tr><tr><td>Findings argued or validated before you see them</td><td><span class="m y">Has it</span></td><td><span class="m n">Not mentioned</span></td><td><span class="m y">Has it</span></td><td>Factory uses a jury of several models. Ours is an advocate, a defender and a judge, all from one vendor.</td></tr><tr class=lead><td>Attacks the running app</td><td><span class="m y">Has it</span></td><td><span class="m n">Not mentioned</span></td><td><span class="m p">Partly</span></td><td>Factory’s <a href="https://docs.factory.com/automations/security-review.md">security review</a> mentions running a proof of concept, without saying against what. Ours tries access flaws on API routes, plus nuclei and ZAP, and makes no browser attacks.</td></tr><tr class=lead><td>Stops a change on a proven break-in</td><td><span class="m y">Has it</span></td><td><span class="m n">Not mentioned</span></td><td><span class="m p">Partly</span></td><td>Factory can fail the check on a critical finding with a realistic path. Ours needs the attack to work on the change and not on main.</td></tr><tr class=lead><td>Tries fixed flaws again on later changes</td><td><span class="m y">Has it</span></td><td><span class="m n">Not mentioned</span></td><td><span class="m n">Not mentioned</span></td><td>Not mentioned by either for security.</td></tr><tr class="grp"><td colspan="5">Reach</td></tr><tr><td>Choice of coding agents and models</td><td><span class="m p">Partly</span></td><td><span class="m y">Has it</span></td><td><span class="m y">Has it</span></td><td>Agentastic lists <a href="https://www.agentastic.dev/">59 coding agents</a>. Factory takes frontier and open-weight models. We run Claude or Gemini.</td></tr><tr><td>Automatic model routing</td><td><span class="m p">Partly</span></td><td><span class="m y">Has it</span></td><td><span class="m y">Has it</span></td><td>Ours is a fixed model per stage, chosen by benchmark. <a href="https://docs.factory.com/model-independence/factory-router.md">Factory Router</a> picks per task and fails over.</td></tr><tr><td>Same task to several agents, best one wins</td><td><span class="m n">No</span></td><td><span class="m p">Partly</span></td><td><span class="m n">Not mentioned</span></td><td>Agentastic lets you compare the diffs by hand.</td></tr><tr><td>Work starts from chat, alerts and trackers</td><td><span class="m p">Partly</span></td><td><span class="m p">Partly</span></td><td><span class="m y">Has it</span></td><td>Ours: Jira or GitHub Issues, Sentry, schedules. Factory adds <a href="https://docs.factory.com/delegations/index.md">Slack, Linear and Teams</a>. In Agentastic, Linear is attached by hand.</td></tr><tr><td>Cloud runners</td><td><span class="m n">No</span></td><td><span class="m y">Has it</span></td><td><span class="m y">Has it</span></td><td>Ours stops when the computer sleeps. Agentastic: its own cloud and <a href="https://www.agentastic.dev/docs/guides/cloud-agents">14 providers</a>. Factory: <a href="https://docs.factory.com/droid-computers/overview.md">Droid Computers</a>.</td></tr><tr><td>Approve from a phone</td><td><span class="m p">Partly</span></td><td><span class="m y">Has it</span></td><td><span class="m p">Partly</span></td><td>We send a Slack message with a link. Agentastic has <a href="https://www.agentastic.dev/docs/features/companion">iPhone and Android betas</a>. Factory lists a mobile surface without detail.</td></tr><tr><td>Several independent AI reviewers</td><td><span class="m p">Partly</span></td><td><span class="m y">Has it</span></td><td><span class="m p">Partly</span></td><td>Agentastic runs <a href="https://www.agentastic.dev/docs/features/code-review">reviewers from different vendors</a> side by side. Our four verifiers share one vendor.</td></tr><tr class="grp"><td colspan="5">From idea to production</td></tr><tr><td>Standing goals that run for weeks</td><td><span class="m y">Has it</span></td><td><span class="m y">Has it</span></td><td><span class="m y">Has it</span></td><td>Ours file tickets and never edit code.</td></tr><tr><td>Big work split into smaller tickets</td><td><span class="m y">Has it</span></td><td><span class="m p">Partly</span></td><td><span class="m y">Has it</span></td><td>Factory’s Missions are <a href="https://docs.factory.com/missions/overview.md">being replaced by workstreams</a>.</td></tr><tr><td>Browser tests on each change</td><td><span class="m y">Has it</span></td><td><span class="m p">Partly</span></td><td><span class="m y">Has it</span></td><td>Agentastic’s agents <a href="https://www.agentastic.dev/docs/features/browser">drive a browser</a>, without a test report.</td></tr><tr><td>Plans and reports you can comment on</td><td><span class="m y">Has it</span></td><td><span class="m y">Has it</span></td><td><span class="m p">Partly</span></td><td>Agentastic’s <a href="https://www.agentastic.dev/docs/features/artifacts">artifacts</a> can also be shared by link.</td></tr><tr><td>Canary and automatic rollback</td><td><span class="m p">Partly</span></td><td><span class="m n">Not mentioned</span></td><td><span class="m p">Partly</span></td><td>Ours works on a local staging container, not on production. Factory <a href="https://factory.com/product/software-factory">names Rollouts</a>, and we found no docs page for it.</td></tr><tr><td>Incident to fix to postmortem</td><td><span class="m p">Partly</span></td><td><span class="m p">Partly</span></td><td><span class="m p">Partly</span></td><td>Factory <a href="https://docs.factory.com/automations/incident-response.md">investigates from a Slack alert and opens a fix</a>. Ours is tested on staging incidents only.</td></tr><tr><td>Scheduled chores</td><td><span class="m y">Has it</span></td><td><span class="m y">Has it</span></td><td><span class="m y">Has it</span></td><td>Dependencies, lint, docs, secrets.</td></tr><tr><td>Docs that rewrite themselves</td><td><span class="m p">Partly</span></td><td><span class="m p">Partly</span></td><td><span class="m y">Has it</span></td><td><a href="https://docs.factory.com/automations/wiki/overview.md">AutoWiki</a> updates on every push. Ours is a scheduled docs chore.</td></tr><tr><td>Repo readiness, with fixes</td><td><span class="m p">Partly</span></td><td><span class="m n">Not mentioned</span></td><td><span class="m y">Has it</span></td><td>Factory: <a href="https://docs.factory.com/agent-readiness/overview.md">five levels and an auto-fix</a>. Ours lists the gaps and files a ticket for each.</td></tr><tr><td>Runs in CI without a screen</td><td><span class="m y">Has it</span></td><td><span class="m p">Partly</span></td><td><span class="m y">Has it</span></td><td><code>factory exec</code>, <code>agentastic exec</code>, <code>droid exec</code>.</td></tr><tr class="grp"><td colspan="5">Learn and measure</td></tr><tr class=lead><td>Improves its own setup, checked by a benchmark</td><td><span class="m y">Has it</span></td><td><span class="m p">Partly</span></td><td><span class="m p">Partly</span></td><td>Factory’s QA <a href="https://docs.factory.com/automations/automated-qa.md">learns from failures</a>. No benchmark check is mentioned.</td></tr><tr class=lead><td>Models compared on your own past tickets</td><td><span class="m y">Has it</span></td><td><span class="m n">Not mentioned</span></td><td><span class="m n">Not mentioned</span></td><td>Factory publishes its own general benchmarks.</td></tr><tr class=lead><td>Outcome numbers: autonomy, recovery time, reverts</td><td><span class="m y">Has it</span></td><td><span class="m n">Not mentioned</span></td><td><span class="m p">Partly</span></td><td>Factory names <a href="https://factory.com/product/software-factory">autonomy, recovery time and shelf life</a>, not reverts.</td></tr><tr class=lead><td>Your documents as background</td><td><span class="m y">Has it</span></td><td><span class="m p">Partly</span></td><td><span class="m p">Partly</span></td><td>Both read files you attach or share. An index over them is not mentioned.</td></tr><tr class="grp"><td colspan="5">Selling to a company</td></tr><tr><td>Teams, projects and roles</td><td><span class="m y">Has it</span></td><td><span class="m y">Has it</span></td><td><span class="m y">Has it</span></td><td>Each has them, at different depth.</td></tr><tr><td>Single sign-on, audit export, private deployment</td><td><span class="m n">No</span></td><td><span class="m p">Partly</span></td><td><span class="m y">Has it</span></td><td>Agentastic has <a href="https://www.agentastic.dev/docs/features/agentastic-cloud">SSO</a>. Factory adds <a href="https://docs.factory.com/enterprise/identity-and-access.md">directory sync</a>, audit export and air-gapped installs.</td></tr></tbody></table></div>
+</section>
+
+<section>
+<span class="label">Read our column with care</span>
+<h2>Built is not the same as proven</h2>
+<div class="card"><ul>
+<li>“Has it” for us means the code exists and its tests pass. Most of those tests use a scripted model.</li>
+<li>With real models so far: a few pilot tickets, and one review of the pilot’s whole source. That review found two small flaws, both fixed since. Its paid runs came to $2.17.</li>
+<li>The attack check caught a planted access flaw and let a harmless change through, on the pilot only. Of its 25 routes, 8 were attacked in that trial, 4 could not be, and 13 had no fitting attack.</li>
+<li>The scoreboard’s benchmark has one planted flaw, so it shows only a large drop.</li></ul></div>
+</section>
+
+<section>
+<span class="label">The gaps</span>
+<h2>Nine gaps, and the next step for each</h2>
+<p>P1 matters most to compete, P2 sets us further apart, P3 waits for demand.</p>
+<div class="cols"><div class="card gap"><span class="prio p1">P1</span><h3 style="margin-top:12px">A track record</h3><p class="them">Factory publishes customer results, and both rivals sell to the public. We have one pilot repo, mostly run on a scripted model.</p><p class="us"><b>Next step:</b> Run 20 real pilot tickets with a spending cap, and publish the merge rate, reverts and cost per PR, good or bad.</p></div><div class="card gap"><span class="prio p1">P1</span><h3 style="margin-top:12px">A runner that never sleeps</h3><p class="them">Both run in the cloud. Ours stops when the Mac does.</p><p class="us"><b>Next step:</b> One remote runner behind the existing runner interface, with the same image and network limits, so the safety boundary does not change.</p></div><div class="card gap"><span class="prio p1">P1</span><h3 style="margin-top:12px">A second vendor in the same run</h3><p class="them">Agentastic reviews with several vendors at once, and Factory’s audit jury uses several models. Ours uses one vendor at a time.</p><p class="us"><b>Next step:</b> Give the judge and one reviewer to the other vendor. We already have both harnesses, so this is the smallest step with the clearest gain.</p></div><div class="card gap"><span class="prio p2">P2</span><h3 style="margin-top:12px">Wider attacks</h3><p class="them">Ours covers access flaws on API routes. Browser attacks and flaws in how the server fetches addresses or files are not covered.</p><p class="us"><b>Next step:</b> Decide the scope and the safety rules first, then add one kind at a time, each with a drill that proves it can be caught.</p></div><div class="card gap"><span class="prio p2">P2</span><h3 style="margin-top:12px">Production releases</h3><p class="them">The canary runs on a local staging container.</p><p class="us"><b>Next step:</b> An adapter for one real host, with the same error budget and rollback.</p></div><div class="card gap"><span class="prio p2">P2</span><h3 style="margin-top:12px">Answer a gate from the phone</h3><p class="them">Agentastic has phone apps. We send a link.</p><p class="us"><b>Next step:</b> Approve and Answer buttons in the Slack message we already send.</p></div><div class="card gap"><span class="prio p2">P2</span><h3 style="margin-top:12px">Readiness that sets the pace</h3><p class="them">Factory scores five levels and fixes the gaps.</p><p class="us"><b>Next step:</b> Levels on top of our checks, and no higher trust for a repo below level 4.</p></div><div class="card gap"><span class="prio p3">P3</span><h3 style="margin-top:12px">Linear and Teams</h3><p class="them">Factory starts work from both.</p><p class="us"><b>Next step:</b> More adapters behind the tracker interface, when a user asks for one.</p></div><div class="card gap"><span class="prio p3">P3</span><h3 style="margin-top:12px">Company controls</h3><p class="them">Factory sells directory sync, audit export and air-gapped installs.</p><p class="us"><b>Next step:</b> Single sign-on and an audit export first. Only needed when a company wants to buy.</p></div></div>
+</section>
+
+<section>
+<span class="label">Price</span>
+<h2>What they charge</h2>
+<div class="tw" tabindex="0" role="region" aria-label="Price table"><table><thead><tr><th>Product</th><th>Free</th><th>One person</th><th>Teams</th></tr></thead><tbody>
+<tr><td style="white-space:nowrap">Agentastic</td><td>Mac app, your own keys</td><td>$20 or $200 a month</td><td>$400 per seat a month</td></tr>
+<tr><td>Factory</td><td>Your own model access</td><td>$20, $100 or $200 a month</td><td>$60 per team plus $40 per person a month, up to 10 seats; larger plans by quote</td></tr>
+<tr><td>Us</td><td>Runs on your machine, your own keys</td><td colspan="2">Not for sale. The repository is public and has no license yet, so others may read it but have no stated right to use it.</td></tr>
 </tbody></table></div>
+<p style="margin-top:14px">From <a href="https://www.agentastic.com/pricing">Agentastic pricing</a> and <a href="https://factory.com/pricing">Factory pricing</a>, 22 December 2026.</p>
 </section>
 
 <section>
-<span class="label">04 · WHERE WE ALREADY LEAD</span>
-<h2>Nine things to protect and to lead with</h2>
-<ol class="lead-list">
-<li><b>The blueprint is enforced.</b> Every ticket moves along <code>stages/blueprint.yaml</code>; undeclared transitions are rejected and scored. Competitors describe stages; we enforce them.</li>
-<li><b>Trust is earned per person × repo</b> (plan gate L0→L2) and lost on a revert. Competitors offer a global autonomy switch.</li>
-<li><b>Learned clarification with sealed predictions.</b> The factory asks less as it learns your work, without its guesses ever swaying the person.</li>
-<li><b>Self-improvement with a safety rail.</b> Six-plus scorers grade every run; the improver opens PRs against the factory, which merge only if a benchmark shows no drop.</li>
-<li><b>Model choice proven on your own tickets</b>, per stage, by replay benchmarks, not by a vendor's general ranking.</li>
-<li><b>Bounded cost by design:</b> typed handoffs, fresh contexts, failing-evidence-only retries, and a per-ticket budget.</li>
-<li><b>A red team that attacks the running system</b>, not just the diff, and files a Critical bug on a break-in.</li>
-<li><b>Pattern conformance:</b> agents follow the repo's own conventions unless a break has a measured payoff.</li>
-<li><b>Token-efficient repo memory:</b> the TOON index and checkpoints mean agents look things up instead of re-reading the repo.</li>
-</ol>
-</section>
-
-<section>
-<span class="label">05 · GAPS, AND A BETTER VERSION OF EACH</span>
-<h2>Sixteen gaps</h2>
-<p style="color:var(--muted)">For each: what they do, what we would build, and why ours is better. <span class="adopted">Adopted</span> marks the nine now in the plan as Round 6. <span class="prio p1">P1</span> = needed to rival them; <span class="prio">P2</span> = strong differentiator; <span class="prio">P3</span> = enterprise track.</p>
-
-<div class="card phase gap"><span class="label">G1 · ANY AGENT AT ANY STATION <span class="prio p1">P1</span></span><h3>Agent-agnostic stations with best-of-N</h3>
-<p class="them">Agentastic runs 56 coding agents; Factory routes across 10+ model families.</p>
-<p class="us">We extend the harness interface so a station names a <b>worker</b> (Agent SDK, Claude Code, Codex, Gemini CLI, any CLI) and a model. <b>Better:</b> for risky or large tickets, Dev runs as <b>best-of-N</b>: two or three different agents implement in parallel worktrees, the four verifiers and the scorers grade each, and the Lead submits the winner with the losers' diffs attached as evidence. The benchmark suite decides which agent becomes each station's default.</p></div>
-
-<div class="card phase gap"><span class="label">G2 · GOALS, NOT ONLY TICKETS <span class="prio p1">P1</span><span class="adopted">Adopted · R6.1</span></span><h3>Charter managers that file tickets into the line</h3>
-<p class="them">Agentastic's Manager Agents chase a metric for weeks; Factory's Triage owns standing goals.</p>
-<p class="us">A <b>charter manager</b> holds a goal with machine-checkable objectives (a test, a Sentry query, a metric threshold), a heartbeat and a wiki. <b>Better:</b> it never edits code itself; it files tickets into our blueprint, so every change it causes still passes the gates, budget and scorers, and its objectives appear on the Dashboard with the tickets that moved them. Charters start at trust L0, so a person approves its first plans.</p></div>
-
-<div class="card phase gap"><span class="label">G3 · MISSIONS FOR BIG WORK <span class="prio p1">P1</span><span class="adopted">Adopted · R6.2</span></span><h3>Decompose instead of reject</h3>
-<p class="them">Factory Missions plan 1–500 features with milestones and validate each with QA.</p>
-<p class="us">When TPM sizes a ticket as too big, the Lead proposes a <b>mission</b>: a dependency graph of child tickets and milestones, approved once at <code>/approve-mission</code>. <b>Better:</b> each child runs the normal blueprint, milestones close only when their acceptance scenarios pass end to end, and the learned clarification profile means children ask far fewer questions than the parent.</p></div>
-
-<div class="card phase gap"><span class="label">G4 · REACH WHERE WORK STARTS <span class="prio p1">P1</span></span><h3>Intake from Jira, Linear, GitHub Issues, Sentry, Slack and schedules</h3>
-<p class="them">Both take work from issue trackers, alerts, chat and cron.</p>
-<p class="us">An intake adapter per source behind one interface, all landing in <code>intake</code>. <b>Better:</b> every source gets the same declared path, and alert-born tickets (Sentry, PagerDuty) start with the stack trace and a reproduction attempt attached before PM sees them.</p></div>
-
-<div class="card phase gap"><span class="label">G5 · ANSWER GATES ANYWHERE <span class="prio p1">P1</span></span><h3>Approvals from Slack and phone</h3>
-<p class="them">Agentastic's iPhone Companion answers approvals over an end-to-end-encrypted link.</p>
-<p class="us">Every amber gate becomes an actionable message: Slack buttons for <code>/approve</code>, answer and veto, and a small mobile web app (PWA) for the gate queue. <b>Better:</b> the questions stay sealed and neutral, gates carry the Lead's one-screen summary, and answering from anywhere still records who approved what in the run.</p></div>
-
-<div class="card phase gap"><span class="label">G6 · A REVIEW JURY <span class="prio p1">P1</span></span><h3>Several AI reviewers, findings validated before a person sees them</h3>
-<p class="them">Agentastic runs Claude, Codex, CodeRabbit and Greptile in parallel; Factory validates security findings with a multi-model jury.</p>
-<p class="us">Add a review station before the human gate: two or three reviewers from different vendors read the diff, and a jury agent keeps only findings that at least two agree on or that a test reproduces. <b>Better:</b> the human reviewer gets a short, validated list with severities, and every accepted or rejected finding trains the Human Feedback scorer.</p></div>
-
-<div class="card phase gap"><span class="label">G7 · CLOUD AND REMOTE RUNNERS <span class="prio p1">P1</span></span><h3>Keep working while the Mac sleeps</h3>
-<p class="them">Agentastic supports SSH hosts and 12 cloud sandboxes; Factory has persistent Droid Computers.</p>
-<p class="us">The runner interface gains SSH and cloud sandbox backends (Modal, E2B or Daytona first), with keys in the Keychain. <b>Better:</b> the same container image and network allowlist run everywhere, so the security boundary doesn't change when compute moves; environments are snapshotted per repo so tickets start warm.</p></div>
-
-<div class="card phase gap"><span class="label">G8 · PAST THE MERGE <span class="prio">P2</span><span class="adopted">Adopted · R6.3</span></span><h3>Rollout, rollback and incidents inside the blueprint</h3>
-<p class="them">Factory ships Rollouts, <code>/incident</code> postmortems and auto-resolved incidents.</p>
-<p class="us">New declared states after <code>review</code>: <code>deploy → canary → released</code>, with automatic rollback when the monitor's error budget breaks. An incident opens a ticket with logs attached, runs a hot-fix lane (smaller budget, review gate kept) and writes a postmortem artifact. <b>Better:</b> rollbacks and incidents feed the revert-rate and MTTR metrics and the retro, so the factory learns from production, not only from review.</p></div>
-
-<div class="card phase gap"><span class="label">G9 · READINESS SCORE AND AUTO-FIX <span class="prio">P2</span></span><h3>Extend /agent-ready from an index to a readiness level</h3>
-<p class="them">Factory scores repos on five levels and fixes gaps with <code>/readiness-fix</code>.</p>
-<p class="us"><code>/agent-ready</code> adds a readiness report (tests, types, lint, CI, AGENTS.md, scriptable app start, secret scanning, observability) with a level from 1 to 5 and a fix ticket per failing criterion, filed into the normal line. <b>Better:</b> readiness gates autonomy: trust L2 and clarification C2 require readiness level 4, so autonomy can't outrun the repo's safety net.</p></div>
-
-<div class="card phase gap"><span class="label">G10 · HIDDEN ACCEPTANCE TESTS <span class="prio">P2</span><span class="adopted">Adopted · R6.4</span></span><h3>Sealed scenarios Dev never sees</h3>
-<p class="them">Agentastic writes about "dark factories" that verify with scenarios agents never see; neither product ships it.</p>
-<p class="us">QA writes acceptance scenarios from the approved spec and seals them like the clarification predictions; Dev works only from the spec, and the sealed scenarios run at verify. <b>Better:</b> it stops agents from tailoring code to visible tests, and the pass rate on sealed scenarios becomes the strongest signal for raising a repo's trust level.</p></div>
-
-<div class="card phase gap"><span class="label">G11 · COMMENTABLE ARTIFACTS <span class="prio">P2</span><span class="adopted">Adopted · R6.5</span></span><h3>Plans and reports people can mark up</h3>
-<p class="them">Agentastic versions every artifact and sends comments back to the agent.</p>
-<p class="us">spec.md, plan.json (rendered), the Lead report and postmortems become versioned artifacts in the console; a comment on a line becomes feedback to the owning agent at its next turn. <b>Better:</b> comments are typed (question, change, blocker) and the Verbosity and Human Feedback scorers learn from them.</p></div>
-
-<div class="card phase gap"><span class="label">G12 · AUTOMATION RECIPES <span class="prio">P2</span><span class="adopted">Adopted · R6.6</span></span><h3>A catalogue of scheduled chores on a dedicated lane</h3>
-<p class="them">Factory ships 12 cron recipes (lint autofix, dependency and secret scans, docs sync, API contract drift…).</p>
-<p class="us">A <code>chore</code> lane in the blueprint with a smaller budget, no clarification, and the PR gate kept; recipes are files in <code>automations/</code>. <b>Better:</b> chores obey the patterns file and the scorers, and the improver retires recipes whose PRs keep getting closed.</p></div>
-
-<div class="card phase gap"><span class="label">G13 · HOOKS AND POLICY <span class="prio">P2</span><span class="adopted">Adopted · R6.7</span></span><h3>Deterministic rules at every lifecycle event</h3>
-<p class="them">Factory runs hooks at org, project and user level.</p>
-<p class="us">Hooks on state transitions and tool calls (format on write, block a command, inject context), declared in <code>factory.yaml</code> and checked by the Stage Compliance scorer. <b>Better:</b> hooks are tied to blueprint states, not just tool calls, so policy like "no migrations without a TPM note" is enforced where it belongs.</p></div>
-
-<div class="card phase gap"><span class="label">G14 · OUTCOME METRICS <span class="prio">P2</span><span class="adopted">Adopted · R6.8</span></span><h3>Add autonomy ratio, code shelf life and MTTR</h3>
-<p class="them">Factory measures cycle time to production, autonomy ratio, MTTR, code shelf life and cost per merged PR.</p>
-<p class="us">We already track cost per merged PR, revert rate, human touches and cycle time. Add <b>autonomy ratio</b> (merged with no human edits besides gates), <b>code shelf life</b> and <b>MTTR</b> once G8 lands. <b>Better:</b> every metric breaks down per stage, model and agent, and feeds the benchmark gate.</p></div>
-
-<div class="card phase gap"><span class="label">G15 · CI-NATIVE MODE <span class="prio">P2</span><span class="adopted">Adopted · R6.9</span></span><h3>Headless runs and PR comment commands</h3>
-<p class="them">Factory runs <code>droid exec</code> in GitHub Actions and answers <code>@droid</code> in PR threads.</p>
-<p class="us"><code>factory exec</code> runs any station headless in CI, and <code>@factory fix this</code> on a review comment sends the finding back through implement → verify. <b>Better:</b> CI runs still record transcripts and costs to the same run store and appear on the Dashboard.</p></div>
-
-<div class="card phase gap"><span class="label">G16 · GOVERNANCE <span class="prio">P3</span></span><h3>The enterprise track</h3>
-<p class="them">Factory sells SSO/SAML/SCIM, audit logs, zero data retention, admin controls and on-prem or air-gapped deployment.</p>
-<p class="us">After the POC: a hosted control plane, SSO and SCIM, an append-only audit log of every gate and transition (we already record runs), org policy for models, autonomy and network, and a self-hosted option. <b>Better:</b> our audit log is the blueprint itself, so auditors read decisions in order, with who approved each gate.</p></div>
-</section>
-
-<section>
-<span class="label">06 · IDEAS NEITHER HAS</span>
-<h2>Where we can leap ahead</h2>
-<div class="cols">
-<div class="card"><h3>A factory that hires</h3><p>Benchmarks pick the agent and model per station automatically from your own history, and re-run monthly. When a new agent appears, a "trial shift" replays 10 past tickets before it gets a station.</p></div>
-<div class="card"><h3>Trust you can read</h3><p>One page per person × repo showing the trust level, clarification level, readiness level and the evidence for each, with the next step to earn more autonomy.</p></div>
-<div class="card"><h3>Cost forecasting before /approve</h3><p>TPM estimates the ticket's expected tokens and time from similar past runs, shown on the spec, so approving also means accepting a forecast.</p></div>
-<div class="card"><h3>Sealed everything</h3><p>Sealed predictions (clarification) and sealed scenarios (verification) together make the factory's confidence measurable, not self-reported.</p></div>
-</div>
-</section>
-
-<section>
-<span class="label">07 · ROADMAP</span>
-<h2>What is adopted, and what is still proposed</h2>
-<div class="cols">
-<div class="card phase"><span class="label">STILL PROPOSED · NOT IN THE PLAN (~2 weeks if added)</span>
-<ul>
-<li>G1 worker interface + Codex as a second Dev; best-of-2 on large tickets.</li>
-<li>G4 Linear and GitHub Issues intake beside Jira.</li>
-<li>G5 Slack gate buttons.</li>
-<li>G6 two-reviewer jury before the human gate.</li>
-<li>G7 one cloud runner (E2B or Modal) so demos survive a closed laptop.</li>
-<li>G9 readiness report on the pilot repo.</li>
-</ul>
-<div class="callout warn"><b>Demo moment if adopted:</b> best-of-2 Devs on one ticket, the jury picks the better diff, a person approves from Slack on a phone while the laptop is closed.</div></div>
-<div class="card phase"><span class="label">TRACK A · LIFECYCLE · ADOPTED INTO THE POC</span>
-<ul>
-<li>Phase 8: G10 sealed acceptance scenarios, G13 hooks</li>
-<li>Phase 9: G3 missions, G2 charter managers</li>
-<li>Phase 10: G8 deploy, canary, rollback and incidents; G14 outcome metrics</li>
-<li>Phase 11: G12 recipes, G11 artifacts, G15 CI-native mode</li>
-</ul>
-<div class="callout ok"><b>In the plan as Round 6</b> (<a href="software-factory-plan.html#r6">software-factory-plan.html</a>), about 4 weeks added, with Phase 6 demo prep moved to the end.</div></div>
-<div class="card phase"><span class="label">TRACK B · ENTERPRISE · AFTER THE POC</span>
-<ul>
-<li>G16 hosted control plane, SSO/SCIM, audit log</li>
-<li>Org policy: models, autonomy, network</li>
-<li>Self-hosted and data residency options</li>
-<li>GitLab, Bitbucket and Azure DevOps adapters</li>
-<li>Mobile app (native) after the PWA proves the gate flow</li>
-</ul></div>
-</div>
-</section>
-
-<section>
-<span class="label">08 · SOURCES</span>
-<h2>Pages read on 2026-12-09</h2>
+<span class="label">Sources</span>
+<h2>Pages read on 22 December 2026</h2>
 <ul class="src">
-<li>Agentastic: <a href="https://www.agentastic.dev/">home</a>, <a href="https://www.agentastic.dev/ai-software-factory">AI software factory</a>, <a href="https://www.agentastic.dev/docs/features/manager-agents">Manager Agents</a>, <a href="https://www.agentastic.dev/docs/features/code-review">Code Review</a>, <a href="https://www.agentastic.dev/docs/features/companion">Companion for iPhone</a>, <a href="https://www.agentastic.dev/docs/guides/cloud-agents">Cloud Agents</a>, <a href="https://www.agentastic.dev/docs/features/artifacts">Artifacts</a>, <a href="https://www.agentastic.dev/docs/features/skills">Skills</a>, <a href="https://www.agentastic.dev/blog/dark-software-factory">Dark software factory</a></li>
-<li>Factory: <a href="https://factory.com/product/software-factory">Software Factory</a>, <a href="https://factory.com/enterprise">Enterprise</a>, <a href="https://factory.com/pricing">Pricing</a>, <a href="https://docs.factory.com/docs/missions/overview">Missions</a>, <a href="https://docs.factory.com/docs/droid-computers/overview">Droid Computers</a>, <a href="https://docs.factory.com/automations/security-review">Security Review</a>, <a href="https://docs.factory.com/automations/code-review-ci">Code Review</a>, <a href="https://docs.factory.com/automations/wiki/auto-refresh">AutoWiki</a>, <a href="https://docs.factory.com/docs/harness/hooks">Hooks</a>, <a href="https://docs.factory.com/docs/agent-readiness/overview">Agent Readiness</a></li>
-<li>Competitor claims (customer results, agent counts, compliance) are quoted from their own pages and were not independently verified. Some Agentastic docs pages (Kanban, usage and cost, scheduled agents) returned 404 at the guessed URLs; those features are listed from its documentation navigation and home page only.</li>
+<li><b>Agentastic:</b> <a href="https://www.agentastic.dev/">home</a>, <a href="https://www.agentastic.dev/ai-software-factory">AI software factory</a>, <a href="https://www.agentastic.dev/whats-new">what’s new</a>, <a href="https://www.agentastic.dev/docs/features/manager-agents">Manager Agents</a>, <a href="https://www.agentastic.dev/docs/features/code-review">code review</a>, <a href="https://www.agentastic.dev/docs/features/companion">Companion</a>, <a href="https://www.agentastic.dev/docs/guides/cloud-agents">cloud agents</a>, <a href="https://www.agentastic.dev/docs/features/agentastic-cloud">Agentastic Cloud</a>, <a href="https://www.agentastic.dev/docs/features/artifacts">artifacts</a>, <a href="https://www.agentastic.dev/docs/features/usage">usage</a>, <a href="https://www.agentastic.dev/docs/features/scheduled-tasks">scheduled tasks</a>, <a href="https://www.agentastic.dev/docs/features/browser">browser</a>, <a href="https://www.agentastic.dev/docs/features/issue-tracking">issue tracking</a></li>
+<li><b>Factory:</b> <a href="https://factory.com/product/software-factory">software factory</a>, <a href="https://factory.com/enterprise">enterprise</a>, <a href="https://factory.com/pricing">pricing</a>, <a href="https://docs.factory.com/workstreams/overview.md">workstreams</a>, <a href="https://docs.factory.com/automations/security-review.md">security review</a>, <a href="https://docs.factory.com/automations/code-review-ci.md">code review</a>, <a href="https://docs.factory.com/automations/automated-qa.md">QA</a>, <a href="https://docs.factory.com/automations/incident-response.md">incident response</a>, <a href="https://docs.factory.com/agent-readiness/overview.md">readiness</a>, <a href="https://docs.factory.com/harness/hooks.md">hooks</a>, <a href="https://docs.factory.com/enterprise/identity-and-access.md">identity and access</a>, <a href="https://docs.factory.com/changelog/release-notes.md">release notes</a></li>
 </ul>
+<p>Customer results and benchmark figures on their pages are their own claims. Two rows of the last version, on following a repo’s own patterns and on the compact repo index, are left out because the rivals were not checked for them again.</p>
 </section>
 
 </main>

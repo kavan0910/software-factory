@@ -69,7 +69,7 @@ function Canary() {
     <div className="hw-card hw-canary">
       <p className="hw-status"><span>On a canary</span><b><Check />Released</b></p>
       <div className="hw-plot">
-        <p>Error budget 1%</p>
+        <p>Error budget 2%</p>
         <svg viewBox="0 0 400 120" preserveAspectRatio="none" aria-hidden="true">
           <path d="M0 96 C30 90 44 74 70 78 S112 102 140 92 S186 58 214 66 S262 98 292 90 S346 78 400 84" />
         </svg>

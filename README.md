@@ -2,7 +2,7 @@
 
 A ticket-to-pull-request factory. Tickets go in, specialist agents work along a declared blueprint, and reviewed pull requests come out. People own every gate: the creator approves the spec, and a reviewer merges the PR. The factory learns from every run.
 
-> **Status:** the design is complete and the engine is built through Phase 11 (see [`factory/README.md`](factory/README.md)). Real model calls are off by default and the demo uses scripted agent output, so treat it as a working proof of concept, not a production service.
+> **Status:** every planned phase and the Security Lab are built (see [`factory/README.md`](factory/README.md)). Real model calls are off by default and the demo uses scripted agent output, so treat it as a working proof of concept, not a production service.
 
 ## How it works
 
@@ -16,6 +16,7 @@ ticket ─▶ clarify ─▶ spec ─▶ plan ─▶ implement ─▶ verify ─
 - **People at the gates.** Specs and plans need a person's approval (trust levels L0 to L2 decide how much). A person always merges the PR.
 - **Sandboxed agents.** Agents return typed JSON. The orchestrator applies it. Every command runs in a per-ticket Docker container that can reach only allowlisted hosts, with no credentials inside.
 - **Verification the Dev can't game.** QA writes sealed acceptance scenarios before the Dev's first call. The Dev learns only which criterion failed, never the scenario.
+- **Changes are attacked before review.** The routes a change can reach are attacked on a throwaway copy, beside main. A serious flaw the change brought in, proven by the attack, stops it. Source review, drills and project roles are in [`factory/security/`](factory/security/README.md).
 - **It improves.** Eight scorers grade every run, the Lead's retro produces lessons, and the improver opens PRs against this repo, gated by benchmarks.
 - **Past the merge.** A release lane runs a canary on staging, rolls back on failure, and files a hot-fix with the failing requests.
 
@@ -74,7 +75,7 @@ Admins create accounts directly or hand out one-time **invite codes** (5 minutes
 |---|---|
 | `docs/SETUP.md` | **Start here:** set up and run the factory on a new machine, day-to-day use, optional lanes, moving it between machines. |
 | `docs/software-factory-plan.html` | The POC plan (Rounds 1–6, 12 phases, decision log). Open it in a browser. |
-| `docs/software-factory-competitive.html` | Competitive review and the gaps adopted into Round 6. |
+| `docs/software-factory-competitive.html` | Comparison with Agentastic and Factory (22 December 2026), and the gaps that are left. |
 | `docs/software-factory-grill.html` | The original grilling session that shaped the plan. |
 | `docs/history/` | Earlier versions of the plan and the competitive review. |
 | `video/` | The demo film (Remotion). Rendered cuts are in `video/out/`. |
