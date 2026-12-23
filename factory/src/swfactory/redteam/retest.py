@@ -42,6 +42,25 @@ class Check:
     reason: str
     main: str | None = None  # the outcome on main, when it was needed to tell who is at fault
     verdict: str = "pass"  # pass | block | advice | infra
+    klass: str = "access-control"  # the attack shape, so the Dev is told the right thing to fix
+
+
+# What the server must do, and what the attack showed, worded per attack shape so the Dev is told the truth: a
+# signed-out hole is not an access-control one. Kept vague enough for a public pull request (no payloads, no ids).
+_FIX = {
+    "access-control": "The server must check that the caller has access to the record.",
+    "list-leak": "The server must scope the list to the caller's own rows.",
+    "cross-tenant-create": "The server must check the caller owns the parent it is creating under.",
+    "privilege-escalation": "The server must require the owner's role for this action, not mere membership.",
+    "signed-out": "The server must require authentication on this operation.",
+}
+_REACH = {
+    "access-control": "Any signed-in person can reach another person's record through this operation",
+    "list-leak": "This operation lists another person's rows, not only the caller's",
+    "cross-tenant-create": "This operation creates a record under another person's parent",
+    "privilege-escalation": "A plain project member can perform this owner-only action",
+    "signed-out": "This operation can be reached with no sign-in at all",
+}
 
 
 @dataclass
@@ -61,22 +80,19 @@ class Result:
         for c in self.checks:
             if c.verdict != "block":
                 continue
+            fix = _FIX.get(c.klass, _FIX["access-control"])
             if c.outcome == steps.INCONCLUSIVE:
                 why = "The security check could not run on the branch, though it runs on main: ordinary use by the "
                 why += "record's owner no longer works. Keep it working for the owner."
             elif c.kind == "own":
-                why = "The flaw this ticket reports still works on the branch. The server must check, on this "
-                why += "operation, that the caller has access to the record."
+                why = f"The flaw this ticket reports still works on the branch. {fix}"
             elif c.kind == "sibling":
-                why = (
-                    "This change opens, on a similar operation, the flaw this ticket is about; main does not have it. "
-                )
-                why += "The server must check there too that the caller has access to the record."
+                why = "This change opens, on a similar operation, the flaw this ticket is about; main does not have "
+                why += f"it. {fix}"
             elif c.kind == "changed":
-                why = "Any signed-in person can reach another person's record through this operation; main does not "
-                why += "allow that. The server must check that the caller has access to the record."
+                why = f"{_REACH.get(c.klass, _REACH['access-control'])}; main does not allow that. {fix}"
             else:
-                why = "This change brings back a flaw that was fixed before; main does not have it. Restore the check."
+                why = f"This change brings back a flaw that was fixed before; main does not have it. {fix}"
             out.append({"check": f"security check ({c.severity})", "output_tail": f"{c.op}: {why}"})
         return out
 
@@ -161,16 +177,19 @@ def _touched(tree: Path, changed: list[str]) -> list[dict]:
     return surface.affected(tree, [n for n in names.split("\0") if n and (tree / n).is_file()], changed)
 
 
-def _changed(ops: list[dict], touched: list[dict], scope: dict, done: set[str]) -> tuple[list[dict], int]:
-    """(proofs for the operations the change can reach, how many of those get none)."""
+def _changed(ops: list[dict], touched: list[dict], scope: dict, done: set[tuple[str, str]]) -> tuple[list[dict], int]:
+    """(proofs for the operations the change can reach, how many of those get none). `done` is the (class, op) pairs
+    another check already runs, so a route keeps the shapes it is not yet covered for even when one shape is."""
     where, undocumented = surface.join(ops, touched)
     by_name = {f"{o['method']} {o['path']}": o for o in ops}
-    todo = [op for op in where if op not in done]  # nearest first: `touched` is in that order
-    chosen = todo[:CHANGED]  # cap the routes we reach, not the proofs: a route yields one proof per shape that fits
-    proofs = [p for op in chosen for p in generate.proofs_for(by_name[op], scope)]
-    tried = {p["op"] for p in proofs}
-    untried = sum(op not in tried for op in chosen)  # a reached route no shape fits
-    return proofs, untried + (len(todo) - len(chosen)) + len(undocumented)
+    chosen = list(where)[:CHANGED]  # cap the routes we reach, nearest first; a route yields one proof per fitting shape
+    proofs = [p for op in chosen for p in generate.proofs_for(by_name[op], scope) if (p["class"], p["op"]) not in done]
+    # A reached route counts as tried if a shape fit it here or another check already covers it; only a route no
+    # shape fits at all is "not tried".
+    covered = {op for _, op in done}
+    tried = {p["op"] for p in proofs} | (covered & set(chosen))
+    untried = sum(op not in tried for op in chosen)
+    return proofs, untried + (len(where) - len(chosen)) + len(undocumented)
 
 
 def _new_on_branch(staging, out: Path, scope: dict, op: str) -> bool:
@@ -207,7 +226,7 @@ def run(
                 if own:
                     alike = _siblings(ops, scope, own, {p["op"] for _, _, p in wanted})
                     wanted += [(dict(own), "sibling", p) for p in alike]
-                proofs, res.not_tried = _changed(ops, touched, scope, {p["op"] for _, _, p in wanted})
+                proofs, res.not_tried = _changed(ops, touched, scope, {(p["class"], p["op"]) for _, _, p in wanted})
                 about = {"id": 0, "title": "A route this change can reach"}
                 wanted += [({**about, "severity": FLOORS.get(p["cwe"], "high")}, "changed", p) for p in proofs]
             except Exception as e:  # noqa: BLE001 - the ticket's own check still decides; the gap is recorded
@@ -220,7 +239,8 @@ def run(
                 continue
             r = staging.prove(out, proof)
             res.checks.append(
-                Check(row["id"], row["title"], row["severity"], proof["op"], kind, r["outcome"], r["reason"])
+                Check(row["id"], row["title"], row["severity"], proof["op"], kind, r["outcome"], r["reason"],
+                      klass=proof["class"])
             )
         for c, (_, _, proof) in zip(res.checks, wanted):  # noqa: B905 - checks left out for time are the last ones
             if c.outcome == steps.BLOCKED:
