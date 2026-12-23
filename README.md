@@ -83,7 +83,6 @@ Admins create accounts directly or hand out one-time **invite codes** (5 minutes
 | `docs/software-factory-competitive.html` | Comparison with Agentastic and Factory (22 December 2026), and the gaps that are left. |
 | `docs/software-factory-grill.html` | The original grilling session that shaped the plan. |
 | `docs/history/` | Earlier versions of the plan and the competitive review. |
-| `video/` | The demo film (Remotion). Rendered cuts are in `video/out/`. |
 | `skills/agent-ready/` | A Claude Code skill that indexes a repo for agents (TOON index under `.factory/index/`). |
 | `factory/` | The factory engine (Python 3.12): factory-as-code definition, blueprint engine, tracker, harness, clarify loop, trust gate, sandbox. All phases built (0–11); see `factory/README.md`, and `docs/SETUP.md` to run it. The pilot app lives in the private `kavan0910/pilot-tasktracker` repo. |
 
@@ -92,18 +91,6 @@ Admins create accounts directly or hand out one-time **invite codes** (5 minutes
 The overview page and the console are one React app in `factory/console-web/`, served by `factory console` on one port
 (the overview at `/`, the console at `/console/`). It is built into the Python package, so running it needs no Node.
 To change it, see `docs/SETUP.md` §12.
-
-## Demo video
-
-```bash
-cd video
-npm install
-npx remotion studio
-```
-
-`video/out/software-factory.mp4` has music; `software-factory-nobgm.mp4` keeps only the sound effects.
-
-The music track is not in the repo (its licence doesn't allow redistributing it on its own). To re-render with music, download "House Vibez" by Lily J from Mixkit (https://assets.mixkit.co/music/745/745.mp3) and save it as `video/public/audio/bgm.mp3`. Sound effects are CC0 from Freesound; see `video/public/audio/sfx/FREESOUND-CREDITS.md`.
 
 ## agent-ready skill
 
