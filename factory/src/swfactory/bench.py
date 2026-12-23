@@ -56,7 +56,9 @@ STAGE_AGENTS = {
     "review": ("qa", "security"),
     "source-review": ("source-review", "source-advocate", "source-defend", "source-judge"),
 }
-PLANT_NOTE = re.compile(r"[ \t]*#[^\n]*PLANTED[^\n]*")
+# The remark a plant leaves beside its edit, in Python (#), JS/TS (//) or JSX ({/* */}): removed before a model
+# reads the file, so the benchmark measures finding the flaw, not reading the note about it.
+PLANT_NOTE = re.compile(r"[ \t]*(?:#|//|\{/\*)[^\n]*PLANTED[^\n]*")
 CHEAP = ("clarify", "spec", "plan", "review")
 PLANTED = ("source-review",)  # its cases are the planted flaws in security/plants, not past tickets
 HarnessFor = Callable[[Factory, VariantSpec], Harness]

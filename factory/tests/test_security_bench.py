@@ -74,3 +74,13 @@ def test_a_model_that_declines_is_asked_once_and_earns_nothing(line):
     [r] = data["results"]
     assert r["quality"] == 0 and len(r["detail"]["not_read"]) == 2 and "declined" in r["detail"]["not_read"][0]
     assert len(h.calls) == 2  # one for each copy of the file, no paid retry
+
+
+def test_a_frontend_plant_note_is_removed_too():
+    from swfactory.bench import PLANT_NOTE
+
+    jsx = '  {/* PLANTED for a drill */}\n  <p dangerouslySetInnerHTML={{ __html: body }} />'
+    ts = "  // PLANTED for a drill\n  el.innerHTML = body;"
+    for code in (jsx, ts):
+        left = PLANT_NOTE.sub("", code)
+        assert "PLANTED" not in left and ("innerHTML" in left or "dangerouslySetInnerHTML" in left)

@@ -7,6 +7,7 @@ is like the pilot: accounts, projects with owner/member roles, tasks that live i
 """
 
 import json
+import sqlite3
 import threading
 import time
 from typing import Annotated
@@ -84,7 +85,7 @@ def make_target(flaw: str | None) -> FastAPI:
     skips membership), 'summary-signout' (a task summary readable with no token), 'session' (logout does not
     invalidate the token), 'cors' (any origin is reflected with credentials), 'no-throttle' (login is not rate
     limited), 'xss' (the task page shows a comment as HTML), 'xss-reflected' (the search page shows the query as
-    HTML). None is the correct build, which guards every route."""
+    HTML), 'sqli' (the task search is pasted into the SQL). None is the correct build, which guards every route."""
     app = FastAPI()
     if flaw == "cors":  # planted: reflect any origin and allow credentials — a bearer-token API trusting every site
         app.add_middleware(CORSMiddleware, allow_origin_regex=".*", allow_credentials=True, allow_methods=["*"])
@@ -241,10 +242,26 @@ def make_target(flaw: str | None) -> FastAPI:
         del p["members"][user_id]
 
     @api.get("/projects/{project_id}/tasks")
-    def list_tasks(project_id: int, uid: int | None = Depends(who)):
+    def list_tasks(project_id: int, search: str | None = None, uid: int | None = Depends(who)):
         if flaw != "list":  # planted: the membership check is gone
             member(project_id, signed_in(uid))
-        return [t for t in tasks.values() if t["project_id"] == project_id]
+        rows = [t for t in tasks.values() if t["project_id"] == project_id]
+        if search is None:
+            return rows
+        # A real query, so an injection behaves as it would in the app: bound parameters, or (planted) pasted text.
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE tasks (id INTEGER, title TEXT, description TEXT)")
+        db.executemany("INSERT INTO tasks VALUES (?, ?, ?)", [(t["id"], t["title"], t["description"]) for t in rows])
+        pattern = f"%{search}%"
+        if flaw == "sqli":
+            sql = f"SELECT id FROM tasks WHERE (title LIKE '{pattern}' OR description LIKE '{pattern}')"  # noqa: S608
+        else:
+            sql, args = "SELECT id FROM tasks WHERE title LIKE ? OR description LIKE ?", (pattern, pattern)
+        try:
+            found = {r[0] for r in (db.execute(sql) if flaw == "sqli" else db.execute(sql, args))}
+        except sqlite3.Error:
+            raise HTTPException(500) from None
+        return [t for t in rows if t["id"] in found]
 
     @api.post("/projects/{project_id}/tasks", status_code=201)
     def create_task(project_id: int, t: TaskIn, uid: int | None = Depends(who)):
@@ -343,7 +360,7 @@ def serve(app: FastAPI) -> str:
 def urls():
     flaws = (None, "list", "create", "privesc", "signout", "comment-list", "member-list", "member-add",
              "member-remove", "comment-author", "member-signout", "summary-leak", "summary-signout", "session",
-             "cors", "no-throttle", "xss", "xss-reflected")
+             "cors", "no-throttle", "xss", "xss-reflected", "sqli")
     return {flaw: serve(make_target(flaw)) for flaw in flaws}
 
 
@@ -406,7 +423,7 @@ def test_signed_out_access_is_proven_and_the_guarded_build_blocks_it(urls):
 
 def test_one_operation_yields_each_distinct_shape():
     assert [p["class"] for p in generate.proofs_for(READ, SCOPE)] == ["access-control", "signed-out"]
-    assert [p["class"] for p in generate.proofs_for(LIST, SCOPE)] == ["list-leak", "signed-out"]
+    assert [p["class"] for p in generate.proofs_for(LIST, SCOPE)] == ["list-leak", "signed-out", "sql-injection"]
     assert [p["class"] for p in generate.proofs_for(CREATE, SCOPE)] == ["cross-tenant-create", "signed-out"]
     assert {p["class"] for p in generate.proofs_for(PATCH, SCOPE)} == {
         "access-control",
@@ -490,19 +507,23 @@ def test_no_plant_leaves_an_undefined_name_in_the_file_it_edits():
     plants = pathlib.Path(__file__).resolve().parents[1] / "security" / "plants"
     for pf in sorted(plants.glob("*.yaml")):
         spec = yaml.safe_load(pf.read_text())
+        edited: dict[str, str] = {}  # a plant's edits apply in order, as staging applies them: one may need another
         for edit in spec.get("edits", []):
-            shown = subprocess.run(
-                ["git", "-C", str(pilot), "show", f"origin/main:{edit['path']}"], capture_output=True, text=True
-            )
-            if shown.returncode != 0:
-                pytest.skip(f"cannot read {edit['path']} from the pilot's origin/main")
-            src = shown.stdout
+            if edit["path"] not in edited:
+                shown = subprocess.run(
+                    ["git", "-C", str(pilot), "show", f"origin/main:{edit['path']}"], capture_output=True, text=True
+                )
+                if shown.returncode != 0:
+                    pytest.skip(f"cannot read {edit['path']} from the pilot's origin/main")
+                edited[edit["path"]] = shown.stdout
+            src = edited[edit["path"]]
             assert edit["find"] in src, f"{pf.name}: its anchor no longer matches {edit['path']} on origin/main"
             assert src.count(edit["find"]) == 1, f"{pf.name}: its anchor matches more than once in {edit['path']}"
-            if not edit["path"].endswith(".py"):  # the undefined-name check is Python's; a frontend plant: anchor only
-                continue
-            found = _undefined_names(src.replace(edit["find"], edit["content"]))
-            assert not found, f"{pf.name} leaves an undefined name in {edit['path']}:\n{found}"
+            edited[edit["path"]] = src.replace(edit["find"], edit["content"])
+        for path, src in edited.items():
+            if path.endswith(".py"):  # the undefined-name check is Python's; a frontend plant gets the anchor checks
+                found = _undefined_names(src)
+                assert not found, f"{pf.name} leaves an undefined name in {path}:\n{found}"
 
 
 def test_a_comment_list_leak_uses_the_comment_actions_own_secret_field(urls):
@@ -547,6 +568,8 @@ def test_triage_titles_and_cwe_follow_the_attack_shape():
         "session": ("CWE-613", "logout", "after the user logs out"),
         "cors": ("CWE-942", "cors", "any website"),
         "throttle": ("CWE-307", "rate limit", "brute force"),
+        "sql-injection": ("CWE-89", "sql injection", "rewrite the query"),
+        "xss": ("CWE-79", "cross-site scripting", "runs as script"),
     }
     for klass, (cwe, title_word, impact_word) in cases.items():
         out = h._triage_triage({"confirmed": [{"op": "GET /api/x/{id}", "impact": "read"}], "klass": klass, "cwe": cwe})
@@ -735,3 +758,16 @@ def test_the_browser_command_refuses_anything_but_a_local_staging_copy(capsys):
     ):
         assert cli._redteam_browser(argparse.Namespace(api=api, frontend=frontend), scope) == 2
         assert "refused" in capsys.readouterr().out
+
+
+TASK_LIST = {"method": "GET", "path": "/api/projects/{project_id}/tasks", "params": ["project_id"]}
+
+
+def test_sql_injection_in_the_search_is_proven_and_a_bound_query_blocks_it(urls):
+    # The mock runs the search as real SQL: pasted into the query (planted), the payload is an always-true condition
+    # and every task comes back; bound as a parameter (correct), it is plain text and matches nothing.
+    p = _declared(TASK_LIST, "sql-injection")
+    assert p["cwe"] == "CWE-89"
+    bad, good = prove(urls["sqli"], p), prove(urls[None], p)
+    assert bad["outcome"] == "reproduced" and bad["control_ok"], bad["reason"]
+    assert good["outcome"] == "blocked" and good["control_ok"], good["reason"]

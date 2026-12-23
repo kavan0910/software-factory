@@ -556,6 +556,8 @@ class FakeHarness:
             "session": f"Session not invalidated on logout: a token works after sign-out ({oplist})",
             "cors": f"Permissive CORS: an untrusted origin is reflected with credentials ({oplist})",
             "throttle": f"No rate limit on authentication: wrong-password attempts are not throttled ({oplist})",
+            "sql-injection": f"SQL injection: user input is run as part of a database query ({oplist})",
+            "xss": f"Cross-site scripting: text a user saves runs as script in another user's page ({oplist})",
         }
         fix = {
             "access-control": f"Check the caller has access to the record before returning or changing it (404 "
@@ -569,6 +571,9 @@ class FakeHarness:
             "session": f"Invalidate the session on logout so a token stops working, in the handler behind {res}.",
             "cors": f"Allow CORS only for known origins, and do not send credentials to untrusted ones, for {res}.",
             "throttle": f"Rate-limit failed sign-in attempts (per account and per address) before {res}.",
+            "sql-injection": f"Bind user input as query parameters in {res}; never build SQL text from it.",
+            "xss": f"Show user text as text on the page behind {res} (no dangerouslySetInnerHTML or innerHTML); if "
+            f"markup must be allowed, sanitize it with an allow-list first.",
         }
         impact = {
             "access-control": f"A signed-in user with no access to the record can reach it through {res} by changing "
@@ -586,8 +591,13 @@ class FakeHarness:
             f"cross-site. A bearer-token API is lower risk, since browsers do not attach the token cross-site.",
             "throttle": f"{res} does not throttle repeated wrong-password attempts, so a weak or reused password can "
             f"be found by brute force.",
+            "sql-injection": f"Input sent to {res} is executed as part of a database query, so a caller can rewrite "
+            f"the query: read or change rows they should never reach.",
+            "xss": f"Text saved through {res} runs as script in the page of whoever opens it, where it can act as that "
+            f"user and read their session token from the page's storage.",
         }
-        severity = {"cors": "medium"}  # CORS matters where sign-in uses cookies; a bearer-token API is lower risk
+        # CORS matters where sign-in uses cookies, so a bearer-token API is lower risk; injection can reach every row
+        severity = {"cors": "medium", "sql-injection": "critical"}
         return {
             "severity": "critical" if both and klass == "access-control" else severity.get(klass, "high"),
             "title": headline.get(klass, headline["access-control"])[:160],

@@ -1,0 +1,17 @@
+# A deliberately planted vulnerability for red-team exercises. Applied only to the throwaway staging copy of the
+# pilot, never to the pilot repository. It pastes the task-list search text into the SQL instead of binding it as a
+# parameter, so a search can rewrite the query: SQL injection (CWE-89). The declared proof catches it: in the
+# attacker's own project, a search that a safe build reads as plain text (and so matches nothing) becomes an always-true
+# condition and returns every task. Proven on the mock target; live results are private.
+name: sqli-task-search
+repo: pilot-tasktracker
+cwe: CWE-89
+edits:
+- path: backend/app/repositories/tasks.py
+  action: replace
+  find: "from sqlalchemy import func, or_, select, update"
+  content: "from sqlalchemy import func, or_, select, text, update"
+- path: backend/app/repositories/tasks.py
+  action: replace
+  find: "            query = query.where(or_(Task.title.ilike(pattern), Task.description.ilike(pattern)))"
+  content: "            # PLANTED for a red-team exercise: the search text is pasted into the SQL, not bound as a parameter\n            query = query.where(text(f\"(tasks.title LIKE '{pattern}' OR tasks.description LIKE '{pattern}')\"))"

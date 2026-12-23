@@ -954,9 +954,12 @@ def _redteam_browser(args, scope: dict) -> int:
     with sync_playwright() as p:
         b = p.chromium.launch()
         try:
-            for proof in proofs:
-                r = rb.run_browser_proof(b, args.api, args.frontend, scope, proof)
-                what = {k: proof[k] for k in ("class", "mode", "op", "cwe")}
+            for proof in proofs:  # one broken proof is reported as inconclusive; the others still run
+                what = {k: proof.get(k) for k in ("class", "mode", "op", "cwe")} if isinstance(proof, dict) else {}
+                try:
+                    r = rb.run_browser_proof(b, args.api, args.frontend, scope, proof)
+                except Exception as e:  # noqa: BLE001 - a malformed proof or a browser failure: nothing was learned
+                    r = {"outcome": "inconclusive", "control_ok": False, "reason": f"{type(e).__name__}: {e}"[:300]}
                 results.append({**what, **{k: r[k] for k in ("outcome", "control_ok", "reason")}})
         finally:
             b.close()

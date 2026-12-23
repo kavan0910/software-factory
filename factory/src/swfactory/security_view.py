@@ -202,6 +202,7 @@ TYPES = {
     "CWE-942": "Any website is trusted (CORS)",
     "CWE-307": "No limit on sign-in attempts",
     "CWE-79": "Script runs from user text (XSS)",
+    "CWE-89": "User input run as SQL (injection)",
 }
 
 
