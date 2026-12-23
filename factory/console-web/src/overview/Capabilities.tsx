@@ -1,4 +1,4 @@
-// Every capability on one screen: seven groups as tabs, one group open at a time. All the panels share one grid cell, so the
+// Every capability on one screen: eight groups as tabs, one group open at a time. All the panels share one grid cell, so the
 // section is always as tall as its tallest group: switching never moves the page (or the scroll triggers below it).
 import { useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { LayoutGroup, MotionConfig, motion } from 'motion/react'

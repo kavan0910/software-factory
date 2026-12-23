@@ -280,7 +280,7 @@ export default function Overview({ theme, setTheme }: { theme: Theme; setTheme: 
           <div className="wrap">
             <div className="head rv">
               <Kicker>Capabilities</Kicker>
-              <Split id="cap-title">Twenty-four things the line&nbsp;does</Split>
+              <Split id="cap-title">Thirty-two things the line&nbsp;does</Split>
               <p className="sub">Each one is declared in the repository, recorded in the run store and visible in the console. A mark in <span className="gate-word">orange</span> means a person decides there.</p>
             </div>
             <Capabilities />
@@ -339,7 +339,7 @@ export default function Overview({ theme, setTheme }: { theme: Theme; setTheme: 
               <ol>
                 <li><span className="lvl">L0</span><div><b>Supervised</b><p>Every plan waits for <code>/approve-plan</code>. Where every user and repo starts.</p></div></li>
                 <li><span className="lvl">L1</span><div><b>Spot-check</b><p>Small plans go ahead after a two-hour veto window, once five plans pass unedited.</p></div></li>
-                <li><span className="lvl">L2</span><div><b>Autonomous</b><p>Plans are posted for information. The pull request is still the gate.</p></div></li>
+                <li><span className="lvl">L2</span><div><b>Autonomous</b><p>Plans are posted for information, unless one touches a temporary decision or another risk that needs you. The pull request is still the gate.</p></div></li>
               </ol>
             </div>
           </div>
