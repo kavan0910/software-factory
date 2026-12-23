@@ -44,6 +44,7 @@ from . import dast, generate, probes, steps, surface
 
 PROBES = Path(probes.__file__)
 STEPS = Path(steps.__file__)
+BROWSER = Path(__file__).with_name("browser.py")  # read by the browser container; nothing here imports Playwright
 
 
 @dataclass
@@ -119,6 +120,7 @@ class DockerStaging:
     """The real replica: target and toolbox containers on an internal network (no route out)."""
 
     TOOLBOX = "factory-redteam-toolbox:0.1"
+    BROWSER_IMAGE = "factory-redteam-browser:0.1"
 
     def __init__(self, f: Factory, workspace: Workspace, campaign: str, scope: dict, tree: Path | None = None):
         self.target_path: Path | None = None
@@ -129,6 +131,17 @@ class DockerStaging:
         self.spent, self.workers, self.lock = 0, 1, threading.Lock()
         self.images: dict[str, str] = {}
         self.keys: list[str] = []
+        # The browser proofs' frontend: a `web` container serving the same build's pages, built the first time one runs.
+        self.web = f"rt-{campaign}-web"
+        self.paths: dict[str, Path] = {}  # each build's source, so the frontend is built from the same copy as the API
+        self.live: str | None = None  # the build the app container is running
+        self.web_live: str | None = None  # the build the web container is serving, if it is up
+        self.web_lock = threading.Lock()  # not self.lock: a frontend build takes minutes and must not stall the budget
+
+    @property
+    def browser(self) -> bool:
+        """Browser proofs run here (in their own container), when the scope has any."""
+        return bool(self.scope.get("browser_proofs"))
 
     def _build_target(self, label: str, plants: list[Plant]) -> str:
         repo = self.f.spec.repos[self.scope["repo"]]
@@ -142,6 +155,7 @@ class DockerStaging:
             self.keys.append(key)
         if label == "target":
             self.target_path = path
+        self.paths[label] = path
         for p in plants:
             Workspace.apply(path, p.edits, [], True)  # the plant lives only in this throwaway worktree
         tag = f"factory-redteam-app:{self.c}-{label}"
@@ -182,7 +196,11 @@ class DockerStaging:
         self._build_target("control", [])
 
     def _start(self, label: str) -> None:
+        with self.web_lock:  # nginx finds `app` once, when it starts: a frontend left up would talk to the old one
+            _sh("docker", "rm", "-f", self.web, check=False)
+            self.web_live = None
         _sh("docker", "rm", "-f", self.app, check=False)
+        self.live = label
         _sh(
             "docker",
             "run",
@@ -213,6 +231,117 @@ class DockerStaging:
             time.sleep(1)
         raise RuntimeError(
             f"the staging target did not become healthy: {_sh('docker', 'logs', self.app, check=False).stderr[-800:]}"
+        )
+
+    def _web(self) -> None:
+        """Serve the frontend of the build the app is running, on the internal network as http://frontend:8080, and the
+        browser image that opens it. Built the first time a browser proof needs them; a campaign with none never
+        builds a frontend."""
+        with self.web_lock:
+            label = self.live
+            if label is None:
+                raise RuntimeError("the staging target is not running")
+            if self.web_live == label:
+                return
+            here = self.f.root / "security/staging"
+            if _sh("docker", "image", "inspect", self.BROWSER_IMAGE, check=False).returncode != 0:
+                _sh(
+                    "docker",
+                    "build",
+                    "-q",
+                    "-t",
+                    self.BROWSER_IMAGE,
+                    "-f",
+                    str(here / "Dockerfile.browser"),
+                    str(here),
+                    timeout=1800,
+                )
+            key = f"web-{label}"
+            if key not in self.images:
+                frontend = self.paths[label] / (self.scope.get("browser") or {}).get("frontend_dir", "frontend")
+                tag = f"factory-redteam-web:{self.c}-{label}"
+                _sh("docker", "build", "-q", "-t", tag, "-f", str(here / "Dockerfile.web"), str(frontend), timeout=1800)
+                self.images[key] = tag
+            _sh("docker", "rm", "-f", self.web, check=False)
+            _sh(
+                "docker",
+                "run",
+                "-d",
+                "--name",
+                self.web,
+                "--network",
+                self.net,
+                "--network-alias",
+                "frontend",  # not "web": Chromium's HSTS preload list would send http://web to https
+                "--read-only",
+                "--tmpfs",
+                "/tmp",
+                "--cap-drop",
+                "ALL",
+                "--security-opt",
+                "no-new-privileges",
+                "--memory",
+                "256m",
+                "--cpus",
+                "0.5",
+                self.images[key],
+            )
+            for _ in range(30):
+                up = _sh(
+                    "docker", "exec", self.web, "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/", check=False
+                )
+                if up.returncode == 0:
+                    self.web_live = label
+                    return
+                time.sleep(1)
+            raise RuntimeError(
+                f"the staging frontend did not start: {_sh('docker', 'logs', self.web, check=False).stderr[-500:]}"
+            )
+
+    def _browser(self, out: Path, name: str, run: str) -> subprocess.CompletedProcess:
+        """Run one browser proof in headless Chromium, in its own container on the internal network: it reaches only
+        the staging API and frontend, and the proof aborts any request to anything else."""
+        self._web()
+        return _sh(
+            "docker",
+            "run",
+            "--rm",
+            "--network",
+            self.net,
+            "--read-only",
+            "--tmpfs",
+            "/tmp",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--memory",
+            "1g",
+            "--cpus",
+            "1",
+            "-v",
+            f"{BROWSER}:/rt/browser.py:ro",
+            "-v",
+            f"{PROBES}:/rt/probes.py:ro",
+            "-v",
+            f"{STEPS}:/rt/steps.py:ro",
+            "-v",
+            f"{out}:/out",
+            self.BROWSER_IMAGE,
+            "python",
+            "/rt/browser.py",
+            "--api",
+            "http://app:8000",
+            "--frontend",
+            "http://frontend:8080",
+            "--scope",
+            f"/out/{name}.scope.json",
+            "--proof",
+            f"/out/{name}.json",
+            "--out",
+            f"/out/{name}.{run}.json",
+            timeout=600,
+            check=False,
         )
 
     def _toolbox(self, out: Path, *cmd: str) -> subprocess.CompletedProcess:
@@ -296,19 +425,25 @@ class DockerStaging:
         run = "control" if control else ("fresh" if fresh else "first")
         (out / f"{name}.json").write_text(json.dumps(proof, indent=2))
         (out / f"{name}.scope.json").write_text(json.dumps(budget, indent=2))
-        p = self._toolbox(
-            out,
-            "python",
-            "/rt/steps.py",
-            "--base",
-            "http://app:8000",
-            "--scope",
-            f"/out/{name}.scope.json",
-            "--proof",
-            f"/out/{name}.json",
-            "--out",
-            f"/out/{name}.{run}.json",
-        )
+        if proof.get("view"):  # a browser proof (cross-site scripting): it needs the frontend and a real browser
+            try:
+                p = self._browser(out, name, run)
+            except Exception as e:  # noqa: BLE001 - no frontend, no answer: inconclusive, and the campaign goes on
+                return {"outcome": steps.INCONCLUSIVE, "reason": f"{type(e).__name__}: {e}"[-500:], "control_ok": False}
+        else:
+            p = self._toolbox(
+                out,
+                "python",
+                "/rt/steps.py",
+                "--base",
+                "http://app:8000",
+                "--scope",
+                f"/out/{name}.scope.json",
+                "--proof",
+                f"/out/{name}.json",
+                "--out",
+                f"/out/{name}.{run}.json",
+            )
         result = out / f"{name}.{run}.json"
         if p.returncode != 0 or not result.exists():
             return {"outcome": steps.INCONCLUSIVE, "reason": (p.stderr or p.stdout)[-500:], "control_ok": False}
@@ -318,6 +453,7 @@ class DockerStaging:
         return res
 
     def teardown(self) -> None:
+        _sh("docker", "rm", "-f", self.web, check=False)
         _sh("docker", "rm", "-f", self.app, check=False)
         _sh("docker", "network", "rm", self.net, check=False)
         for tag in self.images.values():
@@ -332,10 +468,19 @@ class DockerStaging:
 
 class LocalStaging:
     """A replica given as URLs (tests, or a dev server you started yourself): `target` and an optional
-    `control`. `on_prepare(plants)` lets the caller build them. Probes run in this process."""
+    `control`. `on_prepare(plants)` lets the caller build them. Probes run in this process. With `frontend` (and
+    `control_frontend`, the control's pages) it also runs the browser proofs, in this process's Playwright."""
 
-    def __init__(self, target: str, control: str | None = None, on_prepare=None):
+    def __init__(
+        self,
+        target: str,
+        control: str | None = None,
+        on_prepare=None,
+        frontend: str | None = None,
+        control_frontend: str | None = None,
+    ):
         self.target, self.control_url, self.on_prepare = target, control, on_prepare
+        self.frontend, self.control_frontend = frontend, control_frontend
         self.scope: dict = {}
         self.spent, self.workers, self.lock = 0, 1, threading.Lock()
         self.tree: Path | None = None  # its source, when the caller has it
@@ -385,14 +530,54 @@ class LocalStaging:
         budget = _remaining(steps.scope_for_proof(self.scope, proof), self.spent, self.workers)
         if budget is None:
             return dict(SPENT)
-        with httpx.Client(base_url=url, timeout=10) as c:
-            res = steps.run_proof(probes.Guard(c, budget), budget, proof)
+        if proof.get("view"):
+            site = self.control_frontend if control else self.frontend
+            if site is None:
+                return {"outcome": steps.INCONCLUSIVE, "reason": "no frontend to open the page on", "control_ok": False}
+            res = _in_browser(url, site, budget, proof)
+        else:
+            with httpx.Client(base_url=url, timeout=10) as c:
+                res = steps.run_proof(probes.Guard(c, budget), budget, proof)
         with self.lock:
             self.spent += res.get("requests", 0)
         return res
 
+    @property
+    def browser(self) -> bool:
+        return self.frontend is not None
+
     def teardown(self) -> None:
         pass
+
+
+def _in_browser(api: str, frontend: str, scope: dict, proof: dict) -> dict:
+    """One browser proof in a Playwright of its own, on a thread of its own: Playwright's sync API refuses to start
+    inside a running event loop (the console's), or beside another sync Playwright on the same thread."""
+    from . import browser as rb
+
+    box: dict = {}
+
+    def go() -> None:
+        try:
+            from playwright.sync_api import sync_playwright
+
+            with sync_playwright() as p:
+                b = p.chromium.launch()
+                try:
+                    box["res"] = rb.run_browser_proof(b, api, frontend, scope, proof)
+                finally:
+                    b.close()
+        except Exception as e:  # noqa: BLE001 - no Playwright, or the proof itself is wrong: nothing was learned
+            box["res"] = {
+                "outcome": steps.INCONCLUSIVE,
+                "reason": f"{type(e).__name__}: {e}"[:300],
+                "control_ok": False,
+            }
+
+    t = threading.Thread(target=go, daemon=True)
+    t.start()
+    t.join()
+    return box["res"]
 
 
 # ---------------------------------------------------------------------------------------------------- the campaign
@@ -446,7 +631,14 @@ def run_campaign(
         known = {f"{o['method']} {o['path']}": o for o in ops}
         # Every in-scope operation that has an attack shape is probed, even if recon or the agent left it out, so a
         # provable route (a members list, a declared proof) is never skipped for want of a hypothesis.
-        provable = [op for op in known if generate.proofs_for(known[op], scope)]
+        # Browser proofs (cross-site scripting) need a frontend and a browser; a staging without them says so as a gap.
+        in_browser = bool(getattr(staging, "browser", False))
+
+        def shapes(op: str) -> list[dict]:
+            extra = generate.browser_proofs_for(known[op], scope) if in_browser else []
+            return generate.proofs_for(known[op], scope) + extra
+
+        provable = [op for op in known if shapes(op)]
         # What the source findings point at is attacked first, whether or not an agent chose it.
         wanted = list(dict.fromkeys([*hints, *chosen, *provable]))
         plan = [op for op in wanted if op in known and op.split()[0] in scope["allowed_methods"]]
@@ -460,7 +652,7 @@ def run_campaign(
         # escalation, signed-out), each its own proof and its own finding.
         shaped: dict[str, list[dict]] = {}
         for op in plan:
-            shaped[op] = generate.proofs_for(known[op], scope)
+            shaped[op] = shapes(op)
             because = "; ".join(hints.get(op, []))[:300]
             if not shaped[op]:  # no attack shape fits this operation
                 tally["skipped"] += 1
@@ -502,6 +694,8 @@ def run_campaign(
         gaps = [] if scanners else ["nuclei and ZAP were not run"]
         if scanners and not plants:  # a drill's flaw is planted: what is found there says nothing about the repo
             gaps = dast.run(con, scope["repo"], lambda name: staging.scanner(out, name), started)
+        if scope.get("browser_proofs") and not in_browser:
+            gaps.append("the browser proofs (cross-site scripting) were not run: this staging has no frontend")
         summary["gaps"] = gaps
         con.execute("UPDATE redteam_campaigns SET gaps_json = ? WHERE id = ?", (json.dumps(gaps), cid))
         for (klass, path), group in sorted(proven.items()):

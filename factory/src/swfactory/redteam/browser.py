@@ -32,14 +32,22 @@ Needs the optional `browser` extra (Playwright and its Chromium); nothing else i
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import json
+import re
+import sys
+from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 import httpx
 
-from swfactory.redteam import steps
-from swfactory.redteam.probes import Guard, ScopeViolation
+try:
+    from . import steps
+    from .probes import Guard, ScopeViolation
+except ImportError:  # pragma: no cover - run as a file, beside steps.py and probes.py, inside the browser container
+    import steps
+    from probes import Guard, ScopeViolation
 
 VERSION = 1
 MODES = {"stored", "reflected"}
@@ -150,9 +158,7 @@ def run_browser_proof(browser, api: str, frontend: str, scope: dict, proof: dict
             ctx = {**s.ctx, "payload": quote(text, safe="")} if proof["mode"] == "reflected" else s.ctx
             view = steps.fill(proof["view"], ctx)
             token = s.token(proof["viewer"])
-            seen[run] = _visit(
-                browser, frontend.rstrip("/") + view, allowed, token_key, token, canary, s.ctx["marker"]
-            )
+            seen[run] = _visit(browser, frontend.rstrip("/") + view, allowed, token_key, token, canary, s.ctx["marker"])
             out["runs"][run] = {"view": view, "shown": seen[run][0], "ran": seen[run][1], "trace": s.trace}
         c_shown, c_ran = seen["control"]
         if not c_shown:
@@ -176,3 +182,41 @@ def run_browser_proof(browser, api: str, frontend: str, scope: dict, proof: dict
         out["reason"] = f"the browser failed: {e}"[:300]
     out["requests"] = guard.sent
     return out
+
+
+# The staging frontend on the campaign's internal network, unless the scope says otherwise. Not "web": Chromium's
+# HSTS preload list covers that name, so it would turn http://web into https and the page would never open.
+FRONTEND = "^http://frontend:8080$"
+
+
+def main() -> int:  # pragma: no cover - runs inside the browser container
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--api", required=True)
+    ap.add_argument("--frontend", required=True)
+    ap.add_argument("--scope", required=True)
+    ap.add_argument("--proof", required=True)
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args()
+    scope = json.loads(Path(a.scope).read_text())
+    for url, pattern in (
+        (a.api, scope["target_pattern"]),
+        (a.frontend, (scope.get("browser") or {}).get("frontend_pattern", FRONTEND)),
+    ):
+        if not re.match(pattern, url):
+            print(f"refusing: {url} is not the scope's staging target", file=sys.stderr)
+            return 2
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        b = p.chromium.launch(args=["--disable-dev-shm-usage"])
+        try:
+            res = run_browser_proof(b, a.api, a.frontend, scope, json.loads(Path(a.proof).read_text()))
+        finally:
+            b.close()
+    Path(a.out).write_text(json.dumps(res, indent=2))
+    print(f"{res['outcome']}: {res['reason']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

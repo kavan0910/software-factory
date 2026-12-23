@@ -152,3 +152,28 @@ def test_one_broken_proof_is_inconclusive_and_the_others_still_run(urls, capsys)
     assert code == [1]
     assert results[0]["outcome"] == "inconclusive" and "cwe" in results[0]["reason"]
     assert results[1]["outcome"] == "reproduced" and results[1]["control_ok"]
+
+
+def test_local_staging_runs_a_browser_proof_from_inside_an_event_loop_and_counts_its_requests(chromium, urls):
+    # The console calls staging from its event loop, where Playwright's sync API refuses to start; LocalStaging runs
+    # each browser proof on a thread of its own, so the same call works there (and beside this module's Playwright).
+    import asyncio
+    import threading
+
+    from swfactory.redteam.campaign import LocalStaging
+
+    stage = LocalStaging(urls["xss"], control=urls[None], frontend=urls["xss"], control_frontend=urls[None])
+    stage.scope = BSCOPE
+
+    async def inside():
+        return stage.prove(pathlib.Path("."), STORED), stage.prove(pathlib.Path("."), STORED, control=True)
+
+    # On a plain thread: this module's own sync Playwright already holds an event loop on the main one.
+    box: list = []
+    worker = threading.Thread(target=lambda: box.append(asyncio.run(inside())))
+    worker.start()
+    worker.join()
+    [(bad, good)] = box
+    assert bad["outcome"] == steps.REPRODUCED and good["outcome"] == steps.BLOCKED, (bad["reason"], good["reason"])
+    assert stage.spent == bad["requests"] + good["requests"] > 0
+    assert LocalStaging(urls[None]).prove(pathlib.Path("."), STORED)["outcome"] == steps.INCONCLUSIVE  # no frontend
