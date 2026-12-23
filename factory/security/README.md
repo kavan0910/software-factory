@@ -28,11 +28,18 @@ Every finding keeps the proofs that found it. With `security.enabled` in `factor
 
 - **The flaw the ticket reports** must come back blocked. If it still works, the change goes back to the Dev, who is told which operation failed but never sees the proof.
 - **Every flaw fixed earlier in the repo** is checked again. One that works on the branch and not on main was brought back by this change: at a severity in `security.block` it stops the change, otherwise it is shown as advice. One that main has too is advice.
+- **Routes the change can reach** are attacked too, known flaw or not (`security.changed_routes`). A route counts when its file changed, imports a changed file (directly or through others), or is brought in by one. Up to 12 attacks, nearest first. A flaw that main refuses, or on a route main does not have, stops the change. One main already has is advice. The report counts the routes that got no attack.
 - **A check that cannot run is never a pass.** If it cannot run on main either, the ticket is escalated to a person. If it runs on main, the change broke the route for its owner and goes back.
 
 After the merge the ticket's own proofs run once more on main. Only then is the finding marked fixed; until then the ticket stays in monitor, and the check is repeated every `monitor.check_every_h`.
 
-Each run is recorded in the `security_checks` table. The pull request shows counts only, since it may be public. These checks run on the factory's own changes; a pull request a person opens without the factory is not covered.
+Each run is recorded in the `security_checks` table. The pull request shows counts only, since it may be public. A new flaw is only caught when it is of the kind the proofs cover: one signed-in person reading or changing another's record by its id.
+
+A merge that touched routes, dependencies or the build asks for a scan with the three scanners (`security.scan_after_risky_merge`). No model is called.
+
+Each repo can have its own rules in `scopes/<repo>.yaml`; `scope.yaml` is the pilot's. A repo without rules is not attacked, and the report says so.
+
+These checks run on the factory's own changes; a pull request a person opens without the factory is not covered.
 
 ## Reading the source
 

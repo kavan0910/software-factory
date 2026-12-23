@@ -116,22 +116,32 @@ def project_map(tree: Path, parts: list[dict]) -> str:
     return "\n".join(out)[:12_000]
 
 
+PY_IMPORT = re.compile(r"^[ \t]*(?:from\s+([.\w]+)\s+)?import\s+(\([^)]*\)|[^\n#]+)", re.M)
+JS_IMPORT = re.compile(r"""(?:from|require\(|import)\s*['"](\.[^'"]+)['"]""")
+
+
+def imports(tree: Path, name: str, files: set[str]) -> list[str]:
+    """The project files `name` imports, nearest mention first."""
+    text = (tree / name).read_text(errors="replace")
+    found: list[str] = []
+    if name.endswith(".py"):
+        for a, names in PY_IMPORT.findall(text):
+            base = a.strip(".").replace(".", "/")
+            parts = [n.split(" as ")[0].strip(" ()\n\t").replace(".", "/") for n in names.split(",")]
+            for w in filter(None, [base, *(f"{base}/{n}".strip("/") for n in parts if n)]):
+                found += [f for f in files if f.endswith((f"/{w}.py", f"/{w}/__init__.py")) or f == f"{w}.py"]
+    for rel in JS_IMPORT.findall(text):
+        base = (tree / name).parent.joinpath(rel).resolve()
+        found += [f for f in files if (p := (tree / f).resolve()) == base or p.with_suffix("") == base]
+    return [f for f in dict.fromkeys(found) if f != name]
+
+
 def related(tree: Path, name: str, files: set[str]) -> dict[str, str]:
     """The project files `name` imports, as far as they fit: where a missing check may really be."""
-    text = (tree / name).read_text()
-    found: list[str] = []
-    for a, _, names in re.findall(r"^\s*(?:from\s+([.\w]+)\s+)?(import)\s+([\w., ()]+)", text, re.M):
-        base = (a or "").strip(".").replace(".", "/")
-        wanted = [base] + [f"{base}/{n.strip(' ()')}".strip("/") for n in names.split(",")]
-        for w in filter(None, wanted):
-            found += [f for f in files if f.endswith((f"/{w}.py", f"/{w}/__init__.py")) or f == f"{w}.py"]
-    for rel in re.findall(r"""from\s+['"](\.[^'"]+)['"]""", text):
-        base = (tree / name).parent.joinpath(rel).resolve()
-        found += [f for f in files if (tree / f).resolve().with_suffix("") == base]
     out, left = {}, CONTEXT_CHARS
-    for f in dict.fromkeys(found):
+    for f in imports(tree, name, files):
         body = (tree / f).read_text()
-        if f != name and len(body) <= left:
+        if len(body) <= left:
             out[f] = body
             left -= len(body)
     return out

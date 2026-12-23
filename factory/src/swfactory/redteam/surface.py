@@ -11,6 +11,8 @@ import json
 import re
 from pathlib import Path
 
+from ..source_review import imports
+
 METHODS = "get|post|put|patch|delete"
 PY_ROUTE = re.compile(rf"^[ \t]*@\w+\.({METHODS})\(\s*(?:path\s*=\s*)?[\"']([^\"']*)[\"']", re.M)
 JS_ROUTE = re.compile(rf"\b(?:app|router|server|fastify)\.({METHODS})\(\s*[\"'`]([^\"'`]*)[\"'`]")
@@ -64,6 +66,35 @@ def join(ops: list[dict], declared: list[dict]) -> tuple[dict[str, str], list[di
         if not hits:
             missing.append(r)
     return where, missing
+
+
+def affected(tree: Path, files: list[str], changed: list[str]) -> list[dict]:
+    """The declared routes a change can reach, nearest first: routes in a changed file, then routes whose file imports
+    a changed one (directly or through others), then the routes that a changed file (an app's main) brings in."""
+    declared = routes(tree, files)
+    code = {f for f in files if f.endswith((".py", ".js", ".ts", ".mjs", ".cjs")) and not SKIP.search(f)}
+    hit = code & set(changed)
+    if not declared or not hit:
+        return []
+    uses = {f: imports(tree, f, code) for f in code}
+
+    def distance(start: str, goals: set[str]) -> int | None:
+        seen, edge, steps_ = {start}, [start], 0
+        while edge:
+            if goals & set(edge):
+                return steps_
+            edge = [n for f in edge for n in uses[f] if n not in seen and not seen.add(n)]
+            steps_ += 1
+        return None
+
+    near = {}
+    for file in {r["file"] for r in declared}:
+        d = distance(file, hit)
+        if d is None and any(distance(f, {file}) is not None for f in hit):
+            d = len(code)  # after everything that uses the change
+        if d is not None:
+            near[file] = d
+    return sorted((r for r in declared if r["file"] in near), key=lambda r: near[r["file"]])
 
 
 def suspects(con, repo: str, where: dict[str, str]) -> dict[str, list[str]]:

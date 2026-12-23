@@ -110,7 +110,7 @@ def test_the_dev_is_told_what_failed_but_never_sees_the_proof(build_line, urls):
     assert f"{READ}: The flaw this ticket reports still works on the branch" in calls[1]  # what failed, by name
     assert not any(w in calls[1] for w in ("body_contains", "{secret}", "{marker}", '\\"attacker\\"'))  # not how
     # the pull request may be public: it says how many, never where
-    row = next(ln for ln in line.githost.prs[max(line.githost.prs)]["body"].splitlines() if "attacked again" in ln)
+    row = next(ln for ln in line.githost.prs[max(line.githost.prs)]["body"].splitlines() if "security attacks" in ln)
     assert "/api/" not in row
 
 

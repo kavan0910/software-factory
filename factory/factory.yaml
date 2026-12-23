@@ -70,6 +70,8 @@ verify:
 security:
   enabled: true
   block: [critical, high]
+  changed_routes: true     # also attack the routes a change can reach: this is what catches a new flaw
+  scan_after_risky_merge: true   # scanners only, no model: a merge that touched routes, dependencies or the build
   scan_every_h: 0          # gitleaks, semgrep and trivy over every repo this often; 0: only when asked for
   scan_review: false       # let the scheduled scan also review the source with a model (paid)
   scan_max_usd: 5

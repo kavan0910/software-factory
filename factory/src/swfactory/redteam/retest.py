@@ -1,11 +1,13 @@
 """Security Lab phases 4 and 5: the stored proofs of known flaws, re-run on a change before anyone reviews it.
 
-Three kinds of check run on a ticket's branch:
+Four kinds of check run on a ticket's branch:
   own       the finding this ticket fixes: every proof must come back blocked, or the change goes back to the Dev
   standing  flaws fixed earlier in the same repo: one that works again on the branch, and not on main, was brought
             back by this change; at a blocking severity that stops it, otherwise it is shown as advice
   sibling   the same attack on routes like the one this ticket fixes: a flaw is often on more than one. One the
             change opened stops it like a standing flaw; one main already had is advice, not this ticket's to fix
+  changed   the same attack on the routes the change can reach, known flaw or not: this is what catches a new one. It
+            stops the change when main refuses the attack, or does not have the route
 
 A proof that cannot run proves nothing. If it also cannot run on main the environment is at fault (a person looks);
 if it runs on main, the change broke the ordinary use of the route, which is the Dev's to repair.
@@ -17,11 +19,14 @@ from __future__ import annotations
 
 import contextlib
 import json
+import subprocess
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import db
-from . import generate, steps
+from ..source_review import FLOORS
+from . import generate, steps, surface
 from .campaign import load_scope
 
 
@@ -31,7 +36,7 @@ class Check:
     title: str
     severity: str
     op: str
-    kind: str  # own | standing | sibling
+    kind: str  # own | standing | sibling | changed
     outcome: str
     reason: str
     main: str | None = None  # the outcome on main, when it was needed to tell who is at fault
@@ -42,10 +47,12 @@ class Check:
 class Result:
     checks: list[Check] = field(default_factory=list)
     error: str = ""  # staging could not be built or started
+    known: bool = False  # there was a known flaw to check, so not being able to is a person's to settle
+    not_tried: int = 0  # operations the change can reach that no attack was run on
 
     @property
     def infra(self) -> bool:
-        return bool(self.error) or any(c.verdict == "infra" and c.kind == "own" for c in self.checks)
+        return (self.known and bool(self.error)) or any(c.verdict == "infra" and c.kind == "own" for c in self.checks)
 
     def evidence(self) -> list[dict]:
         """What the Dev sees: the operation and what went wrong. Never the proof."""
@@ -64,6 +71,9 @@ class Result:
                     "This change opens, on a similar operation, the flaw this ticket is about; main does not have it. "
                 )
                 why += "The server must check there too that the caller has access to the record."
+            elif c.kind == "changed":
+                why = "Any signed-in person can reach another person's record through this operation; main does not "
+                why += "allow that. The server must check that the caller has access to the record."
             else:
                 why = "This change brings back a flaw that was fixed before; main does not have it. Restore the check."
             out.append({"check": f"security check ({c.severity})", "output_tail": f"{c.op}: {why}"})
@@ -76,6 +86,9 @@ class Result:
             "own": sum(c.kind == "own" for c in self.checks),
             "standing": sum(c.kind == "standing" for c in self.checks),
             "similar_routes": sum(c.kind == "sibling" for c in self.checks),
+            "changed_routes": sum(c.kind == "changed" for c in self.checks),
+            "changed_passed": sum(c.kind == "changed" and c.verdict == "pass" for c in self.checks),
+            "changed_not_tried": self.not_tried,
             "passed": n("pass"),
             "blocked_the_change": n("block"),
             "advice": n("advice"),
@@ -112,6 +125,8 @@ def _wanted(con, ticket: str, repo: str) -> list[tuple[dict, str, dict]]:
 
 
 SIBLINGS = 8
+CHANGED = 12  # attacks on routes the change can reach, nearest first
+GATE_S = 600  # no new attack on a changed route after this long; what is left is counted as not tried
 
 
 def _family(path: str) -> set[str]:
@@ -129,32 +144,75 @@ def _siblings(ops: list[dict], scope: dict, own, done: set[str]) -> list[dict]:
     return [p for p in proofs if p and p["op"] not in done][:SIBLINGS]
 
 
-def run(f, con, make_staging, ticket: str, repo: str, tree: Path, out: Path, now: float) -> Result:
+def _touched(tree: Path, changed: list[str]) -> list[dict]:
+    names = subprocess.run(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        cwd=tree,
+        capture_output=True,
+        text=True,
+    ).stdout
+    return surface.affected(tree, [n for n in names.split("\0") if n and (tree / n).is_file()], changed)
+
+
+def _changed(ops: list[dict], touched: list[dict], scope: dict, done: set[str]) -> tuple[list[dict], int]:
+    """(proofs for the operations the change can reach, how many of those get none)."""
+    where, undocumented = surface.join(ops, touched)
+    by_name = {f"{o['method']} {o['path']}": o for o in ops}
+    todo = [op for op in where if op not in done]  # nearest first: `touched` is in that order
+    proofs = [p for op in todo if (p := generate.access_control_proof(by_name[op], scope))][:CHANGED]
+    return proofs, len(todo) - len(proofs) + len(undocumented)
+
+
+def _new_on_branch(staging, out: Path, scope: dict, op: str) -> bool:
+    """Main has no such operation, so whatever is wrong with it came with this change."""
+    (out / "main").mkdir(exist_ok=True)
+    (out / "main" / "scope.json").write_text(json.dumps(scope, indent=2))
+    try:
+        on_main = staging.recon(out / "main", control=True)["operations"]
+    except Exception:  # noqa: BLE001 - nobody knows, and that is not evidence against the change
+        return False
+    return op not in {f"{o['method']} {o['path']}" for o in on_main}
+
+
+def run(
+    f, con, make_staging, ticket: str, repo: str, tree: Path, out: Path, now: float, changed: list[str] | None = None
+) -> Result:
     """Run the checks for `ticket` on the code in `tree`. `make_staging(tree, scope)` builds the throwaway target."""
     wanted = _wanted(con, ticket, repo)
-    if not wanted:
-        return Result()  # nothing known about this repo: no target is built
+    touched = _touched(tree, changed) if changed and f.spec.security.changed_routes else []
+    if not wanted and not touched:
+        return Result()  # nothing known, and the change cannot reach a route: no target is built
     out.mkdir(parents=True, exist_ok=True)
-    res, on_main, staging = Result(), False, None
+    res, on_main, staging = Result(known=bool(wanted)), False, None
     block_at = f.spec.security.block
     try:
         scope = load_scope(f, repo)
         staging = make_staging(tree, scope)
         staging.prepare([])
-        if own := own_finding(con, ticket):
+        own = own_finding(con, ticket)
+        if own or touched:
             (out / "scope.json").write_text(json.dumps(scope, indent=2))
             try:
                 ops = staging.recon(out)["operations"]
-                alike = _siblings(ops, scope, own, {p["op"] for _, _, p in wanted})
-                wanted += [(dict(own), "sibling", p) for p in alike]
+                if own:
+                    alike = _siblings(ops, scope, own, {p["op"] for _, _, p in wanted})
+                    wanted += [(dict(own), "sibling", p) for p in alike]
+                proofs, res.not_tried = _changed(ops, touched, scope, {p["op"] for _, _, p in wanted})
+                about = {"id": 0, "title": "A route this change can reach"}
+                wanted += [({**about, "severity": FLOORS.get(p["cwe"], "high")}, "changed", p) for p in proofs]
             except Exception as e:  # noqa: BLE001 - the ticket's own check still decides; the gap is recorded
+                res.not_tried = len(touched)
                 db.event(con, ticket, "security_siblings_error", now, error=f"{type(e).__name__}: {e}"[:300])
+        until = time.monotonic() + GATE_S
         for row, kind, proof in wanted:
+            if kind == "changed" and time.monotonic() > until:
+                res.not_tried += 1
+                continue
             r = staging.prove(out, proof)
             res.checks.append(
                 Check(row["id"], row["title"], row["severity"], proof["op"], kind, r["outcome"], r["reason"])
             )
-        for c, (_, _, proof) in zip(res.checks, wanted, strict=True):
+        for c, (_, _, proof) in zip(res.checks, wanted):  # noqa: B905 - checks left out for time are the last ones
             if c.outcome == steps.BLOCKED:
                 continue
             if c.kind == "own" and c.outcome == steps.REPRODUCED:
@@ -165,10 +223,12 @@ def run(f, con, make_staging, ticket: str, repo: str, tree: Path, out: Path, now
                 on_main = True
             c.main = staging.prove(out, proof, control=True)["outcome"]
             if c.outcome == steps.REPRODUCED:
-                introduced = c.main == steps.BLOCKED
+                introduced = c.main == steps.BLOCKED or (
+                    c.kind == "changed" and c.main != steps.REPRODUCED and _new_on_branch(staging, out, scope, c.op)
+                )
                 # Unknown on main is not evidence that this change is to blame.
                 c.verdict = "block" if introduced and c.severity in block_at else "advice"
-            elif c.main == steps.INCONCLUSIVE:
+            elif c.main == steps.INCONCLUSIVE or c.kind == "changed":  # it may be meant to work differently now
                 c.verdict = "infra"
             else:
                 c.verdict = "block" if c.kind == "own" or c.severity in block_at else "advice"
