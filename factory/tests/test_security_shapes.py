@@ -66,9 +66,10 @@ import pathlib as _pathlib  # noqa: E402
 
 import yaml as _yaml  # noqa: E402
 
-SCOPE["proofs"] = _yaml.safe_load(
-    (_pathlib.Path(__file__).resolve().parents[1] / "security" / "scope.yaml").read_text()
-).get("proofs", [])
+_REAL_SCOPE = _yaml.safe_load((_pathlib.Path(__file__).resolve().parents[1] / "security" / "scope.yaml").read_text())
+SCOPE["proofs"] = _REAL_SCOPE.get("proofs", [])
+SCOPE["forbidden_paths"] = _REAL_SCOPE.get("forbidden_paths", [])
+SCOPE["allow_forbidden"] = _REAL_SCOPE.get("allow_forbidden", [])
 
 
 def make_target(flaw: str | None) -> FastAPI:
@@ -78,8 +79,8 @@ def make_target(flaw: str | None) -> FastAPI:
     member list skips membership), 'member-add' (adding a member needs only membership, not ownership),
     'member-remove' (removing a member needs only membership), 'comment-author' (a comment's author is taken from the
     request, not the session), 'member-signout' (a member list readable with no token), 'summary-leak' (a task summary
-    skips membership), 'summary-signout' (a task summary readable with no token). None is the correct build, which
-    guards every route."""
+    skips membership), 'summary-signout' (a task summary readable with no token), 'session' (logout does not
+    invalidate the token). None is the correct build, which guards every route."""
     app = FastAPI()
     api = APIRouter(prefix="/api")
     bearer = HTTPBearer(auto_error=False)
@@ -133,6 +134,20 @@ def make_target(flaw: str | None) -> FastAPI:
         tok = f"tok-{uid}"
         tokens[tok] = uid
         return {"access_token": tok, "user": {"id": uid}}
+
+    @api.get("/auth/me")
+    def me(uid: int | None = Depends(who)):
+        uid = signed_in(uid)
+        return {"id": uid, "email": users[uid]}
+
+    @api.post("/auth/logout", status_code=204)
+    def logout(
+        cred: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)] = None,
+        uid: int | None = Depends(who),
+    ):
+        signed_in(uid)
+        if flaw != "session" and cred:  # planted: logout does not invalidate the token, so the session outlives it
+            tokens.pop(cred.credentials, None)
 
     @api.post("/projects", status_code=201)
     def create_project(p: Proj, uid: int | None = Depends(who)):
@@ -273,13 +288,14 @@ def serve(app: FastAPI) -> str:
 @pytest.fixture(scope="module")
 def urls():
     flaws = (None, "list", "create", "privesc", "signout", "comment-list", "member-list", "member-add",
-             "member-remove", "comment-author", "member-signout", "summary-leak", "summary-signout")
+             "member-remove", "comment-author", "member-signout", "summary-leak", "summary-signout", "session")
     return {flaw: serve(make_target(flaw)) for flaw in flaws}
 
 
 def prove(url, proof):
+    s = steps.scope_for_proof(SCOPE, proof)  # relax a forbidden path only for a proof the scope allows it for
     with httpx.Client(base_url=url, timeout=10) as c:
-        return steps.run_proof(Guard(c, SCOPE), SCOPE, proof)
+        return steps.run_proof(Guard(c, s), s, proof)
 
 
 LIST = {"method": "GET", "path": "/api/projects/{project_id}/tasks", "params": ["project_id"]}
@@ -470,6 +486,7 @@ def test_triage_titles_and_cwe_follow_the_attack_shape():
         "privilege-escalation": ("CWE-269", "privilege escalation", "plain member"),
         "signed-out": ("CWE-306", "no sign-in", "no sign-in"),
         "forbidden-field": ("CWE-915", "mass assignment", "must not control"),
+        "session": ("CWE-613", "logout", "after the user logs out"),
     }
     for klass, (cwe, title_word, impact_word) in cases.items():
         out = h._triage_triage({"confirmed": [{"op": "GET /api/x/{id}", "impact": "read"}], "klass": klass, "cwe": cwe})
@@ -580,3 +597,31 @@ def test_the_member_list_signed_out_proof_reproduces_when_the_list_needs_no_toke
     p = _declared(MEMBERS, "signed-out")
     bad = prove(urls["member-signout"], p)
     assert bad["outcome"] == "reproduced" and bad["control_ok"], bad["reason"]
+
+
+AUTH_ME = {"method": "GET", "path": "/api/auth/me", "params": []}
+
+
+def test_session_outlives_logout_is_proven_and_the_guarded_build_blocks_it(urls):
+    # The attacker logs out, then reuses the same token. A correct build deletes the token on logout, so the reused
+    # token is refused; the planted build keeps it alive.
+    p = _declared(AUTH_ME, "session")
+    assert p["cwe"] == "CWE-613"
+    bad, good = prove(urls["session"], p), prove(urls[None], p)
+    assert bad["outcome"] == "reproduced" and bad["control_ok"], bad["reason"]
+    assert good["outcome"] == "blocked" and good["control_ok"], good["reason"]
+
+
+def test_only_the_session_proof_may_call_logout():
+    # The logout path is forbidden; the scope relaxes it for the session proof alone, never for any other.
+    session = _declared(AUTH_ME, "session")
+    assert "/api/auth/logout" not in steps.scope_for_proof(SCOPE, session)["forbidden_paths"]
+    other = {"class": "access-control", "op": "GET /api/auth/me"}
+    assert "/api/auth/logout" in steps.scope_for_proof(SCOPE, other)["forbidden_paths"]
+
+
+def test_a_non_session_proof_calling_logout_is_refused(urls):
+    # Same steps as the session proof but mislabelled: the Guard must still refuse the logout request.
+    sneaky = {**_declared(AUTH_ME, "session"), "class": "access-control"}
+    res = prove(urls["session"], sneaky)
+    assert res["outcome"] == "inconclusive" and "out of scope" in res["reason"], res["reason"]

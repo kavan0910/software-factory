@@ -227,6 +227,22 @@ class Session:
         return self.meets(r, steps[-1]["expect"])
 
 
+def scope_for_proof(scope: dict, proof: dict) -> dict:
+    """The scope a single proof runs under. A proof whose (class, op) is listed in the scope's `allow_forbidden`
+    may call the otherwise-forbidden paths named there (only the session proof needs /api/auth/logout). This
+    relaxes a COPY, so every other proof — and every path not listed — stays forbidden. The campaign writes the
+    result to the proof's own scope file, and the tests pass it to the Guard, so both enforce the same thing."""
+    allow = {
+        path
+        for e in scope.get("allow_forbidden", [])
+        if (e.get("class"), e.get("op")) == (proof.get("class"), proof.get("op"))
+        for path in e.get("paths", [])
+    }
+    if not allow:
+        return scope
+    return {**scope, "forbidden_paths": [p for p in scope.get("forbidden_paths", []) if p not in allow]}
+
+
 def run_proof(guard: Guard, scope: dict, proof: dict) -> dict:
     """Run a proof's attack and its control as two independent sessions, and say which outcome it is."""
     check(proof, scope)

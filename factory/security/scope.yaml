@@ -8,6 +8,10 @@ openapi: /openapi.json                    # the pilot serves its API under /api
 # collection (its contents, not just a status). Both act only on data the campaign made itself. Logout stays out.
 allowed_methods: [GET, POST, PATCH, PUT, DELETE]
 forbidden_paths: ["/api/auth/logout"]
+# A proof of this (class, op) may call the otherwise-forbidden paths listed, and only it: the session proof must log
+# out to test whether the token is then invalidated. Read by (class, op), never from a field inside a proof.
+allow_forbidden:
+  - {class: session, op: "GET /api/auth/me", paths: ["/api/auth/logout"]}
 max_requests: 1200                        # per phase (recon + every shape's proof + the fresh and control re-runs)
 max_rps: 20
 
@@ -186,3 +190,18 @@ proofs:
       - {as: anonymous, method: GET, path: "/api/projects/{vproject_id}/tasks/summary", expect: {status: 200, body_contains: "\"total\":3"}}
     control:
       - {as: attacker, method: GET, path: "/api/projects/{aproject_id}/tasks/summary", expect: {status: 200, body_contains: "\"total\":3"}}
+
+  # A session that outlives logout: the attacker logs out, then reuses the same token. The correct build deletes the
+  # token on logout, so the reused token is rejected (CWE-613). The campaign lets only this proof call /auth/logout.
+  - version: 1
+    class: session
+    op: "GET /api/auth/me"
+    cwe: CWE-613
+    setup:
+      - {as: attacker, method: GET, path: "/api/auth/me", expect: {status: 200, body_contains: "{attacker_email}"}}
+      - {as: victim, method: GET, path: "/api/auth/me", expect: {status: 200, body_contains: "{victim_email}"}}
+      - {as: attacker, method: POST, path: "/api/auth/logout", expect: {status: 204}}
+    attack:
+      - {as: attacker, method: GET, path: "/api/auth/me", expect: {status: 200, body_contains: "{attacker_email}"}}
+    control:
+      - {as: victim, method: GET, path: "/api/auth/me", expect: {status: 200, body_contains: "{attacker_email}"}}
