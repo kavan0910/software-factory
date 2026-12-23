@@ -633,6 +633,13 @@ def run_campaign(
         # provable route (a members list, a declared proof) is never skipped for want of a hypothesis.
         # Browser proofs (cross-site scripting) need a frontend and a browser; a staging without them says so as a gap.
         in_browser = bool(getattr(staging, "browser", False))
+        # A browser proof may target a frontend-only route (a reflected-XSS page), which has no API operation to
+        # hang off. Add a stub for each such op so it is planned and run like any other shape; a real API op keeps
+        # its own entry. Without the frontend and browser, these cannot run, so they are left out (reported as a gap).
+        if in_browser:
+            for bp in generate.browser_proofs_for(None, scope):
+                method, _, path = bp["op"].partition(" ")
+                known.setdefault(bp["op"], {"method": method, "path": path})
 
         def shapes(op: str) -> list[dict]:
             extra = generate.browser_proofs_for(known[op], scope) if in_browser else []

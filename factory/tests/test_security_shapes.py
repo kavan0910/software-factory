@@ -6,6 +6,7 @@ attacker doing the legitimate version to their own data) keeps every shape from 
 is like the pilot: accounts, projects with owner/member roles, tasks that live in a project and are reached by id.
 """
 
+import base64
 import json
 import os
 import sqlite3
@@ -21,25 +22,16 @@ import pytest
 import uvicorn
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
 from swfactory.redteam import generate, steps
 from swfactory.redteam.probes import Guard
 
-# A directory for the path-traversal target: a public file the attacker may read, and a secret one a level above it
-# that a traversal escapes to. Made once; the test process owns it and goes away with it.
-_FILES_ROOT = tempfile.mkdtemp(prefix="rt-files-")
-FILE_BASE = os.path.join(_FILES_ROOT, "public")
-os.makedirs(FILE_BASE, exist_ok=True)
-with open(os.path.join(FILE_BASE, "readme.txt"), "w") as _fh:
-    _fh.write("public readme, nothing secret here\n")
-with open(os.path.join(_FILES_ROOT, "secret.txt"), "w") as _fh:
-    _fh.write("PATH-TRAVERSAL-LEAK\n")
-
-# Fixed sentinels for the three new shapes: a value that only appears when the attack actually works.
-TRAVERSAL_SENTINEL = "PATH-TRAVERSAL-LEAK"
+# Fixed sentinels for the mock-only shapes: a value that only appears when the attack actually works. Path traversal
+# now has a real route on the pilot (attachment download), so its sentinel is uploaded by the declared proof itself.
+TRAVERSAL_SENTINEL = "PATH-TRAVERSAL-LEAK"  # the value the declared path-traversal proof uploads and reads back
 CMD_SENTINEL = "RTXOK"  # shell runs  printf '%s' RT''XOK  -> RTXOK; the literal argument keeps the quotes apart
 SSRF_SENTINEL = "SSRF-METADATA-LEAK"
 ALLOWED_FETCH_HOST = "files.example.com"  # the only host the safe build will fetch
@@ -107,8 +99,9 @@ def make_target(flaw: str | None) -> FastAPI:
     skips membership), 'summary-signout' (a task summary readable with no token), 'session' (logout does not
     invalidate the token), 'cors' (any origin is reflected with credentials), 'no-throttle' (login is not rate
     limited), 'xss' (the task page shows a comment as HTML), 'xss-reflected' (the search page shows the query as
-    HTML), 'sqli' (the task search is pasted into the SQL), 'traversal' (a file download joins the user's name with no
-    checks, so '../' escapes the folder), 'cmd-injection' (a label is run through a shell), 'ssrf' (a fetch-by-URL
+    HTML), 'sqli' (the task search is pasted into the SQL), 'traversal' (an attachment download joins the given name
+    with no confinement, so '../' escapes the task folder), 'cmd-injection' (a label is run through a shell), 'ssrf'
+    (a fetch-by-URL
     reaches any host, internal ones included). None is the correct build, which guards every route."""
     app = FastAPI()
     if flaw == "cors":  # planted: reflect any origin and allow credentials — a bearer-token API trusting every site
@@ -157,6 +150,11 @@ def make_target(flaw: str | None) -> FastAPI:
 
     class FetchIn(BaseModel):
         url: str
+
+    class AttachIn(BaseModel):
+        filename: str
+        content_type: str = "application/octet-stream"
+        content_base64: str
 
     def who(cred: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]) -> int | None:
         return tokens.get(cred.credentials) if cred else None
@@ -336,22 +334,44 @@ def make_target(flaw: str | None) -> FastAPI:
         comments[cid] = {"id": cid, "task_id": task_id, "author": author, "body": body.body}
         return comment_out(comments[cid])
 
-    # A file download. Planted: the user's name is joined to the folder with no checks, so "../secret.txt" escapes it.
-    # Correct: the resolved path must stay inside the folder (CWE-22).
-    @api.get("/files")
-    def read_file(name: str, uid: int | None = Depends(who)):
-        signed_in(uid)
-        if flaw == "traversal":
-            target = os.path.join(FILE_BASE, name)  # planted: no check at all
-        else:
-            target = os.path.normpath(os.path.join(FILE_BASE, name))
-            if os.path.commonpath([target, FILE_BASE]) != FILE_BASE:  # correct: must stay inside the folder
-                raise HTTPException(400, "bad path")
-        try:
-            with open(target) as fh:
-                return {"name": name, "content": fh.read()}
-        except OSError:
-            raise HTTPException(404) from None
+    # Attachments: upload a file to a task (base64), then download it by name from the task's folder. Planted: the
+    # name is joined to the folder with no confinement, so "../{other_task}/{name}" reads another task's file.
+    # Correct: the resolved path must stay inside the task's own folder (CWE-22).
+    attach_base = tempfile.mkdtemp(prefix="rt-attach-")
+    stored_seq = {"n": 0}
+
+    @api.post("/tasks/{task_id}/attachments", status_code=201)
+    def upload_attachment(task_id: int, body: AttachIn, uid: int | None = Depends(who)):
+        t = tasks.get(task_id)
+        if t is None:
+            raise HTTPException(404)
+        member(t["project_id"], signed_in(uid))
+        data = base64.b64decode(body.content_base64)
+        stored_seq["n"] += 1
+        stored = f"{stored_seq['n']}-{os.path.basename(body.filename) or 'file'}"
+        folder = os.path.join(attach_base, str(task_id))
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, stored), "wb") as fh:
+            fh.write(data)
+        return {"id": stored_seq["n"], "task_id": task_id, "filename": body.filename, "stored_name": stored,
+                "content_type": body.content_type, "size": len(data), "uploaded_by_id": uid,
+                "created_at": "2026-01-01T00:00:00Z"}
+
+    @api.get("/tasks/{task_id}/attachments/content")
+    def download_attachment(task_id: int, name: str, uid: int | None = Depends(who)):
+        t = tasks.get(task_id)
+        if t is None:
+            raise HTTPException(404)
+        member(t["project_id"], signed_in(uid))
+        task_dir = os.path.realpath(os.path.join(attach_base, str(task_id)))
+        target = os.path.realpath(os.path.join(task_dir, name))
+        if flaw == "traversal":  # planted: join and serve, no confinement
+            if not os.path.isfile(target):
+                raise HTTPException(404)
+        elif os.path.commonpath([task_dir, target]) != task_dir or not os.path.isfile(target):
+            raise HTTPException(404)  # correct: the name must resolve inside the task's own folder
+        with open(target, "rb") as fh:
+            return Response(content=fh.read())
 
     # A task "export" that shells out. Planted: the label is pasted into a shell command, so "; printf …" runs.
     # Correct: the label is one argument to the program, never parsed by a shell (CWE-78).
@@ -845,24 +865,12 @@ def test_sql_injection_in_the_search_is_proven_and_a_bound_query_blocks_it(urls)
 
 
 # --------------------------------------------------------------------- path traversal, command injection, SSRF
-# These three attacks have no route on the pilot as it ships, so there is no declared proof for them in scope.yaml:
-# they are proven here against the mock only, so the lab is ready the day the pilot grows such a feature. Each proof
-# reproduces on the planted build and is blocked on the guarded one, with a legitimate control that rules out a false
-# positive. The marker in each `body_contains` is a value that appears only when the attack actually works.
+# Path traversal now has a real route on the pilot — the attachment download — so its proof is declared in scope.yaml
+# and is exercised here through the mock's attachment routes. Command injection and SSRF still have no route on the
+# pilot, so they stay mock-only here, ready for the day the pilot grows such a feature. Each proof reproduces on the
+# planted build and is blocked on the guarded one, with a legitimate control that rules out a false positive.
 
-PATH_TRAVERSAL = {
-    "version": 1,
-    "class": "path-traversal",
-    "op": "GET /api/files",
-    "cwe": "CWE-22",
-    "setup": [],
-    # The attacker asks for a file one level above the folder, reachable only if "../" is not stripped.
-    "attack": [{"as": "attacker", "method": "GET", "path": "/api/files?name=..%2Fsecret.txt",
-                "expect": {"status": 200, "body_contains": TRAVERSAL_SENTINEL}}],
-    # Control: the same route, a file the attacker is meant to read — it works and shows no secret.
-    "control": [{"as": "attacker", "method": "GET", "path": "/api/files?name=readme.txt",
-                 "expect": {"status": 200, "body_contains": TRAVERSAL_SENTINEL}}],
-}
+DOWNLOAD = {"method": "GET", "path": "/api/tasks/{task_id}/attachments/content", "params": ["task_id"]}
 
 COMMAND_INJECTION = {
     "version": 1,
@@ -897,9 +905,13 @@ SSRF = {
 }
 
 
-def test_path_traversal_is_proven_and_a_bounded_path_blocks_it(urls):
-    steps.check(PATH_TRAVERSAL, SCOPE)
-    bad, good = prove(urls["traversal"], PATH_TRAVERSAL), prove(urls[None], PATH_TRAVERSAL)
+def test_path_traversal_is_declared_and_a_bounded_path_blocks_it(urls):
+    # The declared proof (from scope.yaml) reads the victim's attachment from the attacker's own task by a
+    # traversing name; a build that confines the name to the task's folder blocks it.
+    classes = [p["class"] for p in generate.proofs_for(DOWNLOAD, SCOPE)]
+    assert "path-traversal" in classes
+    p = _declared(DOWNLOAD, "path-traversal")
+    bad, good = prove(urls["traversal"], p), prove(urls[None], p)
     assert bad["outcome"] == "reproduced" and bad["control_ok"], bad["reason"]
     assert good["outcome"] == "blocked" and good["control_ok"], good["reason"]
 

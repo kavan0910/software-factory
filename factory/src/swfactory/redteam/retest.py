@@ -60,6 +60,7 @@ _FIX = {
     "throttle": "The server must rate-limit failed sign-in attempts, per account and per address.",
     "sql-injection": "Bind user input as query parameters; never build SQL text from it.",
     "xss": "Show user text as text on the page; never hand it to the DOM as HTML without an allow-list sanitizer.",
+    "path-traversal": "Confine file access to the intended folder; reject a name that resolves outside it.",
 }
 _REACH = {
     "access-control": "Any signed-in person can reach another person's record through this operation",
@@ -73,7 +74,8 @@ _REACH = {
     "credentialed response",
     "throttle": "This operation does not throttle repeated wrong-password attempts (no limit within those tried)",
     "sql-injection": "Input to this operation is executed as part of a database query",
-    "xss": "Text saved through this operation runs as script in another user's page",
+    "xss": "User text shown by this operation runs as script in another user's page",
+    "path-traversal": "This operation reads a file by a name that can resolve outside its folder (path traversal)",
 }
 
 

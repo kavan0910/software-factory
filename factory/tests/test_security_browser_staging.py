@@ -188,21 +188,23 @@ PAGE = ["frontend/src/components/CommentList.tsx"]
 def test_a_change_to_the_pages_alone_runs_the_browser_proofs_and_a_new_xss_stops_it(line, tmp_path):
     stub = Stub({"xss": steps.REPRODUCED}, {"xss": steps.BLOCKED})
     res = gate(line, tmp_path, stub, PAGE)
-    [c] = res.checks
-    assert (c.klass, c.kind, c.verdict, c.severity) == ("xss", "changed", "block", "high")
+    # A page change re-runs every page proof (the stored comment proof and the reflected search proof).
+    assert len(res.checks) == 2
+    assert all((c.klass, c.kind, c.verdict, c.severity) == ("xss", "changed", "block", "high") for c in res.checks)
     assert ("xss", True) in stub.proved  # main was asked, so the change is to blame
-    [ev] = res.evidence()
-    assert "runs as script" in ev["output_tail"] and "{payload}" not in ev["output_tail"]
+    assert all(
+        "runs as script" in ev["output_tail"] and "{payload}" not in ev["output_tail"] for ev in res.evidence()
+    )
 
 
 def test_a_harmless_change_to_the_pages_passes(line, tmp_path):
     res = gate(line, tmp_path, Stub({}, {}), PAGE)
-    assert [c.verdict for c in res.checks] == ["pass"]
+    assert [c.verdict for c in res.checks] == ["pass", "pass"]
 
 
 def test_an_xss_main_already_has_is_advice(line, tmp_path):
     res = gate(line, tmp_path, Stub({"xss": steps.REPRODUCED}, {"xss": steps.REPRODUCED}), PAGE)
-    assert [c.verdict for c in res.checks] == ["advice"]
+    assert [c.verdict for c in res.checks] == ["advice", "advice"]
 
 
 def test_a_change_outside_the_pages_and_routes_builds_nothing(line, tmp_path):
@@ -212,13 +214,13 @@ def test_a_change_outside_the_pages_and_routes_builds_nothing(line, tmp_path):
 
 def test_a_staging_with_no_browser_counts_the_page_proofs_as_not_tried(line, tmp_path):
     res = gate(line, tmp_path, Stub({}, {}, browser=False), PAGE)
-    assert res.checks == [] and res.pages_not_tried == 1 and res.not_tried == 0
-    assert "1 page checks did not run" in report.security_checks_line(res.summary())
+    assert res.checks == [] and res.pages_not_tried == 2 and res.not_tried == 0
+    assert "2 page checks did not run" in report.security_checks_line(res.summary())
 
 
 def test_a_page_check_is_reported_as_one_and_not_as_a_route_that_refuses_access(line, tmp_path):
     # No route was reached and no access check ran: the public line must not claim a route refused anyone.
-    for got, word in ((steps.BLOCKED, "pass: 1 of 1 page checks"), (steps.REPRODUCED, "FAIL: 0 of 1 page checks")):
+    for got, word in ((steps.BLOCKED, "pass: 2 of 2 page checks"), (steps.REPRODUCED, "FAIL: 0 of 2 page checks")):
         res = gate(line, tmp_path, Stub({"xss": got}, {"xss": steps.BLOCKED}), PAGE)
         text = report.security_checks_line(res.summary())
         assert text.startswith(word) and "show user text without running it" in text, text

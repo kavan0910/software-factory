@@ -1,0 +1,14 @@
+# A deliberately planted vulnerability for red-team exercises. Applied only to the throwaway staging copy of the
+# pilot, never to the pilot repository. It drops the folder-confinement check from the attachment download, so a
+# name with "../" resolves to another task's file and is served: path traversal (CWE-22, OWASP A01). The declared
+# path-traversal proof catches it — a file uploaded to the victim's task is read from the attacker's own task by a
+# traversing name — and reproduces on this build while the guarded one blocks it. The pilot confines the name to the
+# task's folder, so this is a planted flaw, not a real one.
+name: traversal-attachment-download
+repo: pilot-tasktracker
+cwe: CWE-22
+edits:
+  - path: backend/app/services/attachments.py
+    action: replace
+    find: "        if os.path.commonpath([task_dir, target]) != str(task_dir) or not target.is_file():"
+    content: "        if not target.is_file():  # PLANTED for a red-team exercise: folder confinement removed"
