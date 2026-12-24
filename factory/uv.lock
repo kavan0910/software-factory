@@ -1868,6 +1868,25 @@ requires-dist = [
 ]
 
 [[package]]
+name = "swf-release"
+version = "0.1.0"
+source = { editable = "../packages/release" }
+dependencies = [
+    { name = "httpx" },
+    { name = "pydantic" },
+    { name = "pyyaml" },
+    { name = "swf-records" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.29.0" },
+    { name = "pydantic", specifier = ">=2.14.4" },
+    { name = "pyyaml", specifier = ">=6.0.4" },
+    { name = "swf-records", editable = "../packages/records" },
+]
+
+[[package]]
 name = "swf-security"
 version = "0.1.0"
 source = { editable = "../packages/security" }
@@ -1906,6 +1925,7 @@ dependencies = [
     { name = "swf-knowledge" },
     { name = "swf-planning" },
     { name = "swf-records" },
+    { name = "swf-release" },
     { name = "swf-security" },
     { name = "uvicorn", extra = ["standard"] },
 ]
@@ -1939,6 +1959,7 @@ requires-dist = [
     { name = "swf-knowledge", editable = "../packages/knowledge" },
     { name = "swf-planning", editable = "../packages/planning" },
     { name = "swf-records", editable = "../packages/records" },
+    { name = "swf-release", editable = "../packages/release" },
     { name = "swf-security", editable = "../packages/security" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.56.0" },
 ]

@@ -1,3 +1,4 @@
+# ruff: noqa: F811 - pytest fixtures that are imported, and named again as arguments
 """Phase 10: the release lane (deploy, canary, rollback), the incident lane and outcome metrics, on the fixture repo
 with real merges into a git origin and real releases (local processes serving the repo's HTTP API).
 
@@ -7,76 +8,13 @@ resulting incident ticket lands a fix, and MTTR shows on the Dashboard.
 
 import json
 
-import pytest
-import yaml
-from conftest import Line
+from releasing import ANSWERS, BAD_DIV, GOOD_DIV, div_change, lines, release_line, release_root, to_review  # noqa: F401
+from swf_records.parts import Live
+from swf_release import LocalStaging
 from test_phase9 import merge, ticks
 
 from swfactory import metrics
-from swfactory.release import Instance, LocalStaging
 from swfactory.sentry import LocalSentry
-
-ANSWERS = "\n".join(f"{i}. yes" for i in range(1, 6))
-BAD_DIV = "\n\ndef div(a, b):\n    return a // b\n"  # div(6, 3) == 2 passes; div(1, 0) raises on staging
-GOOD_DIV = "\n\ndef div(a, b):\n    return a // b if b else 0\n"
-
-
-def div_change(code: str, fix: bool = False) -> dict:
-    test = (
-        "import unittest\n\nfrom calc import div\n\n\nclass DivTest(unittest.TestCase):\n"
-        "    def test_div(self):\n        self.assertEqual(div(6, 3), 2)\n"
-    )
-    if fix:
-        test += "\n    def test_div_by_zero(self):\n        self.assertEqual(div(1, 0), 0)\n"
-    edits = [{"path": "tests/test_div.py", "action": "write", "content": test}]
-    if fix:
-        edits.append(
-            {
-                "path": "calc/__init__.py",
-                "action": "replace",
-                "find": "    return a // b\n",
-                "content": "    return a // b if b else 0\n",
-            }
-        )
-    else:
-        edits.append({"path": "calc/__init__.py", "action": "append", "content": code})
-    return {"edits": edits, "tests_added": ["tests/test_div.py"], "summary": "div", "self_review": "ok"}
-
-
-@pytest.fixture
-def release_root(factory_root):
-    cfg = yaml.safe_load((factory_root / "factory.yaml").read_text())
-    cfg["release"] = {"enabled": True, "staging": "local", "error_budget": 0.02, "p95_ms": 2000, "journeys": 5}
-    (factory_root / "factory.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
-    return factory_root
-
-
-@pytest.fixture
-def lines():
-    made = []
-    yield made
-    for line in made:  # stop every release process a test left running
-        for r in line.con.execute("SELECT * FROM releases WHERE ref != ''"):
-            LocalStaging().stop(Instance(r["ref"], r["port"] or 0))
-
-
-def release_line(root, lines, dev) -> Line:
-    line = Line(root, {("dev", "implement"): dev}, hold=())
-    lines.append(line)
-    return line
-
-
-def to_review(line, title: str, desc: str = "We need it in the calc module.") -> str:
-    key = line.ticket(title=title, desc=desc)
-    line.tick()
-    line.say(key, ANSWERS)
-    line.tick()
-    line.say(key, "/approve")
-    line.tick()
-    line.say(key, "/approve-plan")
-    ticks(line, 2)
-    assert line.state(key) == "awaiting-review", line.state(key)
-    return key
 
 
 def test_phase10_done_when_a_bad_release_rolls_back_and_its_incident_lands_a_fix(release_root, lines):
@@ -95,7 +33,7 @@ def test_phase10_done_when_a_bad_release_rolls_back_and_its_incident_lands_a_fix
     assert line.state(bad) == "done"
     rel = line.con.execute("SELECT * FROM releases WHERE ticket = ?", (bad,)).fetchone()
     assert rel["status"] == "rolled_back" and rel["error_rate"] > 0.02 and rel["errors"] >= 1
-    assert not LocalStaging().alive(Instance(rel["ref"], rel["port"]))  # the canary is stopped
+    assert not LocalStaging().alive(Live(rel["ref"], rel["port"]))  # the canary is stopped
     assert ("canary", "done") in line.transitions(bad)
     assert "Rolled back release" in line.bot_comments(bad)[-1]
     inc = line.con.execute("SELECT * FROM incidents").fetchone()
@@ -145,7 +83,7 @@ def test_a_healthy_release_becomes_stable_and_supersedes_the_previous_one(releas
     line.tick()
     assert line.state(first) == "monitor"
     r1 = line.con.execute("SELECT * FROM releases WHERE ticket = ?", (first,)).fetchone()
-    assert r1["status"] == "released" and LocalStaging().alive(Instance(r1["ref"], r1["port"]))
+    assert r1["status"] == "released" and LocalStaging().alive(Live(r1["ref"], r1["port"]))
     line.harness.script[("dev", "implement")] = lambda call: {
         "edits": [
             {"path": "calc/__init__.py", "action": "append", "content": "\n\ndef neg(a, b):\n    return -a\n"},
@@ -165,7 +103,7 @@ def test_a_healthy_release_becomes_stable_and_supersedes_the_previous_one(releas
     line.tick()
     statuses = [r["status"] for r in line.con.execute("SELECT status FROM releases ORDER BY id")]
     assert statuses == ["superseded", "released"]
-    assert not LocalStaging().alive(Instance(r1["ref"], r1["port"]))
+    assert not LocalStaging().alive(Live(r1["ref"], r1["port"]))
     assert "Released" in line.bot_comments(second)[-1]
 
 

@@ -4,14 +4,15 @@ import json
 
 import pytest
 from conftest import FIXTURE_FILES
+from releasing import lines, release_line, release_root  # noqa: F401 - fixtures
+from swf_records.parts import Live
+from swf_release import LocalStaging
 from test_catchup import push_main
 from test_extras import to_plan
 from test_phase9 import merge, ticks
-from test_phase10 import lines, release_line, release_root  # noqa: F401 - fixtures
 
 from swfactory import config, db, flags
 from swfactory.profile import FlagsProfile
-from swfactory.release import Instance, LocalStaging
 
 FLAG = "new-div"
 READER = (
@@ -74,7 +75,7 @@ def row(line):
 
 def served(line):
     r = line.con.execute("SELECT * FROM releases WHERE status = 'released'").fetchone()
-    assert LocalStaging().alive(Instance(r["ref"], r["port"]))
+    assert LocalStaging().alive(Live(r["ref"], r["port"]))
     return r
 
 
@@ -136,9 +137,7 @@ def test_a_reverted_change_ends_its_rollout(flagged, tmp_path):
 def test_a_rollout_that_cannot_run_waits_for_a_person_with_the_flag_off(flagged, monkeypatch):
     line = flagged(change("a // b if b else 0"))
     released(line)
-    from swfactory import release
-
-    monkeypatch.setattr(release, "run_canary", lambda *a, **k: 1 / 0)
+    monkeypatch.setattr(LocalStaging, "canary", lambda *a, **k: 1 / 0)
     line.tick()
     assert (row(line)["status"], row(line)["percent"]) == ("held", 0) and "ZeroDivisionError" in row(line)["why"]
     served(line)

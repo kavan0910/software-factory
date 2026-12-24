@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol, runtime_checkable
 
 from .models import Change, Check, Finding, Plan
+from .releases import ReleaseProfile
 from .replies import Question, TechReview
 
 
@@ -201,6 +202,53 @@ class Planning(Protocol):
     ) -> Plan:
         """How it will be built. `agreed` is the spec a person approved, and `agreed.size` the first guess at its size.
         `sensitive` are globs of files a person must approve a change to."""
+
+
+# ------------------------------------------------------------------------------------------------ release
+
+
+class StagingError(RuntimeError):
+    """This version did not come up. The message goes on the ticket."""
+
+
+@dataclass
+class Live:
+    """A version that is up. `ref` is how the part finds it again: a container, a process, or its address."""
+
+    ref: str
+    port: int = 0  # on this computer, when `ref` is not an address
+    logs: str = ""  # a file, when that is where they are
+
+    @property
+    def url(self) -> str:
+        return self.ref if self.ref.startswith(("http://", "https://")) else f"http://127.0.0.1:{self.port}"
+
+
+@runtime_checkable
+class Releasing(Protocol):
+    """Puts a version on staging and shows how it does. It measures and nothing more: whoever runs it decides what
+    stays up, and opens the incident. Never production, and never real users."""
+
+    kind: str  # what the record of the release says about where it is
+
+    def start(self, id: int, tree: Path, how: ReleaseProfile, env: dict[str, str]) -> Live:
+        """Build and start what is in `tree`, and wait until it answers. StagingError when it does not, with nothing
+        left behind. `id` is unique here; starting one that is up replaces it."""
+
+    def canary(
+        self, live: Live, how: ReleaseProfile, journeys: int, tag: str = "", budget: float | None = None
+    ) -> dict:
+        """Send it the journeys the repo declares: {requests, errors, error_rate, p95_ms, failures, stopped_early,
+        planned}. A failure is {method, path, status, body, json}, at most a few. No answer, or a 5xx, is an error.
+        `tag` tells this run's data apart. With `budget`, stop once more than that share has failed."""
+
+    def alive(self, live: Live) -> bool: ...
+
+    def logs(self, live: Live) -> str:
+        """The end of what it wrote; empty when it is gone."""
+
+    def stop(self, live: Live) -> None:
+        """Take it down. One that is gone already is not an error."""
 
 
 class NoAnswer(RuntimeError):

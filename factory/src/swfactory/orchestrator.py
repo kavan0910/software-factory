@@ -211,7 +211,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         self.pol = factory.blueprint.policies
         projects.seed_default(con, factory.spec)
         # A part that can't be loaded stops the factory here, not in the middle of a ticket.
-        _ = self.knowledge, self.security, self.planning
+        _ = self.knowledge, self.security, self.planning, self.staging
         self.lessons = Lessons(con, factory.spec.lessons)
         # Builds another Orchestrator (own DB connection and tracker) for a worker thread; set by the CLI for a
         # file-backed runner. Without it the line stays serial whatever `concurrency` says.

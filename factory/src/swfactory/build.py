@@ -21,7 +21,7 @@ from typing import NamedTuple
 
 from swf_records.parts import Attacked
 
-from . import alerts, catchup, clarify, db, extras, trust
+from . import alerts, catchup, clarify, db, extras, release_part, trust
 from . import artifacts as A
 from . import report as reports
 from . import sealed as S
@@ -977,7 +977,7 @@ class BuildHandlers:
             self.set_flags(self.ticket(t.key), retro_done=True)
         with contextlib.suppress(Exception):  # cleanup only; a stuck worktree must not hold the ticket
             self.workspace.remove(t.key, self.repo_spec(t).url)
-        if self.f.spec.release.enabled:
+        if release_part.on(self.f):
             return self.transition(self.ticket(t.key), "deploy", "release_lane", why="to staging through the canary")
         self.transition(
             self.ticket(t.key), "monitor", "no_release_lane", why="the release lane is off: watching for reverts"

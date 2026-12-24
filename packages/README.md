@@ -8,6 +8,7 @@ The parts of the factory that can be installed without the factory.
 | [`knowledge`](knowledge/) | What a team knows about its system: documents, a map of who calls whom, decisions | the two others, httpx, mcp |
 | [`security`](security/) | Finds security flaws and proves them, on throwaway copies only | the two others, httpx |
 | [`planning`](planning/) | Turns a request into questions, a spec and a plan, with the agent you already use | the two others |
+| [`release`](release/) | Puts a version on staging, sends it traffic, says how it did | `records`, httpx |
 | [`base`](base/) | What every part shares: masking, secrets, git safety, SQLite, embeddings | nothing (`semantic`: fastembed) |
 
 A package may import `swf_base` and `swf_records`, and never the factory or another part. A test checks it.
@@ -55,6 +56,26 @@ planning check plan.json                                           # what is wro
 The first line of `request.md` is the title. No key is kept here: the agent is the one you are signed in to, and what it
 costs is on your account. A plan is always written as a draft. To have a factory build it, `factory plan KEY plan.json`:
 it is approved on the ticket, like any other.
+
+**Release**, to try a version before anybody uses it. No model and no account; Docker must be running:
+
+```bash
+uv tool install ./packages/release
+release canary --tree . -o release.json    # build it, start it, send it traffic, take it down again
+```
+
+How the app starts and what it is sent come from the repo's own `.factory/profile.yaml`:
+
+```yaml
+release:
+  docker: { dockerfile: Dockerfile, port: 8000 }
+  health: /health
+  traffic: ["/api/items", "POST /api/items"]
+```
+
+The container has no way out to the network, and no command takes an address, so this never touches something live. Exit
+code 1: too many requests failed, they were too slow, or it did not start. `--local` runs `release.start` as a process
+instead, with your rights, for a repo without Docker.
 
 ## Replacing a part in the factory
 

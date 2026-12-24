@@ -26,7 +26,9 @@ import shlex
 import sqlite3
 from pathlib import Path
 
-from . import db, extras
+from swf_records.releases import over_budget
+
+from . import db, extras, release_part
 from .profile import RepoProfile, load_profile, parse_profile
 from .workspace import WorkspaceError, _git
 
@@ -260,7 +262,7 @@ def journeys_for(percent: int, least: int) -> int:
 
 def tick(line) -> None:
     """One look at every flag on its way. A problem with one is recorded on it and never stops the line."""
-    if not line.f.spec.release.enabled:
+    if not release_part.on(line.f):
         return
     for row in line.con.execute("SELECT * FROM flags WHERE status IN ('rolling', 'on', 'cleanup')").fetchall():
         try:
@@ -277,8 +279,6 @@ def tick(line) -> None:
 
 
 def _step(line, row) -> None:
-    from . import release as R
-
     spec, repo = line.f.spec.release, line.f.spec.repos[row["repo"]]
     if row["step"] and line.clock() - row["updated_at"] < spec.flag_step_hours * 3600:
         return
@@ -307,15 +307,15 @@ def _step(line, row) -> None:
         old = line.stable(row["repo"])
         line.staging.stop(line._instance(old))
         env = release_env(line.con, row["repo"], profile)
-        inst = line.staging.start(stable["id"], folder, profile.release, line.f.root, env)
+        inst = line.staging.start(stable["id"], folder, profile.release, env)
         line.con.execute("UPDATE releases SET ref = ?, port = ? WHERE id = ?", (inst.ref, inst.port, stable["id"]))
         return inst
 
     try:
         inst = restart(percent)
         n = journeys_for(percent, spec.journeys)
-        res = R.run_canary(inst.url, profile.release, n, tag=f"f{stable['id']}-{percent}-", budget=spec.error_budget)
-        breach = R.over_budget(res, spec)
+        res = line.staging.canary(inst, profile.release, n, tag=f"f{stable['id']}-{percent}-", budget=spec.error_budget)
+        breach = over_budget(res, spec.error_budget, spec.p95_ms)
         logs = line.staging.logs(inst) if breach else ""
     except Exception:
         restart(0)

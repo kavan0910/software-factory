@@ -1,5 +1,5 @@
-"""The tests a part must pass to take the place of ours: KnowledgeContract, SecurityContract and
-PlanningContract. In your own test file:
+"""The tests a part must pass to take the place of ours: KnowledgeContract, SecurityContract,
+PlanningContract and ReleaseContract. In your own test file:
 
     from swf_records.testing import KnowledgeContract
 
@@ -17,6 +17,8 @@ from __future__ import annotations
 import contextlib
 import json
 import subprocess
+import sys
+import urllib.request
 from pathlib import Path
 
 from .models import Change, Finding, Plan, Subtask
@@ -28,14 +30,17 @@ from .parts import (
     Planning,
     Project,
     Questions,
+    Releasing,
     Repo,
     Request,
     Security,
+    StagingError,
     Subject,
     Unclear,
     Verdict,
 )
 from .plans import plan_from, spec_of, steps_of
+from .releases import ReleaseProfile, curl
 from .replies import Plan as Steps
 from .replies import Question, Spec, TechReview
 from .replies import Questions as Asked
@@ -255,3 +260,68 @@ class PlanningContract:
         ):
             with contextlib.suppress(Spent):  # one that never asks has nothing to stop
                 call()
+
+
+APP = '''
+import json, os, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        bad = self.path == "/bad"
+        print("ERROR in bad" if bad else "ok", file=sys.stderr, flush=True)
+        body = json.dumps({"colour": os.environ.get("COLOUR", ""), "token": "t"}).encode()
+        self.send_response(500 if bad else 200); self.end_headers(); self.wfile.write(body)
+    def log_message(self, *a): pass
+HTTPServer(("0.0.0.0", int(sys.argv[1])), H).serve_forever()
+'''
+
+
+class ReleaseContract:
+    """`how` says how your part starts what is in the tree: APP is there as app.py, and takes a port."""
+
+    def make(self) -> Releasing:
+        raise NotImplementedError
+
+    def how(self, **more) -> ReleaseProfile:
+        return ReleaseProfile(start=f"{sys.executable} app.py {{port}}", health="/health", **more)
+
+    def broken(self) -> ReleaseProfile:
+        """One that never comes up."""
+        return ReleaseProfile(start=f"{sys.executable} -c 'raise SystemExit(3)'")
+
+    def _tree(self, tmp_path: Path) -> Path:
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        (tree / "app.py").write_text(APP)
+        return tree
+
+    def test_it_has_every_method(self):
+        p = self.make()
+        assert isinstance(p, Releasing) and isinstance(p.kind, str) and p.kind
+
+    def test_a_version_goes_up_is_measured_and_comes_down(self, tmp_path: Path):
+        p, how = self.make(), self.how(traffic=["/a", "/bad"])
+        live = p.start(1, self._tree(tmp_path), how, {"COLOUR": "blue"})
+        try:
+            with urllib.request.urlopen(live.url + "/a", timeout=10) as r:
+                assert p.alive(live) and json.load(r)["colour"] == "blue"
+            res = p.canary(live, how, 4)
+            assert (res["requests"], res["errors"], res["error_rate"], res["planned"]) == (8, 4, 0.5, 8)
+            assert res["p95_ms"] > 0 and not res["stopped_early"]
+            f = res["failures"][0]
+            assert (f["method"], f["path"], f["status"]) == ("GET", "/bad", 500) and curl("$STAGING", f)
+            json.dumps(res)
+            assert p.canary(live, how, 50, tag="b", budget=0.01)["stopped_early"]
+            assert "ERROR in bad" in p.logs(live)
+        finally:
+            p.stop(live)
+        assert not p.alive(live)
+        p.stop(live)  # again: nothing to do
+
+    def test_one_that_does_not_come_up_says_so(self, tmp_path: Path):
+        try:
+            self.make().start(2, self._tree(tmp_path), self.broken(), {})
+        except StagingError as e:
+            assert str(e)
+        else:
+            raise AssertionError("it said that a version which never answered is up")

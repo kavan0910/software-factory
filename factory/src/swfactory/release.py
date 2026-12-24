@@ -15,333 +15,17 @@ resolved (MTTR = resolved - opened) and the Lead writes a postmortem.
 
 from __future__ import annotations
 
-import contextlib
 import json
-import os
-import signal
-import socket
 import subprocess
 import time
-from dataclasses import dataclass
-from pathlib import Path
 
-import httpx
+from swf_records.parts import Live, StagingError
+from swf_records.releases import curl, over_budget
 
-from . import db
+from . import db, release_part
 from . import flags as feature_flags
-from .config import ReleaseSpec
-from .profile import ReleaseProfile, load_profile
+from .profile import load_profile
 from .schemas import Postmortem
-
-
-def free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-@dataclass
-class Instance:
-    ref: str
-    port: int
-    logs: str = ""
-
-    @property
-    def url(self) -> str:
-        return f"http://127.0.0.1:{self.port}"
-
-
-class StagingError(RuntimeError):
-    pass
-
-
-def wait_healthy(url: str, timeout_s: float = 60, gone=lambda: False) -> bool:
-    end = time.monotonic() + timeout_s
-    while time.monotonic() < end and not gone():
-        try:
-            if httpx.get(url, timeout=2).status_code < 500:
-                return True
-        except httpx.HTTPError:
-            pass
-        time.sleep(0.3)
-    return False
-
-
-class LocalStaging:
-    """A release as a local process (repos with `release.start`). Logs go to a file next to the checkout."""
-
-    kind = "local"
-
-    def start(
-        self, rid: int, path: Path, prof: ReleaseProfile, factory_root: Path, env: dict[str, str] | None = None
-    ) -> Instance:
-        if not prof.start:
-            raise StagingError("the repo profile's release has no `start` command for local staging")
-        port = free_port()
-        log = path.parent / f"release-{rid}.log"
-        fh = log.open("w")
-        p = subprocess.Popen(
-            prof.start.replace("{port}", str(port)),
-            shell=True,
-            cwd=path,
-            env={**os.environ, **(env or {})},
-            stdout=fh,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-        inst = Instance(str(p.pid), port, str(log))
-        if not wait_healthy(inst.url + prof.health, 30, gone=lambda: p.poll() is not None):
-            self.stop(inst)
-            raise StagingError(f"release {rid} did not become healthy: {self.logs(inst)[-800:]}")
-        return inst
-
-    @staticmethod
-    def _reap(pid: int) -> bool:
-        """True when the process has exited (reaping it if it is our child, so it doesn't linger as a zombie)."""
-        try:
-            done, _ = os.waitpid(pid, os.WNOHANG)
-            return done == pid
-        except ChildProcessError:  # not our child (a runner restart): ask the OS
-            try:
-                os.kill(pid, 0)
-                return False
-            except (ProcessLookupError, PermissionError):
-                return True
-
-    def stop(self, inst: Instance) -> None:
-        try:
-            pid = int(inst.ref)
-            os.killpg(pid, signal.SIGTERM)
-        except (ProcessLookupError, ValueError, PermissionError):
-            return
-        end = time.monotonic() + 5
-        while time.monotonic() < end and not self._reap(pid):
-            time.sleep(0.05)
-
-    def alive(self, inst: Instance) -> bool:
-        try:
-            return not self._reap(int(inst.ref))
-        except ValueError:
-            return False
-
-    def logs(self, inst: Instance, n: int = 60) -> str:
-        p = Path(inst.logs) if inst.logs else None
-        return "\n".join(p.read_text(errors="replace").splitlines()[-n:]) if p and p.exists() else ""
-
-
-STAGING_NET = "factory-staging-net"  # --internal: a release has no route out
-FORWARDER_IMAGE = "factory-sandbox:0.1.0"  # already built for the sandbox; only python3 is used
-FORWARDER = """
-import asyncio
-async def pipe(r, w):
-    try:
-        while data := await r.read(65536):
-            w.write(data); await w.drain()
-    finally:
-        w.close()
-async def handle(cr, cw):
-    try:
-        ur, uw = await asyncio.open_connection("{target}", {port})
-    except OSError:
-        cw.close(); return
-    await asyncio.gather(pipe(cr, uw), pipe(ur, cw), return_exceptions=True)
-async def main():
-    server = await asyncio.start_server(handle, "0.0.0.0", 8080)
-    async with server:
-        await server.serve_forever()
-asyncio.run(main())
-"""
-
-
-class DockerStaging:
-    """A release as a container from an image built from the release's checkout, on 127.0.0.1 only, read-only,
-    no capabilities, 1 CPU / 1 GB."""
-
-    kind = "docker"
-
-    def __init__(self, ns: str = ""):
-        # Release ids restart at 1 in every instance's state DB, so container and image names carry the instance:
-        # without it, a demo instance's deploy removed another instance's live staging container of the same id.
-        self.ns = ns
-
-    def _name(self, rid: int) -> str:
-        return f"{self.ns}-{rid}" if self.ns else str(rid)
-
-    def _sh(self, *args: str, timeout: int = 1200, check: bool = True) -> subprocess.CompletedProcess:
-        p = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
-        if check and p.returncode != 0:
-            raise StagingError(f"{' '.join(args[:3])} failed: {(p.stderr or p.stdout)[-800:]}")
-        return p
-
-    def start(
-        self, rid: int, path: Path, prof: ReleaseProfile, factory_root: Path, env: dict[str, str] | None = None
-    ) -> Instance:
-        d = prof.docker
-        if d is None:
-            raise StagingError("the repo profile's release has no `docker` section for docker staging")
-        dockerfile = factory_root / d.dockerfile[8:] if d.dockerfile.startswith("factory:") else path / d.dockerfile
-        tag = f"factory-release:{self._name(rid)}"
-        self._sh("docker", "build", "-q", "-t", tag, "-f", str(dockerfile), str(path / d.context))
-        name, port = f"factory-release-{self._name(rid)}", free_port()
-        self._sh("docker", "rm", "-f", name, f"{name}-fwd", check=False)
-        # The release runs on an internal network with no route out (it can't call home or fetch anything); a small
-        # forwarder on both networks carries only the canary's inbound connections to it.
-        self._ensure_network()
-        self._sh(
-            "docker",
-            "run",
-            "-d",
-            "--name",
-            name,
-            "--network",
-            STAGING_NET,
-            "--read-only",
-            "--tmpfs",
-            "/tmp",
-            "--cap-drop",
-            "ALL",
-            "--security-opt",
-            "no-new-privileges",
-            "--cpus",
-            "1",
-            "--memory",
-            "1g",
-            "--pids-limit",
-            "512",
-            *(x for k, v in (env or {}).items() for x in ("-e", f"{k}={v}")),
-            tag,
-        )
-        self._forwarder(name, port, d.port)
-        inst = Instance(name, port)
-        if not wait_healthy(inst.url + prof.health, 90):
-            logs = self.logs(inst)
-            self.stop(inst)
-            raise StagingError(f"release {rid} did not become healthy: {logs[-800:]}")
-        return inst
-
-    def _ensure_network(self) -> None:
-        if self._sh("docker", "network", "inspect", STAGING_NET, check=False, timeout=30).returncode != 0:
-            self._sh("docker", "network", "create", "--internal", "--label", "factory=1", STAGING_NET, check=False)
-
-    def _forwarder(self, name: str, port: int, app_port: int) -> None:
-        self._sh(
-            "docker", "run", "-d", "--name", f"{name}-fwd", "-p", f"127.0.0.1:{port}:8080",
-            "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "1000:1000",
-            "--cpus", "0.5", "--memory", "128m", "--pids-limit", "64",
-            FORWARDER_IMAGE, "python3", "-c", FORWARDER.replace("{target}", name).replace("{port}", str(app_port)),
-        )  # fmt: skip
-        self._sh("docker", "network", "connect", STAGING_NET, f"{name}-fwd")
-
-    def stop(self, inst: Instance) -> None:
-        self._sh("docker", "rm", "-f", inst.ref, f"{inst.ref}-fwd", check=False, timeout=60)
-        self._sh(
-            "docker", "image", "rm", "-f", f"factory-release:{inst.ref.removeprefix('factory-release-')}", check=False
-        )
-
-    def alive(self, inst: Instance) -> bool:
-        p = self._sh("docker", "inspect", "-f", "{{.State.Running}}", inst.ref, check=False, timeout=30)
-        return p.stdout.strip() == "true"
-
-    def logs(self, inst: Instance, n: int = 60) -> str:
-        p = self._sh("docker", "logs", "--tail", str(n), inst.ref, check=False, timeout=30)
-        return (p.stdout + p.stderr)[-6000:]
-
-
-def instance_ns(f) -> str:
-    """A short, stable id for this factory instance (its state DB), used to namespace shared Docker names."""
-    import hashlib
-
-    return hashlib.sha1(str(f.path(f.spec.paths.state_db).resolve()).encode()).hexdigest()[:8]
-
-
-def make_staging(kind: str, ns: str = ""):
-    return DockerStaging(ns) if kind == "docker" else LocalStaging()
-
-
-# ---------------------------------------------------------------- the canary
-
-
-def _fill(x, vars: dict):
-    if isinstance(x, str):
-        for k, v in vars.items():
-            x = x.replace("{" + k + "}", str(v))
-        return x
-    if isinstance(x, dict):
-        return {k: _fill(v, vars) for k, v in x.items()}
-    if isinstance(x, list):
-        return [_fill(v, vars) for v in x]
-    return x
-
-
-def _step(raw) -> dict:
-    if isinstance(raw, str):
-        method, _, path = raw.partition(" ")
-        return {"method": method.upper(), "path": path} if path else {"method": "GET", "path": raw}
-    return {"method": "GET", **raw}
-
-
-def over_budget(res: dict, spec: ReleaseSpec) -> list[str]:
-    """Why a canary run is a breach, in words; empty when it stayed inside both budgets."""
-    breach = []
-    if res["error_rate"] > spec.error_budget:
-        breach.append(f"{res['error_rate']:.1%} of {res['requests']} requests failed (budget {spec.error_budget:.1%})")
-    if res["p95_ms"] > spec.p95_ms:
-        breach.append(f"p95 {res['p95_ms']:.0f} ms (budget {spec.p95_ms:.0f} ms)")
-    return breach
-
-
-def run_canary(base_url: str, prof: ReleaseProfile, journeys: int, tag: str = "", budget: float | None = None) -> dict:
-    """Send the declared journeys; count 5xx and unanswered requests as errors. With `budget`, stop as soon as the
-    errors exceed what the budget allows for the whole canary (it can no longer hold), to limit the exposure."""
-    lat, errors, failures, total = [], 0, [], 0
-    steps = [_step(s) for s in prof.traffic] or [{"method": "GET", "path": prof.health}]
-    allowed = None if budget is None else budget * journeys * len(steps)
-    stopped_early = False
-    with httpx.Client(base_url=base_url, timeout=10) as c:
-        for n in range(journeys):
-            if allowed is not None and errors > allowed:
-                stopped_early = True
-                break
-            vars = {"n": f"{tag}{n}{int(time.time() * 1000) % 100000}"}
-            for st in steps:
-                method, path = st["method"], _fill(st["path"], vars)
-                headers = {"Authorization": f"Bearer {vars['token']}"} if st.get("auth") and "token" in vars else {}
-                body = _fill(st.get("json"), vars)
-                total += 1
-                t0 = time.monotonic()
-                try:
-                    r = c.request(method, path, json=body, headers=headers)
-                    status, text = r.status_code, r.text[:300]
-                except httpx.HTTPError as e:
-                    status, text = 0, f"{type(e).__name__}: {e}"[:300]
-                lat.append((time.monotonic() - t0) * 1000)
-                if status == 0 or status >= 500:
-                    errors += 1
-                    if len(failures) < 5:
-                        failures.append({"method": method, "path": path, "status": status, "body": text, "json": body})
-                    break  # the rest of this journey depends on this step
-                for k, field in (st.get("save") or {}).items():
-                    with contextlib.suppress(ValueError, KeyError, TypeError):
-                        vars[k] = r.json()[field]
-    lat.sort()
-    p95 = lat[max(0, int(len(lat) * 0.95) - 1)] if lat else 0.0
-    return {
-        "requests": total,
-        "errors": errors,
-        "error_rate": round(errors / total, 4) if total else 1.0,
-        "p95_ms": round(p95, 1),
-        "failures": failures,
-        "stopped_early": stopped_early,
-        "planned": journeys * len(steps),
-    }
-
-
-def curl(base: str, f: dict) -> str:
-    data = f" -H 'Content-Type: application/json' -d '{json.dumps(f['json'])}'" if f.get("json") is not None else ""
-    return f"curl -s -X {f['method']} '{base}{f['path']}'{data}   # -> {f['status'] or 'no answer'}"
-
-
-# ---------------------------------------------------------------- the handlers
 
 
 class ReleaseHandlers:
@@ -350,15 +34,14 @@ class ReleaseHandlers:
 
     @property
     def staging(self):
-        if getattr(self, "_staging", None) is None:
-            self._staging = make_staging(self.f.spec.release.staging, instance_ns(self.f))
-        return self._staging
+        """The release part; None when it is off (release_part.py)."""
+        return release_part.part(self.f)
 
-    def _instance(self, row) -> Instance:
+    def _instance(self, row) -> Live:
         logs = ""
         if row["staging"] == "local":
             logs = str(self.workspace.root / "work" / f"release-{row['id']}.log")
-        return Instance(row["ref"], row["port"] or 0, logs)
+        return Live(row["ref"], row["port"] or 0, logs)
 
     def stable(self, repo: str):
         return self.con.execute(
@@ -366,6 +49,8 @@ class ReleaseHandlers:
         ).fetchone()
 
     def h_deploy(self, t) -> None:
+        if self.staging is None:  # turned off while this ticket waited
+            return self.transition(t, "monitor", "no_release_config", why="this factory puts no releases up")
         repo = self.repo_spec(t)
         now = self.clock()
         # One release at a time per repo, in merge order (REL-1): a canary must measure one known change.
@@ -406,7 +91,7 @@ class ReleaseHandlers:
             )
         try:
             env = feature_flags.release_env(self.con, t.repo, profile)
-            inst = self.staging.start(rid, path, prof, self.f.root, env)
+            inst = self.staging.start(rid, path, prof, env)
         except StagingError as e:
             self.con.execute(
                 "UPDATE releases SET status = 'failed', decided_at = ?, canary_json = ? WHERE id = ?",
@@ -434,16 +119,19 @@ class ReleaseHandlers:
             return self.transition(self.ticket(t.key), "released", "healthy", why="canary healthy (resumed)")
         if rel is not None and rel["status"] == "rolled_back":
             ev = json.loads(rel["canary_json"])
-            self.incident_for_rollback(t, rel, ev, self.staging.logs(self._instance(rel)) if rel["ref"] else "")
+            logs = self.staging.logs(self._instance(rel)) if rel["ref"] and self.staging else ""
+            self.incident_for_rollback(t, rel, ev, logs)
             return self.transition(self.ticket(t.key), "done", "rolled_back", why="; ".join(ev.get("breach", [])))
+        if self.staging is None:
+            return self.transition(self.ticket(t.key), "escalated", why="this factory has no release part to judge it")
         if rel is None or rel["status"] != "canary":
             return self.transition(self.ticket(t.key), "escalated", why="no canary release to judge")
         spec = self.f.spec.release
         repo = self.repo_spec(t)
         prof = load_profile(self.workspace.root / "work" / f"release-{rel['id']}", repo.profile).release
         inst = self._instance(rel)
-        res = run_canary(inst.url, prof, spec.journeys, tag=f"r{rel['id']}-", budget=spec.error_budget)
-        breach = over_budget(res, spec)
+        res = self.staging.canary(inst, prof, spec.journeys, tag=f"r{rel['id']}-", budget=spec.error_budget)
+        breach = over_budget(res, spec.error_budget, spec.p95_ms)
         now = self.clock()
         logs = self.staging.logs(inst)
         self.con.execute(
@@ -723,33 +411,35 @@ def exercise(f, workspace, plant: str | None = None, journeys: int | None = None
     repo_name = next(iter(f.spec.repos))
     repo = f.spec.repos[repo_name]
     spec = f.spec.release
-    staging = make_staging(spec.staging, instance_ns(f))
+    staging = release_part.part(f)
+    if staging is None:
+        raise StagingError("this factory has no release part (subsystems.release)")
     sha = workspace.head_of(repo.url, repo.default_branch)
     stamp = int(time.time())
     out: dict = {"sha": sha, "plant": plant, "staging": staging.kind}
-    started: list[Instance] = []
+    started: list[Live] = []
     try:
         base_path = workspace.detached(repo.url, sha, f"release-drill-{stamp}-stable")
         prof = load_profile(base_path, repo.profile).release
         if prof is None:
             raise StagingError(f"{repo_name} declares no release in its profile")
-        stable = staging.start(900000 + stamp % 10000, base_path, prof, f.root)
+        stable = staging.start(900000 + stamp % 10000, base_path, prof, {})
         started.append(stable)
-        out["stable"] = run_canary(stable.url, prof, journeys or spec.journeys, tag="s")
+        out["stable"] = staging.canary(stable, prof, journeys or spec.journeys, tag="s")
         can_path = workspace.detached(repo.url, sha, f"release-drill-{stamp}-canary")
         if plant:
             d = yaml.safe_load((f.root / "release" / "plants" / f"{plant}.yaml").read_text())
             Workspace.apply(can_path, [Edit.model_validate(e) for e in d["edits"]], [], True)
-        canary = staging.start(910000 + stamp % 10000, can_path, prof, f.root)
+        canary = staging.start(910000 + stamp % 10000, can_path, prof, {})
         started.append(canary)
-        res = run_canary(canary.url, prof, journeys or spec.journeys, tag="c", budget=spec.error_budget)
-        breach = over_budget(res, spec)
+        res = staging.canary(canary, prof, journeys or spec.journeys, tag="c", budget=spec.error_budget)
+        breach = over_budget(res, spec.error_budget, spec.p95_ms)
         out["canary"] = {**res, "breach": breach, "logs": staging.logs(canary)[-1500:]}
         if breach:
             staging.stop(canary)
             started.remove(canary)
             out["decision"] = "rolled back"
-            out["after_rollback"] = run_canary(stable.url, prof, 3, tag="a")  # staging still serves stable
+            out["after_rollback"] = staging.canary(stable, prof, 3, tag="a")  # staging still serves stable
         else:
             out["decision"] = "released"
     finally:

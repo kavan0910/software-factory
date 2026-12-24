@@ -485,6 +485,7 @@ subsystems:
   # knowledge: acme_docs:make      # another one: a Python package that is installed beside the factory
   security: builtin                # the same choices (packages/security)
   planning: builtin                # the same choices (packages/planning)
+  release: builtin                 # the same choices (packages/release)
 ```
 
 `off` has to be said. If the part that is named can't be loaded, the factory does not start: decisions hold plans back,
@@ -503,7 +504,14 @@ the sensitive files from the repo's own list and waits for the approvals, whatev
 ticket that is too big for one change is still split into a mission by the factory's own Lead. Planning keeps no
 database of its own: a ticket's spec and plan are in `factory.db`.
 
-Your own part is an object with the methods of `swf_records.parts.Knowledge`, `Security` or `Planning`.
+`release` puts a merged version on staging and measures it. The factory decides from the numbers whether it stays, rolls
+it back, opens the incident and files the hot-fix. `release.enabled` says whether this factory releases at all, and
+`subsystems.release` who does it: with either one off, a merged ticket goes straight to the watch for reverts, and new
+feature flags stay off. Turning it off does not stop a version that is up. A part that deploys somewhere else can give
+an address as the `ref` of what it started. It keeps no database either.
+
+Your own part is an object with the methods of `swf_records.parts.Knowledge`, `Security`, `Planning` or
+`Releasing`.
 `swf_records.testing` has the tests it must pass. `factory/tests/standin_*.py` are complete ones, in about 60 lines each.
 
 ### Backups
