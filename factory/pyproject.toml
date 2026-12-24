@@ -19,6 +19,8 @@ dependencies = [
     "swf-security",
     "swf-planning",
     "swf-release",
+    "swf-checks",
+    "swf-execution",
     "swf-records",
     "uvicorn[standard]>=0.56.0",
 ]
@@ -33,6 +35,8 @@ semantic = ["swf-base[semantic]"]
 [tool.uv.sources]  # the parts that can be installed without the factory: ../packages
 swf-base = { path = "../packages/base", editable = true }
 swf-knowledge = { path = "../packages/knowledge", editable = true }
+swf-checks = { path = "../packages/checks", editable = true }
+swf-execution = { path = "../packages/execution", editable = true }
 swf-release = { path = "../packages/release", editable = true }
 swf-planning = { path = "../packages/planning", editable = true }
 swf-security = { path = "../packages/security", editable = true }

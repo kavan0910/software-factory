@@ -75,6 +75,8 @@ def test_a_request_becomes_a_plan_with_any_agent(agent, tmp_path, capsys):
     assert p.title == "Refund an invoice" and p.status == "draft" and steps_of(p) == PlanningContract.STEPS
     assert "Working days" in (tmp_path / "log").read_text()
     assert cli.main(["check", str(out)]) == 0
+    assert cli.main(["approve", str(out), "--by", "ann"]) == 0
+    assert (read(out, "plan").status, read(out, "plan").approved_by) == ("approved", "ann")
 
 
 def test_an_agent_that_answers_nonsense_is_asked_twice_and_no_more(tmp_path, capsys):
@@ -98,6 +100,8 @@ def test_what_is_wrong_with_a_plan_is_said(tmp_path, capsys):
     for part in ("size: Field required", "criterion 2 has no step", "no criterion 7", "not a path", "two with this id"):
         assert part in said
     write(tmp_path / "p.json", p)
+    assert cli.main(["approve", str(tmp_path / "p.json"), "--by", "ann"]) == 1
+    assert read(tmp_path / "p.json", "plan").status == "draft" and capsys.readouterr().err
     assert cli.main(["check", str(tmp_path / "p.json")]) == 1 and "names no file" in capsys.readouterr().err
 
 

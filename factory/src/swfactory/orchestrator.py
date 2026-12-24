@@ -33,6 +33,7 @@ from . import (
     clarify,
     db,
     design,
+    execution_part,
     extras,
     forecast,
     knowledge_line,
@@ -211,7 +212,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         self.pol = factory.blueprint.policies
         projects.seed_default(con, factory.spec)
         # A part that can't be loaded stops the factory here, not in the middle of a ticket.
-        _ = self.knowledge, self.security, self.planning, self.staging
+        _ = self.knowledge, self.security, self.planning, self.staging, self.building
         self.lessons = Lessons(con, factory.spec.lessons)
         # Builds another Orchestrator (own DB connection and tracker) for a worker thread; set by the CLI for a
         # file-backed runner. Without it the line stays serial whatever `concurrency` says.
@@ -232,6 +233,11 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
     def planning(self):
         """The planning part; None when it is off (planning_part.py)."""
         return planning_part.part(self.f)
+
+    @property
+    def building(self):
+        """The execution part; None when it is off (execution_part.py)."""
+        return execution_part.part(self.f)
 
     # ------------------------------------------------------------------ loop
 
@@ -1008,6 +1014,13 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         if notes:
             self.steer(key, notes, by="handoff")
         changed = Workspace.changed_files(path) if path.exists() else []
+        if self.building is None and path.exists():  # how every change is made here, so the rules for edits hold
+            blocked = execution_part.look_over(self, t, path, changed)
+            if blocked:
+                why = f"the plan does not allow {', '.join(blocked)}"
+                self.set_flags(t, human_edited=True)
+                self.transition(self.ticket(key), "implement", "handed_back_no_change", why=why)
+                return self.ticket(key).state  # implement takes it to the plan, for a person to approve
         self.set_flags(t, human_edited=bool(changed) or t.flags.get("human_edited", False), evidence=None)
         if changed:
             self.set_flags(self.ticket(key), changed=sorted(set(t.flags.get("changed", [])) | set(changed)))

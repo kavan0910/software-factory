@@ -93,6 +93,7 @@ subsystems:
   security: builtin                                # the same choices
   planning: builtin                                # `off`: people bring their plans, with `factory plan`
   release: builtin                                 # used when release.enabled is true
+  execution: builtin                               # `off`: people build, in the ticket's worktree
 
 paths:
   state_db: .factory-state.nosync/factory.db       # .nosync: iCloud must never sync a live SQLite file

@@ -16,6 +16,7 @@ from typing import Any, Literal, Protocol, runtime_checkable
 
 from .models import Change, Check, Finding, Plan
 from .releases import ReleaseProfile
+from .replies import Change as Edits
 from .replies import Question, TechReview
 
 
@@ -249,6 +250,45 @@ class Releasing(Protocol):
 
     def stop(self, live: Live) -> None:
         """Take it down. One that is gone already is not an error."""
+
+
+# ------------------------------------------------------------------------------------------------ execution
+
+
+class Look(Protocol):
+    """The ticket's checkout, to read. There is no way to write to it: what a part wants changed, it returns."""
+
+    def files(self) -> list[str]: ...
+
+    def read(self, path: str) -> str | None:
+        """The whole file; None when it is not there or not yours to see."""
+
+
+@dataclass
+class Job:
+    """One round of building. The first has no evidence; a later one says what failed, and nothing that is hidden from
+    whoever builds."""
+
+    ticket: dict  # as in Request
+    plan: Plan  # approved
+    look: Look
+    patterns: str = ""  # how this repo does things
+    files: dict[str, str] = field(default_factory=dict)  # the ones the plan names, and those most like the request
+    partial: dict[str, str] = field(default_factory=dict)  # which of these are cut, and how
+    loop: int = 0
+    sensitive: list[str] = field(default_factory=list)  # globs; allowed only when plan.touches_sensitive
+    evidence: list[dict] = field(default_factory=list)  # {"check", "output_tail"}: what failed the last time
+    so_far: str = ""  # the diff of the rounds before this one
+    so_far_cut: str = ""  # what is missing from it
+    chore: dict | None = None  # {name, title, prompt, paths}: a standing recipe it follows
+
+
+@runtime_checkable
+class Building(Protocol):
+    """Writes the change an approved plan asks for. Its edits go through the same rules as anybody's, and it never says
+    whether they are good: whoever runs it checks them, and comes back with what failed."""
+
+    def build(self, ask: Ask, job: Job) -> Edits: ...
 
 
 class NoAnswer(RuntimeError):

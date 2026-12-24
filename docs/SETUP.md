@@ -486,6 +486,7 @@ subsystems:
   security: builtin                # the same choices (packages/security)
   planning: builtin                # the same choices (packages/planning)
   release: builtin                 # the same choices (packages/release)
+  execution: builtin               # the same choices (packages/execution)
 ```
 
 `off` has to be said. If the part that is named can't be loaded, the factory does not start: decisions hold plans back,
@@ -510,8 +511,17 @@ it back, opens the incident and files the hot-fix. `release.enabled` says whethe
 feature flags stay off. Turning it off does not stop a version that is up. A part that deploys somewhere else can give
 an address as the `ref` of what it started. It keeps no database either.
 
-Your own part is an object with the methods of `swf_records.parts.Knowledge`, `Security`, `Planning` or
-`Releasing`.
+`execution` writes the change. It gets the approved plan, reads the ticket's checkout and returns edits; it can't write
+there itself. The factory applies them under its own rules (sensitive files, hooks, the hidden scenarios) and then runs
+every check itself, so a part never says whether its own work is good. With `execution: off` the factory hands each
+ticket to a person: somebody builds it in the ticket's worktree, by hand or with their own agent, and `factory resume
+KEY --handoff` sends it to the checks. What fails comes back to them the same way.
+Their change goes through the same rules: a sensitive file that the plan does not allow sends the ticket back for a new
+plan, and the edit hooks run on what they changed. Two things still write files with `off`: the E2E agent, under `e2e/`
+only, and a chore whose recipe is a command. The checks are not a part that can be turned off. It keeps no database.
+
+Your own part is an object with the methods of `swf_records.parts.Knowledge`, `Security`, `Planning`,
+`Releasing` or `Building`.
 `swf_records.testing` has the tests it must pass. `factory/tests/standin_*.py` are complete ones, in about 60 lines each.
 
 ### Backups

@@ -423,6 +423,7 @@ class SubsystemsSpec(Strict):
     security: str = "builtin"
     planning: str = "builtin"
     release: str = "builtin"
+    execution: str = "builtin"
 
     @field_validator("*", mode="before")
     @classmethod
