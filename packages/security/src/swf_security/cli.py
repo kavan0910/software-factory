@@ -192,11 +192,13 @@ def cmd_check(p: Security, a) -> int:
         return 3
     print(f"{s['passed']} attacks refused, {s['blocked_the_change']} got through, {s['advice']} worth a look")
     unlisted = s.get("routes_unlisted")
-    n = s["changed_not_tried"]
+    late = s.get("changed_left_out", 0)
+    n = s["changed_not_tried"] - late
     if n and not unlisted:  # worth knowing, and no reason to fail every change
-        print(f"{n} routes this change can reach were not attacked: no attack fits, or no time")
+        print(f"{n} routes this change can reach were not attacked: no attack fits them, or the app does not list them")
     missed = s["pages_not_tried"] + s["could_not_run"]
     gaps = [f"{missed} checks did not run"] if missed else []
+    gaps += [f"{late} attacks or routes were left out: too many routes, or no time"] if late else []
     gaps += ["the copy did not say what it serves, so its routes were not attacked"] if unlisted else []
     return _exit(gaps, bool(got.evidence))
 

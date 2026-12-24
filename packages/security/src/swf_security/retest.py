@@ -52,6 +52,7 @@ class Result:
     error: str = ""  # staging could not be built or started
     known: bool = False  # there was a known flaw to check, so not being able to is a person's to settle
     not_tried: int = 0  # operations the change can reach that no attack was run on
+    left_out: int = 0  # those of `not_tried` an attack may fit: the change reaches too many routes, or time ran out
     unlisted: bool = False  # the app never said what it serves, so nobody knows which attacks fit
     pages_not_tried: int = 0  # browser proofs the change called for that did not run (no browser here, or no time)
 
@@ -106,6 +107,7 @@ class Result:
             "blocked_the_change": n("block"),
             "advice": n("advice"),
             "could_not_run": n("infra"),
+            **({"changed_left_out": self.left_out} if self.left_out else {}),
             **({"routes_unlisted": 1} if self.unlisted else {}),
             **({"error": "staging could not start"} if self.error else {}),
         }
@@ -176,8 +178,9 @@ def _touched(tree: Path, changed: list[str]) -> list[dict]:
 
 def _changed(
     ops: list[dict], touched: list[dict], scope: dict, done: set[tuple[str, str]], browser: bool = False
-) -> tuple[list[dict], int]:
-    """(proofs for the operations the change can reach, how many of those get none). `done` is the (class, op) pairs
+) -> tuple[list[dict], int, int]:
+    """(proofs for the operations the change can reach, how many of those get none, how many of these only because
+    the change reaches more than CHANGED). `done` is the (class, op) pairs
     another check already runs, so a route keeps the shapes it is not yet covered for even when one shape is. With
     `browser`, a reached route's browser proofs run too (a server change can stop it escaping what a page shows)."""
     where, undocumented = surface.join(ops, touched)
@@ -193,7 +196,8 @@ def _changed(
     covered = {op for _, op in done}
     tried = {p["op"] for p in proofs} | (covered & set(chosen))
     untried = sum(op not in tried for op in chosen)
-    return proofs, untried + (len(where) - len(chosen)) + len(undocumented)
+    over = len(where) - len(chosen)
+    return proofs, untried + over + len(undocumented), over
 
 
 def _frontend_changed(lab, repo: str, changed: list[str] | None) -> bool:
@@ -249,7 +253,7 @@ def run(
                     alike = _siblings(ops, scope, own, {p["op"] for _, _, p in wanted})
                     wanted += [(dict(own), "sibling", p) for p in alike]
                 done = {(p["class"], p["op"]) for _, _, p in wanted}
-                proofs, res.not_tried = _changed(ops, touched, scope, done, in_browser)
+                proofs, res.not_tried, res.left_out = _changed(ops, touched, scope, done, in_browser)
                 about = {"id": 0, "title": "A route this change can reach"}
                 wanted += [({**about, "severity": _severity(p)}, "changed", p) for p in proofs]
             except Exception as e:  # noqa: BLE001 - the ticket's own check still decides; the gap is recorded
@@ -270,6 +274,7 @@ def run(
                     res.pages_not_tried += 1
                 else:
                     res.not_tried += 1
+                    res.left_out += 1
                 continue
             r = staging.prove(out, proof)
             res.checks.append(

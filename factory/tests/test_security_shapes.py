@@ -535,7 +535,7 @@ def test_the_changed_gate_keeps_shapes_a_known_proof_does_not_cover(monkeypatch)
     monkeypatch.setattr(surface, "join", lambda ops, touched: ({"GET /api/tasks/{task_id}": "routes.py"}, []))
     ops = [{"method": "GET", "path": "/api/tasks/{task_id}", "params": ["task_id"]}]
     done = {("access-control", "GET /api/tasks/{task_id}")}  # a known finding already runs this shape
-    proofs, untried = retest._changed(ops, [{}], SCOPE, done)
+    proofs, untried, _ = retest._changed(ops, [{}], SCOPE, done)
     classes = {p["class"] for p in proofs}
     assert "signed-out" in classes and "access-control" not in classes  # the uncovered shape still runs
     assert untried == 0  # the route is covered, so it is not counted as "no attack fit it"

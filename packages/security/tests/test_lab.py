@@ -13,7 +13,7 @@ from swf_records import load
 from swf_records.parts import Answer, NoAnswer
 from swf_records.replies import Edit, ExploitPlan, ReconReport, TriageReport
 from swf_records.testing import SecurityContract
-from swf_security import campaign, cli, code, source_review, tables, view
+from swf_security import campaign, cli, code, retest, source_review, tables, view
 
 ORDER = "GET /api/orders/{order_id}"
 OPENAPI = {
@@ -180,6 +180,13 @@ def test_a_change_is_stopped_for_what_it_opens_and_not_for_what_was_there(home, 
     (repo / "app.py").write_text(ROUTES + "\n\n@router.get('/api/about')\ndef about():\n    return 2\n")
     code_, out = check(urls["shut"], urls["shut"])
     assert code_ == 0 and "1 routes this change can reach were not attacked" in out.out  # said, and not a failure
+    # an attack that fits and was left out is not that: the check did not cover the change
+    (repo / "app.py").write_text(ROUTES + "\n# changed\n")
+    for limit, value in (("GATE_S", -1), ("CHANGED", 0)):
+        with monkeypatch.context() as m:
+            m.setattr(retest, limit, value)
+            code_, out = check(urls["shut"], urls["shut"])
+        assert code_ == 3 and "left out: too many routes, or no time" in out.err, limit
     # it could not be tried: never a pass, and it says why
     code_, out = check("http://127.0.0.1:9", "http://127.0.0.1:9")
     assert code_ == 3 and "did not say what it serves" in out.err
