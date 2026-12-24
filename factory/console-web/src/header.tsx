@@ -41,6 +41,7 @@ export function usePages() {
   const { me, user, can, projects } = useAuth();
   return PAGES.filter((p) =>
     (p.id === "knowledge" || p.id === "system") && !me?.parts.knowledge ? false
+    : p.id === "security" && !me?.parts.security ? false
     : p.id === "users" ? !!user && can.admin
     : p.id === "benchmarks" || p.id === "definition" ? can.admin
     : p.id === "security" || p.id === "knowledge" || p.id === "system" ? can.admin || projects.length > 0

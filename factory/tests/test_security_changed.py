@@ -2,13 +2,15 @@
 it, and says what it did not try. Also: the scan a risky merge asks for."""
 
 import json
+import types
 
 import pytest
+from swf_security import surface
+from swf_security import view as security_view
 from test_build import SUB, dev, drive_to_implement
 from test_security_loop import DEAD, READ, WRITE, checks, no_rate_limit, stage, urls  # noqa: F401 - fixtures
 
-from swfactory import db, report, security_view
-from swfactory.redteam import surface
+from swfactory import db, report
 
 ROUTES = {
     "action": "write",
@@ -162,19 +164,22 @@ def test_which_routes_a_change_can_reach(app, changed, reached):
 )
 def test_a_risky_merge_asks_for_one_scan_without_a_model(line, verify, asked):
     for _ in range(2):
-        assert security_view.after_merge(line.f, line.con, "T-1", "pilot-tasktracker", verify, 0) is asked
+        t = types.SimpleNamespace(key="T-1", repo="pilot-tasktracker", flags={"verify": verify})
+        line.orch.security_merged(t)
+    assert bool(db.get_control(line.scon, "security_scan_queue", "")) is asked
     started = []
 
     class Proc:
         def poll(self):
             return 0
 
-    def start(f, repo, review):
+    def start(repo, review):
         started.append((repo, review))
         return Proc()
 
     line.f.spec.security.scan_review = True  # the paid review belongs to the schedule, not to a merge
     for _ in range(2):
-        security_view.tick(line.orch, start=start)
+        line.lab.start_scan = start
+        security_view.tick(line.lab)
     assert started == ([("pilot-tasktracker", False)] if asked else [])
-    assert db.get_control(line.con, "security_scan_queue", "") == ""
+    assert db.get_control(line.scon, "security_scan_queue", "") == ""

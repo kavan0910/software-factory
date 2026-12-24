@@ -16,12 +16,13 @@ dependencies = [
     "pyyaml>=6.0.4",
     "swf-base",
     "swf-knowledge",
+    "swf-security",
     "swf-records",
     "uvicorn[standard]>=0.56.0",
 ]
 
 [project.optional-dependencies]
-# Browser proofs (cross-site scripting, swfactory/redteam/browser.py). After installing: `playwright install chromium`.
+# Browser proofs (cross-site scripting, packages/security). After installing: `playwright install chromium`.
 browser = ["playwright>=1.66.0"]
 # Search by meaning in the knowledge base and the lessons (swf_base/embedding.py): a small model that runs on this
 # computer. Then set `rag.embedder: fastembed`.
@@ -30,6 +31,7 @@ semantic = ["swf-base[semantic]"]
 [tool.uv.sources]  # the parts that can be installed without the factory: ../packages
 swf-base = { path = "../packages/base", editable = true }
 swf-knowledge = { path = "../packages/knowledge", editable = true }
+swf-security = { path = "../packages/security", editable = true }
 swf-records = { path = "../packages/records", editable = true }
 
 [project.scripts]

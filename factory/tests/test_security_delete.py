@@ -12,9 +12,8 @@ import uvicorn
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
-
-from swfactory.redteam import generate, steps
-from swfactory.redteam.probes import Guard
+from swf_security import generate, steps
+from swf_security.probes import Guard
 
 SCOPE = {
     "allowed_methods": ["GET", "POST", "PATCH", "DELETE"],

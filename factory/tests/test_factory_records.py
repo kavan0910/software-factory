@@ -94,8 +94,8 @@ def test_a_disk_that_cannot_be_written_does_not_stop_the_ticket(build_line, monk
     assert line.state(key) == "awaiting-review" and line.events("records_error")
 
 
-def test_findings_keep_what_proved_them_apart_and_leave_drills_out(line):
-    con = line.con
+def test_findings_keep_what_proved_them_apart_and_leave_drills_out(secures, line):
+    con = line.scon
     for cid, plants in (("rt-1", ""), ("rt-2", "idor")):
         con.execute(
             "INSERT INTO redteam_campaigns (id, target, plants, started_at, status) VALUES (?, 'app', ?, 1, 'done')",
@@ -111,15 +111,14 @@ def test_findings_keep_what_proved_them_apart_and_leave_drills_out(line):
         "INSERT INTO source_findings (fp, repo, source, first_scan, last_scan, severity, title, file, why, status,"
         " found_at) VALUES ('f', 'app', 'review', 1, 1, 'low', 'Weak hash used', 'a.py', 'w', 'gone', 1)"
     )
-    from swfactory import db
-
-    db.event(con, None, "redteam_verified", 5.0, finding=1, outcome="reproduced")
-    attack, source = records.findings(con, ["app"])
+    con.execute("UPDATE redteam_findings SET still_works = 1, checked_at = 5.0 WHERE id = 1")
+    part = line.orch.security
+    attack, source = records.findings(part, ["app"])
     assert (attack.id, attack.status, attack.proven) == ("attack-1", "regressed", True)
     assert attack.proof.still_works is True and attack.proof.checked_at == 5.0
     assert (source.id, source.status, source.proven, source.proof) == ("source-1", "fixed", False, None)
     assert all(load(dump(f)).private for f in (attack, source))
-    assert records.findings(con, ["other"]) == [] == records.findings(con, [])
+    assert records.findings(part, ["other"]) == [] == records.findings(part, [])
 
 
 def test_a_decision_survives_the_trip(knows, line):

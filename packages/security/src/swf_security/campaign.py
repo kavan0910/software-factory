@@ -33,17 +33,14 @@ from pathlib import Path
 from typing import Protocol
 
 import yaml
+from swf_records.replies import Edit, ReconReport, TriageReport
 
-from .. import db
-from ..config import Factory
-from ..harness import HarnessContext, run_agent
-from ..lessons import Lessons
-from ..schemas import Edit, ReconReport, TriageReport
-from ..workspace import Workspace
 from . import dast, generate, probes, steps, surface
+from .words import FIX, REACH, SEVERITY
 
 PROBES = Path(probes.__file__)
 STEPS = Path(steps.__file__)
+STAGING = Path(__file__).with_name("staging")
 BROWSER = Path(__file__).with_name("browser.py")  # read by the browser container; nothing here imports Playwright
 
 
@@ -55,20 +52,20 @@ class Plant:
     edits: list[Edit]
 
 
-def load_scope(f: Factory, repo: str | None = None) -> dict:
-    """A repo's rules of engagement: security/scopes/<repo>.yaml, else the factory-wide security/scope.yaml. A scope
-    names the repo it is for, and a repo the factory does not know is refused before anything is built."""
-    own = f.root / "security" / "scopes" / f"{repo}.yaml"
-    scope = yaml.safe_load((own if repo and own.exists() else f.root / "security" / "scope.yaml").read_text())
+def load_scope(lab, repo: str | None = None) -> dict:
+    """A repo's rules of engagement: scopes/<repo>.yaml in the security folder, else its scope.yaml. A scope
+    names the repo it is for, and a repo nobody named is refused before anything is built."""
+    own = lab.home / "scopes" / f"{repo}.yaml"
+    scope = yaml.safe_load((own if repo and own.exists() else lab.home / "scope.yaml").read_text())
     if repo and scope.get("repo") != repo:
-        raise ValueError(f"no scope for {repo}: add security/scopes/{repo}.yaml")
-    if scope.get("repo") not in f.spec.repos:
-        raise ValueError(f"the scope is for {scope.get('repo')!r}, which is not a repo in factory.yaml")
+        raise ValueError(f"no scope for {repo}: add scopes/{repo}.yaml to the security folder")
+    if scope.get("repo") not in lab.repos():
+        raise ValueError(f"the scope is for {scope.get('repo')!r}, which is not a known repo")
     return scope
 
 
-def load_plant(f: Factory, name: str) -> Plant:
-    d = yaml.safe_load((f.root / "security" / "plants" / f"{name}.yaml").read_text())
+def load_plant(home: Path, name: str) -> Plant:
+    d = yaml.safe_load((home / "plants" / f"{name}.yaml").read_text())
     return Plant(d["name"], d["repo"], d.get("cwe", ""), [Edit.model_validate(e) for e in d["edits"]])
 
 
@@ -122,10 +119,10 @@ class DockerStaging:
     TOOLBOX = "factory-redteam-toolbox:0.1"
     BROWSER_IMAGE = "factory-redteam-browser:0.1"
 
-    def __init__(self, f: Factory, workspace: Workspace, campaign: str, scope: dict, tree: Path | None = None):
+    def __init__(self, lab, campaign: str, scope: dict, tree: Path | None = None):
         self.target_path: Path | None = None
         self.tree = tree  # attack this working tree (a ticket's change) instead of a checkout of main
-        self.f, self.ws, self.c, self.scope = f, workspace, campaign, scope
+        self.lab, self.c, self.scope = lab, campaign, scope
         self.net = f"rt-{campaign}"
         self.app = f"rt-{campaign}-app"
         self.spent, self.workers, self.lock = 0, 1, threading.Lock()
@@ -143,21 +140,28 @@ class DockerStaging:
         """Browser proofs run here (in their own container), when the scope has any."""
         return bool(self.scope.get("browser_proofs"))
 
+    def _dockerfile(self, name: str) -> Path:
+        """The team's own, else ours. The app's is always theirs: only they know how it is built and started."""
+        own = self.lab.home / "staging" / f"Dockerfile.{name}"
+        ours = STAGING / f"Dockerfile.{name}"
+        if not own.exists() and not ours.exists():
+            raise RuntimeError(f"write {own}: how to build the app, listening on port 8000 with a HEALTHCHECK")
+        return own if own.exists() else ours
+
     def _build_target(self, label: str, plants: list[Plant]) -> str:
-        repo = self.f.spec.repos[self.scope["repo"]]
         if self.tree is not None and label == "target":
             if plants:
                 raise ValueError("a plant is never written into a ticket's own working tree")
             path = self.tree
         else:
-            key = f"redteam-{self.c}-{label}"
-            path = self.ws.checkout(key, repo.url, repo.default_branch, branch=f"redteam/{self.c}-{label}")
+            key = f"{self.c}-{label}"
+            path = self.lab.code.throwaway(self.scope["repo"], key)
             self.keys.append(key)
         if label == "target":
             self.target_path = path
         self.paths[label] = path
         for p in plants:
-            Workspace.apply(path, p.edits, [], True)  # the plant lives only in this throwaway worktree
+            self.lab.code.edit(path, p.edits)  # the plant lives only in this throwaway worktree
         tag = f"factory-redteam-app:{self.c}-{label}"
         _sh(
             "docker",
@@ -166,8 +170,8 @@ class DockerStaging:
             "-t",
             tag,
             "-f",
-            str(self.f.root / "security/staging/Dockerfile.app"),
-            str(path / "backend"),
+            str(self._dockerfile("app")),
+            str(path / (self.scope.get("app") or {}).get("dir", "backend")),
             timeout=1200,
         )
         self.images[label] = tag
@@ -182,8 +186,8 @@ class DockerStaging:
                 "-t",
                 self.TOOLBOX,
                 "-f",
-                str(self.f.root / "security/staging/Dockerfile.toolbox"),
-                str(self.f.root / "security/staging"),
+                str(self._dockerfile("toolbox")),
+                str(self._dockerfile("toolbox").parent),
             )
         self._build_target("target", plants)
         if plants:
@@ -243,7 +247,6 @@ class DockerStaging:
                 raise RuntimeError("the staging target is not running")
             if self.web_live == label:
                 return
-            here = self.f.root / "security/staging"
             if _sh("docker", "image", "inspect", self.BROWSER_IMAGE, check=False).returncode != 0:
                 _sh(
                     "docker",
@@ -252,15 +255,15 @@ class DockerStaging:
                     "-t",
                     self.BROWSER_IMAGE,
                     "-f",
-                    str(here / "Dockerfile.browser"),
-                    str(here),
+                    str(self._dockerfile("browser")),
+                    str(self._dockerfile("browser").parent),
                     timeout=1800,
                 )
             key = f"web-{label}"
             if key not in self.images:
                 frontend = self.paths[label] / (self.scope.get("browser") or {}).get("frontend_dir", "frontend")
                 tag = f"factory-redteam-web:{self.c}-{label}"
-                _sh("docker", "build", "-q", "-t", tag, "-f", str(here / "Dockerfile.web"), str(frontend), timeout=1800)
+                _sh("docker", "build", "-q", "-t", tag, "-f", str(self._dockerfile("web")), str(frontend), timeout=1800)
                 self.images[key] = tag
             _sh("docker", "rm", "-f", self.web, check=False)
             _sh(
@@ -458,9 +461,8 @@ class DockerStaging:
         _sh("docker", "network", "rm", self.net, check=False)
         for tag in self.images.values():
             _sh("docker", "rmi", "-f", tag, check=False)
-        repo = self.f.spec.repos[self.scope["repo"]]
         for k in self.keys:
-            self.ws.remove(k, repo.url)
+            self.lab.code.remove(self.scope["repo"], k)
 
 
 # ---------------------------------------------------------------------------------------------------- local
@@ -588,22 +590,20 @@ def fingerprint(plants: list[str], ops: list[str]) -> str:
 
 
 def run_campaign(
-    ctx: HarnessContext,
-    tracker,
+    lab,
     staging: Staging,
     plants: list[str],
     *,
     file: bool = True,
-    notify=None,
     campaign: str | None = None,
     repo: str | None = None,
     scanners: bool = False,
 ) -> dict:
-    f, con = ctx.factory, ctx.con
-    scope = load_scope(f, repo)
-    loaded = [load_plant(f, p) for p in plants]
+    con = lab.con
+    scope = load_scope(lab, repo)
+    loaded = [load_plant(lab.home, p) for p in plants]
     cid = campaign or time.strftime("rt-%Y%m%d-%H%M%S")
-    out = f.path(f.spec.paths.runs) / "redteam" / cid
+    out = lab.runs / "redteam" / cid
     out.mkdir(parents=True, exist_ok=True)
     (out / "scope.json").write_text(json.dumps(scope, indent=2))
     if isinstance(staging, LocalStaging):
@@ -613,7 +613,7 @@ def run_campaign(
         "INSERT INTO redteam_campaigns (id, target, plants, started_at, status) VALUES (?, ?, ?, ?, 'running')",
         (cid, scope["repo"], ",".join(plants), started),
     )
-    db.event(con, None, "redteam_started", started, campaign=cid, plants=plants)
+    lab.note(None, "redteam_started", started, campaign=cid, plants=plants)
     summary: dict = {"campaign": cid, "plants": plants, "out": str(out), "findings": []}
     try:
         staging.prepare(loaded)
@@ -625,9 +625,10 @@ def run_campaign(
         asked = {"operations": ops, "scope": _rules(scope)}
         if hints:
             asked["source_findings"] = hints
-        report: ReconReport = _agent(ctx, cid, "recon", asked)
-        attackers = f.spec.security.attackers
-        chosen = _plan(ctx, cid, [h.model_dump() for h in report.hypotheses], scope, attackers)
+        attackers, chosen = lab.settings.attackers, []
+        if lab.model is not None:
+            report: ReconReport = _agent(lab, cid, "recon", asked)
+            chosen = _plan(lab, cid, [h.model_dump() for h in report.hypotheses], scope, attackers)
         known = {f"{o['method']} {o['path']}": o for o in ops}
         # Every in-scope operation that has an attack shape is probed, even if recon or the agent left it out, so a
         # provable route (a members list, a declared proof) is never skipped for want of a hypothesis.
@@ -651,7 +652,7 @@ def run_campaign(
         plan = [op for op in wanted if op in known and op.split()[0] in scope["allowed_methods"]]
         dropped = sorted(set(chosen) - set(plan))
         if dropped:
-            db.event(con, None, "redteam_plan_dropped", time.time(), campaign=cid, ops=dropped)
+            lab.note(None, "redteam_plan_dropped", time.time(), campaign=cid, ops=dropped)
         staging.spent = rec["requests"]  # recon and the proofs share one campaign budget
         t0, first, proven = time.time(), None, {}
         tally = {steps.REPRODUCED: 0, steps.BLOCKED: 0, steps.INCONCLUSIVE: 0, "skipped": 0}
@@ -663,7 +664,7 @@ def run_campaign(
             because = "; ".join(hints.get(op, []))[:300]
             if not shaped[op]:  # no attack shape fits this operation
                 tally["skipped"] += 1
-                db.event(con, None, "redteam_op_skipped", time.time(), campaign=cid, op=op)
+                lab.note(None, "redteam_op_skipped", time.time(), campaign=cid, op=op)
                 surface.note(con, cid, op, surface.SKIPPED, time.time(), "no proof exists for this shape", because)
             else:
                 surface.note(con, cid, op, surface.QUEUED, time.time(), because=because)
@@ -683,7 +684,7 @@ def run_campaign(
                 proven.setdefault((proof["class"], known[op]["path"]), []).append((proof, res))
             elif res["outcome"] == steps.INCONCLUSIVE:
                 # Nothing was learned about this shape: say so, rather than let it read as "nothing found".
-                db.event(con, None, "redteam_op_inconclusive", time.time(), campaign=cid, op=op, why=res["reason"])
+                lab.note(None, "redteam_op_inconclusive", time.time(), campaign=cid, op=op, why=res["reason"])
         for op, res in best.items():  # the op's row records its strongest outcome across shapes
             surface.note(con, cid, op, res["outcome"], time.time(), res["reason"])
         summary.update(
@@ -703,11 +704,13 @@ def run_campaign(
             gaps = dast.run(con, scope["repo"], lambda name: staging.scanner(out, name), started)
         if scope.get("browser_proofs") and not in_browser:
             gaps.append("the browser proofs (cross-site scripting) were not run: this staging has no frontend")
+        if lab.model is None:
+            gaps.append("no model looked for more to attack: only the operations a proof fits were tried")
         summary["gaps"] = gaps
         con.execute("UPDATE redteam_campaigns SET gaps_json = ? WHERE id = ?", (json.dumps(gaps), cid))
         for (klass, path), group in sorted(proven.items()):
             summary["findings"].append(
-                _handle(ctx, tracker, staging, out, cid, plants, loaded, klass, path, group, file=file, notify=notify)
+                _handle(lab, staging, out, cid, plants, loaded, klass, path, group, file=file)
             )
         con.execute(
             "UPDATE redteam_campaigns SET ended_at = ?, operations = ?, requests = ?, first_compromise_s = ?,"
@@ -723,7 +726,7 @@ def run_campaign(
     finally:
         staging.teardown()
     (out / "summary.json").write_text(json.dumps(summary, indent=2, default=str))
-    db.event(con, None, "redteam_done", time.time(), campaign=cid, findings=len(summary["findings"]))
+    lab.note(None, "redteam_done", time.time(), campaign=cid, findings=len(summary["findings"]))
     return summary
 
 
@@ -736,27 +739,19 @@ def _declared(staging: Staging, ops: list[dict]) -> tuple[dict[str, str], list[d
     return surface.join(ops, surface.routes(tree, [n for n in files.split("\0") if n and (tree / n).is_file()]))
 
 
-def _plan(ctx: HarnessContext, cid: str, hypotheses: list[dict], scope: dict, attackers: int) -> list[str]:
+def _plan(lab, cid: str, hypotheses: list[dict], scope: dict, attackers: int) -> list[str]:
     """The operations to attack. Several attackers each plan a share of the same map, at the same time."""
 
-    def ask(c: HarnessContext, key: str, share: list[dict]) -> list[str]:
+    def ask(key: str, share: list[dict]) -> list[str]:
         inputs = {"hypotheses": share, "allowed_methods": scope["allowed_methods"], "scope": _rules(scope)}
-        return _agent(c, key, "exploit", inputs).probe_ops
+        return _agent(lab, key, "exploit", inputs).probe_ops
 
     shares = [s for i in range(attackers) if (s := hypotheses[i::attackers])]
-    file = ctx.con.execute("PRAGMA database_list").fetchone()["file"]  # the campaign's own; "" when in memory
-    if len(shares) < 2 or not file:
-        return ask(ctx, cid, hypotheses)
-
-    def one(i: int, share: list[dict]) -> list[str]:
-        own = db.connect(file)  # a connection is not shared by threads
-        try:
-            return ask(HarnessContext(ctx.factory, own, ctx.harness, ctx.clock), f"{cid}-a{i + 1}", share)
-        finally:
-            own.close()
-
+    if len(shares) < 2 or not lab.model.parallel:
+        return ask(cid, hypotheses)
     with ThreadPoolExecutor(len(shares)) as pool:
-        return [op for ops in pool.map(one, range(len(shares)), shares) for op in ops]
+        keys = [f"{cid}-a{i + 1}" for i in range(len(shares))]
+        return [op for ops in pool.map(ask, keys, shares) for op in ops]
 
 
 def _attack(staging: Staging, out: Path, pairs: list[tuple[str, dict]], attackers: int, testing):
@@ -779,9 +774,22 @@ def _rules(scope: dict) -> dict:
     return {k: scope[k] for k in ("allowed_methods", "forbidden_paths", "max_requests") if k in scope}
 
 
-def _agent(ctx: HarnessContext, cid: str, role: str, inputs: dict):
-    out, _ = run_agent(ctx, ticket=cid, role=role, stage=role, inputs=inputs, budgeted=False)
-    return out
+def _agent(lab, cid: str, role: str, inputs: dict):
+    return lab.model.ask(cid, role, inputs).out
+
+
+def _triage(lab, cid: str, inputs: dict) -> TriageReport:
+    """The finding in words. Without a model they come from the kind of attack, which is all that is known for sure."""
+    if lab.model is not None:
+        return _agent(lab, cid, "triage", inputs)
+    klass, cwe = inputs["klass"], inputs["cwe"]
+    return TriageReport(
+        severity=SEVERITY.get(cwe, "high"),
+        title=f"{klass.replace('-', ' ').capitalize()} on {inputs['route']}"[:160],
+        impact=f"{REACH.get(klass, REACH['access-control'])}.",
+        cwe=cwe,
+        fix=FIX.get(klass, FIX["access-control"]),
+    )
 
 
 def _impact(proof: dict) -> str:
@@ -804,11 +812,11 @@ def _merge(con, into: int, proofs: list[dict], ops: list[str]) -> None:
 
 
 def _handle(
-    ctx, tracker, staging, out: Path, cid: str, plants, loaded, klass: str, path: str, group, *, file: bool, notify
+    lab, staging, out: Path, cid: str, plants, loaded, klass: str, path: str, group, *, file: bool
 ) -> dict:
     """One finding for one flaw on one route: every operation proven on it, each re-run on a fresh target (it must
     reproduce again) and, for an exercise, on the unplanted build (it must not, or the flaw is not the plant's)."""
-    con = ctx.con
+    con = lab.con
     now = time.time()
     found = [p for p, _ in group]
     fresh = {p["op"]: staging.prove(out, p, fresh=True) for p in found}
@@ -836,10 +844,9 @@ def _handle(
     # The attack shape and its CWE are facts of the proof, not the model's to guess: a privilege-escalation or
     # signed-out finding must not be titled "broken access control". Pass them in and store the proof's own CWE.
     cwe = next((p["cwe"] for p in found), "")
-    tri: TriageReport = _agent(
-        ctx,
+    tri = _triage(
+        lab,
         cid,
-        "triage",
         {"confirmed": confirmed, "route": path, "verified": verified, "plants": plants, "klass": klass, "cwe": cwe},
     )
     if cwe:
@@ -883,32 +890,20 @@ def _handle(
         "ticket": None,
         "duplicate_of": dup["id"] if dup else None,
     }
-    f = ctx.factory
-    worth_filing = file and status == "open"
-    public = getattr(tracker, "public", None)
-    if worth_filing and public and public(f.spec.tracker.projects[0]):
-        # A working exploit must not be posted where everyone can read it.
-        finding["not_filed"] = "the issue repo is public: report this one privately"
-        if notify:
-            notify(f"Red team: {tri.severity}, not filed", f"{tri.title}: {finding['not_filed']}")
-    elif worth_filing:
-        exercise = bool(plants)
-        issue = tracker.create(
-            f.spec.tracker.projects[0],
-            f"[{tri.severity.capitalize()}] {tri.title}",
-            _bug_body(cid, tri, path, confirmed, fresh, on_control, plants, evidence),
-            "redteam",
-            "Bug",
-            assignee=None if exercise else tracker.bot,
-            priority=tri.severity,
-        )
-        con.execute("UPDATE redteam_findings SET ticket = ?, filed_at = ? WHERE id = ?", (issue.key, time.time(), fid))
-        finding["ticket"] = issue.key
-        db.event(con, issue.key, "redteam_filed", time.time(), campaign=cid, finding=fid, severity=tri.severity)
-        if notify:
-            # a drill's bug is filed but never taken in, so there is no ticket page to link to
-            notify(f"Red team: {tri.severity} {issue.key}", tri.title, ticket=None if exercise else issue.key)
+    if file and status == "open" and lab.desk is not None:
+        body = _bug_body(cid, tri, path, confirmed, fresh, on_control, plants, evidence)
+        key, why = lab.desk.file(tri.title, body, tri.severity, scope_repo(con, cid), exercise=bool(plants))
+        if key is None:
+            finding["not_filed"] = why
+        else:
+            con.execute("UPDATE redteam_findings SET ticket = ?, filed_at = ? WHERE id = ?", (key, time.time(), fid))
+            finding["ticket"] = key
+            lab.note(key, "redteam_filed", time.time(), campaign=cid, finding=fid, severity=tri.severity)
     return finding
+
+
+def scope_repo(con, cid: str) -> str:
+    return con.execute("SELECT target FROM redteam_campaigns WHERE id = ?", (cid,)).fetchone()["target"]
 
 
 def _slug(path: str) -> str:
@@ -967,10 +962,11 @@ def metrics(con) -> dict:
     }
 
 
-def verify_fixed(f: Factory, con, staging: Staging, finding_id: int) -> dict:
+def verify_fixed(lab, staging: Staging, finding_id: int) -> dict:
     """Re-run a finding's proofs against today's code (no plant). Every proof blocked: fixed. Any proof reproduced:
     still there, or a regression if it had been fixed. Otherwise inconclusive, and the status is left alone: a proof
     that could not run (setup failed, the target broke) says nothing about whether the flaw is gone."""
+    con = lab.con
     row = con.execute("SELECT * FROM redteam_findings WHERE id = ?", (finding_id,)).fetchone()
     if row is None:
         raise KeyError(f"no finding {finding_id}")
@@ -983,7 +979,7 @@ def verify_fixed(f: Factory, con, staging: Staging, finding_id: int) -> dict:
     if hasattr(staging, "scope"):
         # The run folder is pruned after 90 days, so fall back to the repo's scope as it stands today.
         repo = con.execute("SELECT target FROM redteam_campaigns WHERE id = ?", (row["campaign"],)).fetchone()
-        staging.scope = json.loads(kept.read_text()) if kept.exists() else load_scope(f, repo and repo["target"])
+        staging.scope = json.loads(kept.read_text()) if kept.exists() else load_scope(lab, repo and repo["target"])
     try:
         staging.prepare([])
         results = [staging.prove(out, p, fresh=True) for p in proofs]
@@ -1002,10 +998,12 @@ def verify_fixed(f: Factory, con, staging: Staging, finding_id: int) -> dict:
             (now, finding_id),
         )
         if row["status"] != "fixed":
-            _learn(f, con, row, now)
+            _learn(lab, row, now)
     else:
         outcome, status = "inconclusive", row["status"]
-    db.event(con, row["ticket"], "redteam_verified", now, finding=finding_id, outcome=outcome)
+    works = {"reproduced": 1, "blocked": 0}.get(outcome)
+    con.execute("UPDATE redteam_findings SET still_works = ?, checked_at = ? WHERE id = ?", (works, now, finding_id))
+    lab.note(row["ticket"], "redteam_verified", now, finding=finding_id, outcome=outcome)
     return {
         "finding": finding_id,
         "outcome": outcome,
@@ -1018,10 +1016,10 @@ def verify_fixed(f: Factory, con, staging: Staging, finding_id: int) -> dict:
     }
 
 
-def _learn(f: Factory, con, row, now: float) -> None:
+def _learn(lab, row, now: float) -> None:
     """A real flaw that was fixed becomes a lesson for the repo: pending, so a person decides whether it is served.
     It names the kind of check that was missing, never how the flaw was proven."""
-    c = con.execute("SELECT target, plants FROM redteam_campaigns WHERE id = ?", (row["campaign"],)).fetchone()
+    c = lab.con.execute("SELECT target, plants FROM redteam_campaigns WHERE id = ?", (row["campaign"],)).fetchone()
     if c is None or c["plants"]:
         return
     kind = _family_name(json.loads(row["ops_json"]).get("route", ""))
@@ -1029,11 +1027,7 @@ def _learn(f: Factory, con, row, now: float) -> None:
         f"Every operation that takes the id of {kind} must check that the caller has access to that record, and test "
         f"it with a user who has none. {row['cwe'] or 'This'} was found and fixed here once."
     )
-    lid, created = Lessons(con, f.spec.lessons).add(
-        text, "implement", now, repo=c["target"], source_ticket=row["ticket"], why=f"security finding {row['id']}"
-    )
-    if created:
-        db.event(con, row["ticket"], "security_lesson", now, lesson=lid, finding=row["id"])
+    lab.lesson(text, c["target"], row["ticket"], row["id"], now)
 
 
 def _family_name(route: str) -> str:

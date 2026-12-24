@@ -25,9 +25,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
-
-from swfactory.redteam import generate, steps
-from swfactory.redteam.probes import Guard
+from swf_security import generate, steps
+from swf_security.probes import Guard
 
 # Fixed sentinels for the mock-only shapes: a value that only appears when the attack actually works. Path traversal
 # now has a real route on the pilot (attachment download), so its sentinel is uploaded by the declared proof itself.
@@ -530,7 +529,7 @@ def test_privilege_escalation_needs_a_roles_section():
 def test_the_changed_gate_keeps_shapes_a_known_proof_does_not_cover(monkeypatch):
     # The bug: a changed route whose access-control shape a known finding already runs would get none of its other
     # shapes (signed-out, etc.). The gate must dedup by (class, op), not by op alone.
-    from swfactory.redteam import retest, surface
+    from swf_security import retest, surface
 
     # surface.join returns `where` as a dict (op -> where-it-was-reached), not a list; the gate must handle that.
     monkeypatch.setattr(surface, "join", lambda ops, touched: ({"GET /api/tasks/{task_id}": "routes.py"}, []))
@@ -544,7 +543,7 @@ def test_the_changed_gate_keeps_shapes_a_known_proof_does_not_cover(monkeypatch)
 
 def test_the_dev_is_told_the_remedy_for_the_actual_shape():
     # A signed-out hole and a list leak are not access-control problems; the Dev must be told the right fix.
-    from swfactory.redteam.retest import Check, Result
+    from swf_security.retest import Check, Result
 
     res = Result(
         checks=[

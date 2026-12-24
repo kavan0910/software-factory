@@ -21,7 +21,9 @@ from swfactory.config import FactoryConfigError, load_factory
 
 def use(root, name) -> None:
     y = root / "factory.yaml"
-    y.write_text(yaml.safe_dump({**yaml.safe_load(y.read_text()), "subsystems": {"knowledge": name}}, sort_keys=False))
+    said = yaml.safe_load(y.read_text())
+    said["subsystems"]["knowledge"] = name
+    y.write_text(yaml.safe_dump(said, sort_keys=False))
 
 
 # ------------------------------------------------------------------------------------------------ which part
@@ -95,7 +97,7 @@ def test_without_ours_its_commands_and_pages_say_so(factory_root, capsys):
         assert e.value.code and ("does not use the built-in knowledge" in said or "install swf-knowledge" in said)
     c = TestClient(create_app(factory_root))
     assert c.get("/api/knowledge").status_code == 404
-    assert c.get("/api/auth/me").json()["parts"] == {"knowledge": False}
+    assert c.get("/api/auth/me").json()["parts"]["knowledge"] is False
     assert "confluence" not in {i["id"] for i in c.get("/api/integrations").json()["items"]}
 
 
@@ -136,7 +138,7 @@ def before(root) -> Path:
 
 def rows(path) -> dict:
     con = sqlite3.connect(path)
-    out = {t: con.execute(f"SELECT * FROM {t} ORDER BY rowid").fetchall() for t in knowledge_part.TABLES}
+    out = {t: con.execute(f"SELECT * FROM {t} ORDER BY rowid").fetchall() for t in knowledge_part.ROWS.tables}
     out["seq"] = sorted(con.execute("SELECT name, seq FROM sqlite_sequence WHERE name LIKE 'kb_%'").fetchall())
     con.close()
     return out
@@ -170,7 +172,7 @@ def test_everything_moves_and_nothing_changes(knows, factory_root):
     con = db.connect(state)
     part = knowledge_part.builtin(f, con)
     home = state.with_suffix(".knowledge.db")
-    assert rows(home) == was and not tables_of(state) & set(knowledge_part.TABLES)
+    assert rows(home) == was and not tables_of(state) & set(knowledge_part.ROWS.tables)
     assert not part.con.execute("PRAGMA foreign_key_check").fetchall()
     assert part.documents().add("new.md", b"a new one", project="default")["id"] == 6  # not 5 again
     [kept] = (state.parent / "backups").glob("*-before-knowledge-moved-*.db")
@@ -184,11 +186,11 @@ def test_everything_moves_and_nothing_changes(knows, factory_root):
 @pytest.mark.parametrize(
     "at",
     [
-        "knowledge_part._back_up = die\n",
+        "from swfactory import moving\nmoving.back_up = die\n",
         "from swf_knowledge import tables\ntables.know = die\n",
         "real = db.set_control\n"
-        "db.set_control = lambda c, k, v: die() if k == knowledge_part.MOVED else real(c, k, v)\n",
-        "knowledge_part._digest = die\n",
+        "db.set_control = lambda c, k, v: die() if k == 'from-factory' else real(c, k, v)\n",
+        "from swfactory import moving\nmoving._digest = die\n",
         "import sqlite3\ncon.set_authorizer(\n"
         "    lambda a, x, *_: die() if a == sqlite3.SQLITE_DROP_TABLE and x == 'map_repos' else sqlite3.SQLITE_OK)\n",
     ],
@@ -203,7 +205,7 @@ def test_killed_at_any_point_the_next_start_finishes_it(knows, factory_root, at)
     p = start(factory_root, GO)
     assert p.wait(60) == 0, p.stderr.read()
     assert rows(state.with_suffix(".knowledge.db")) == was
-    assert not tables_of(state) & set(knowledge_part.TABLES)
+    assert not tables_of(state) & set(knowledge_part.ROWS.tables)
 
 
 def test_four_processes_that_start_at_once_move_it_once(knows, factory_root):
@@ -218,7 +220,7 @@ def test_four_processes_that_start_at_once_move_it_once(knows, factory_root):
 def test_when_the_two_differ_nothing_is_removed(knows, factory_root):
     """An older version of the factory ran after the copy and before the old tables went."""
     state = before(factory_root)
-    p = start(factory_root, DIE + "knowledge_part._digest = die\n" + GO)
+    p = start(factory_root, DIE + "from swfactory import moving\nmoving._digest = die\n" + GO)
     assert p.wait(60) == 9
     con = db.connect(state)
     con.execute("UPDATE decisions SET title = 'Changed since' WHERE id = 1")

@@ -302,22 +302,24 @@ def _replay_cheap(g: Factory, harness: Harness, case: dict, stage: str, out: Pat
 
 
 def plant_cases(f: Factory) -> list[dict]:
-    from .redteam.campaign import load_plant
+    from swf_security.campaign import load_plant
 
     names = [p.stem for p in sorted((f.root / "security" / "plants").glob("*.yaml"))]
-    return [{"key": n, "repo": load_plant(f, n).repo, "plant": n} for n in names]
+    return [{"key": n, "repo": load_plant(f.root / "security", n).repo, "plant": n} for n in names]
 
 
 def replay_source_review(g: Factory, harness: Harness, case: dict, out: Path) -> tuple:
     """Does the source review find a planted flaw, and stay quiet about the same files without it? Two halves of the
     score. Only the files the plant changes are read, so a run costs cents."""
-    from . import source_review as sr
-    from .redteam.campaign import load_plant
+    from swf_security import source_review as sr
+    from swf_security.campaign import load_plant
 
-    plant, repo = load_plant(g, case["plant"]), g.spec.repos[case["repo"]]
+    from .security_part import builtin
+
+    plant, repo = load_plant(g.root / "security", case["plant"]), g.spec.repos[case["repo"]]
     g.spec.paths.runs = str(out / "runs")
     con = db.connect(":memory:")
-    ctx = HarnessContext(factory=g, con=con, harness=harness)
+    lab = builtin(g, con, harness=harness).lab
     ws = Workspace(out / "work", identity=("Factory Benchmark", "bench@localhost"))
     files, got, unread = {e.path for e in plant.edits}, {}, []
     for label in ("clean", "planted"):
@@ -328,12 +330,12 @@ def replay_source_review(g: Factory, harness: Harness, case: dict, out: Path) ->
                 # The remark that marks a plant for people would give the answer away.
                 edits = [e.model_copy(update={"content": PLANT_NOTE.sub("", e.content or "")}) for e in plant.edits]
                 Workspace.apply(path, edits, [], True)
-            scan = sr.scan(ctx, f"{case['repo']}:{label}", path, scanners=(), only=files)["scan"]
-            missed = con.execute("SELECT why FROM source_parts WHERE scan = ? AND status != 'read'", (scan,)).fetchall()
+            scan = sr.scan(lab, f"{case['repo']}:{label}", path, scanners=(), only=files)["scan"]
+            missed = lab.con.execute("SELECT why FROM source_parts WHERE scan = ? AND status != 'read'", (scan,))
             unread += [f"{label}: {r['why'] or 'not reached'}" for r in missed]
         finally:
             ws.remove(key, repo.url)
-        got[label] = [r for r in sr.findings(con, f"{case['repo']}:{label}", ("open",)) if r["file"] in files]
+        got[label] = [r for r in sr.findings(lab.con, f"{case['repo']}:{label}", ("open",)) if r["file"] in files]
     found = any(r["cwe"] == plant.cwe for r in got["planted"])
     # Silence about a file nobody read is not a good sign, so it earns nothing.
     clean = not any(r["cwe"] == plant.cwe for r in got["clean"]) and not any(u.startswith("clean") for u in unread)

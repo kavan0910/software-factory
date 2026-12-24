@@ -25,10 +25,10 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import db
-from ..source_review import FLOORS
 from . import generate, steps, surface
 from .campaign import load_scope
+from .words import FIX, REACH
+from .words import SEVERITY as FLOORS
 
 
 @dataclass
@@ -46,45 +46,13 @@ class Check:
     page: bool = False  # a browser proof: it checks what a page does with user text, not whether a route refuses
 
 
-# What the server must do, and what the attack showed, worded per attack shape so the Dev is told the truth: a
-# signed-out hole is not an access-control one. Kept vague enough for a public pull request (no payloads, no ids).
-_FIX = {
-    "access-control": "The server must check that the caller has access to the record.",
-    "list-leak": "The server must scope the list to the caller's own rows.",
-    "cross-tenant-create": "The server must check the caller owns the parent it is creating under.",
-    "privilege-escalation": "The server must require the owner's role for this action, not mere membership.",
-    "signed-out": "The server must require authentication on this operation.",
-    "forbidden-field": "The server must not bind request fields the caller may not set; derive them from the session.",
-    "session": "The server must invalidate the session on logout so the token stops working.",
-    "cors": "The server must allow CORS only for known origins and not send credentials to untrusted ones.",
-    "throttle": "The server must rate-limit failed sign-in attempts, per account and per address.",
-    "sql-injection": "Bind user input as query parameters; never build SQL text from it.",
-    "xss": "Show user text as text on the page; never hand it to the DOM as HTML without an allow-list sanitizer.",
-    "path-traversal": "Confine file access to the intended folder; reject a name that resolves outside it.",
-}
-_REACH = {
-    "access-control": "Any signed-in person can reach another person's record through this operation",
-    "list-leak": "This operation lists another person's rows, not only the caller's",
-    "cross-tenant-create": "This operation creates a record under another person's parent",
-    "privilege-escalation": "A plain project member can perform this owner-only action",
-    "signed-out": "This operation can be reached with no sign-in at all",
-    "forbidden-field": "This operation lets the caller set a field they must not control, such as another's identity",
-    "session": "A token still works on this operation after the user has logged out",
-    "cors": "This operation reflects an untrusted origin and allows credentials, so any website can read a "
-    "credentialed response",
-    "throttle": "This operation does not throttle repeated wrong-password attempts (no limit within those tried)",
-    "sql-injection": "Input to this operation is executed as part of a database query",
-    "xss": "User text shown by this operation runs as script in another user's page",
-    "path-traversal": "This operation reads a file by a name that can resolve outside its folder (path traversal)",
-}
-
-
 @dataclass
 class Result:
     checks: list[Check] = field(default_factory=list)
     error: str = ""  # staging could not be built or started
     known: bool = False  # there was a known flaw to check, so not being able to is a person's to settle
     not_tried: int = 0  # operations the change can reach that no attack was run on
+    unlisted: bool = False  # the app never said what it serves, so nobody knows which attacks fit
     pages_not_tried: int = 0  # browser proofs the change called for that did not run (no browser here, or no time)
 
     @property
@@ -97,7 +65,7 @@ class Result:
         for c in self.checks:
             if c.verdict != "block":
                 continue
-            fix = _FIX.get(c.klass, _FIX["access-control"])
+            fix = FIX.get(c.klass, FIX["access-control"])
             if c.outcome == steps.INCONCLUSIVE:
                 why = "The security check could not run on the branch, though it runs on main: ordinary use by the "
                 why += "record's owner no longer works. Keep it working for the owner."
@@ -107,7 +75,7 @@ class Result:
                 why = "This change opens, on a similar operation, the flaw this ticket is about; main does not have "
                 why += f"it. {fix}"
             elif c.kind == "changed":
-                why = f"{_REACH.get(c.klass, _REACH['access-control'])}; main does not allow that. {fix}"
+                why = f"{REACH.get(c.klass, REACH['access-control'])}; main does not allow that. {fix}"
             else:
                 why = f"This change brings back a flaw that was fixed before; main does not have it. {fix}"
             out.append({"check": f"security check ({c.severity})", "output_tail": f"{c.op}: {why}"})
@@ -138,6 +106,7 @@ class Result:
             "blocked_the_change": n("block"),
             "advice": n("advice"),
             "could_not_run": n("infra"),
+            **({"routes_unlisted": 1} if self.unlisted else {}),
             **({"error": "staging could not start"} if self.error else {}),
         }
 
@@ -227,13 +196,13 @@ def _changed(
     return proofs, untried + (len(where) - len(chosen)) + len(undocumented)
 
 
-def _frontend_changed(f, repo: str, changed: list[str] | None) -> bool:
+def _frontend_changed(lab, repo: str, changed: list[str] | None) -> bool:
     """The change edits the frontend the browser proofs open (scope `browser.frontend_dir`, default `frontend`). No
     route reaches a page's code, so without this a change that only touches the frontend would be checked by nothing."""
-    if not changed or not f.spec.security.changed_routes:
+    if not changed or not lab.settings.changed_routes:
         return False
     try:
-        scope = load_scope(f, repo)
+        scope = load_scope(lab, repo)
     except Exception:  # noqa: BLE001 - a repo with no scope has no browser proofs
         return False
     if not scope.get("browser_proofs"):
@@ -254,19 +223,20 @@ def _new_on_branch(staging, out: Path, scope: dict, op: str) -> bool:
 
 
 def run(
-    f, con, make_staging, ticket: str, repo: str, tree: Path, out: Path, now: float, changed: list[str] | None = None
+    lab, make_staging, ticket: str, repo: str, tree: Path, out: Path, now: float, changed: list[str] | None = None
 ) -> Result:
     """Run the checks for `ticket` on the code in `tree`. `make_staging(tree, scope)` builds the throwaway target."""
+    con = lab.con
     wanted = _wanted(con, ticket, repo)
-    touched = _touched(tree, changed) if changed and f.spec.security.changed_routes else []
-    frontend = _frontend_changed(f, repo, changed)
+    touched = _touched(tree, changed) if changed and lab.settings.changed_routes else []
+    frontend = _frontend_changed(lab, repo, changed)
     if not wanted and not touched and not frontend:
         return Result()  # nothing known, and the change reaches neither a route nor a page: no target is built
     out.mkdir(parents=True, exist_ok=True)
     res, on_main, staging = Result(known=bool(wanted)), False, None
-    block_at = f.spec.security.block
+    block_at = lab.settings.block
     try:
-        scope = load_scope(f, repo)
+        scope = load_scope(lab, repo)
         staging = make_staging(tree, scope)
         staging.prepare([])
         in_browser = bool(getattr(staging, "browser", False))
@@ -283,8 +253,8 @@ def run(
                 about = {"id": 0, "title": "A route this change can reach"}
                 wanted += [({**about, "severity": _severity(p)}, "changed", p) for p in proofs]
             except Exception as e:  # noqa: BLE001 - the ticket's own check still decides; the gap is recorded
-                res.not_tried = len(touched)
-                db.event(con, ticket, "security_siblings_error", now, error=f"{type(e).__name__}: {e}"[:300])
+                res.not_tried, res.unlisted = len(touched), True
+                lab.note(ticket, "security_siblings_error", now, error=f"{type(e).__name__}: {e}"[:300])
         if frontend:  # the pages changed: every browser proof runs, whatever routes the change reaches (last: see zip)
             done = {(p["class"], p["op"]) for _, _, p in wanted}
             pages = [p for p in generate.browser_proofs_for(None, scope) if (p["class"], p["op"]) not in done]
@@ -350,5 +320,5 @@ def run(
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (ticket, repo, c.finding, c.op, c.kind, c.outcome, c.main, c.verdict, c.reason, now),
         )
-    db.event(con, ticket, "security_checks", now, **res.summary(), why=res.error)
+    lab.note(ticket, "security_checks", now, **res.summary(), why=res.error)
     return res

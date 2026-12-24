@@ -416,7 +416,7 @@ def _declared_proofs(op: dict, scope: dict) -> list[dict]:
 
 
 def browser_proofs_for(op: dict | None, scope: dict) -> list[dict]:
-    """The scope's browser proofs (cross-site scripting, redteam/browser.py) for this operation, or all of them when
+    """The scope's browser proofs (cross-site scripting, browser.py) for this operation, or all of them when
     `op` is None. Kept apart from `proofs_for`: they need a frontend and a real browser, which not every staging has,
     and a proof with a `view` is not an HTTP proof the step engine can run."""
     key = None if op is None else f"{op['method']} {op['path']}"

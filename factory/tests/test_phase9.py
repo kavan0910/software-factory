@@ -467,7 +467,7 @@ def test_sentry_api_adapter_reads_unresolved_issues():
     ]
 
 
-def test_the_shipped_charter_is_disabled(knows):
+def test_the_shipped_charter_is_disabled(knows, secures):
     from swfactory.config import load_factory
 
     f = load_factory(Path(__file__).resolve().parents[1])

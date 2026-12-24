@@ -13,7 +13,7 @@ from pathlib import Path
 
 from swf_base.code import JS_SERVER, METHODS, SKIP
 
-from ..source_review import imports
+from .source_review import imports
 
 PY_ROUTE = re.compile(rf"^[ \t]*@\w+\.({METHODS})\(\s*(?:path\s*=\s*)?[\"']([^\"']*)[\"']", re.M)
 JS_ROUTE = re.compile(rf"\b(?:app|router|server|fastify)\.({METHODS})\(\s*[\"'`]([^\"'`]*)[\"'`]")

@@ -1,5 +1,5 @@
 # The red team's browser: headless Chromium (Playwright) for the cross-site scripting proofs
-# (swfactory/redteam/browser.py, mounted read-only beside steps.py and probes.py). It joins only the campaign's
+# (swf_security/browser.py, mounted read-only beside steps.py and probes.py). It joins only the campaign's
 # internal network, and the proof itself aborts anything that is not the staging frontend or API.
 FROM python:3.12-slim
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright

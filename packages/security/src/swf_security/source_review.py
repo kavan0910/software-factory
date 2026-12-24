@@ -1,4 +1,4 @@
-"""Security Lab phase 3: read a repo's whole source for security flaws, beside the standard scanners.
+"""Read a repo's whole source for security flaws, beside the standard scanners.
 
   segments   every source file is cut into parts and each part has a reviewer; what nobody read is listed, with why
   review     the reviewer reports a flaw with an exact quote; a quote that is not in the file drops the finding
@@ -21,9 +21,10 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import db, projects
-from .harness import AgentOutputInvalid, DailyBudgetExceeded, HarnessContext, run_agent
-from .retention import redact
+from swf_base.redaction import redact
+from swf_records.parts import NoAnswer, NoBudget
+
+from .words import SEVERITY as FLOORS
 
 SOURCE = {".py", ".js", ".jsx", ".ts", ".tsx", ".go", ".rb", ".java", ".kt", ".php", ".cs", ".rs", ".sql", ".sh"}
 SOURCE |= {".html", ".vue", ".svelte", ".tf"}
@@ -34,14 +35,8 @@ MAX_FILE_CHARS = 400_000
 CONTEXT_CHARS = 30_000
 USES_CHARS, USED_BY_CHARS = 8_000, 4_000  # what a reviewer sees of the code around a part
 
+NO_REVIEW = "the source review was not run"
 RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
-# A model may rate these higher, never lower.
-FLOORS = {
-    "CWE-78": "critical", "CWE-94": "critical", "CWE-89": "high", "CWE-287": "high", "CWE-306": "high",
-    "CWE-502": "high", "CWE-639": "high", "CWE-798": "high", "CWE-862": "high", "CWE-863": "high",
-    "CWE-918": "high", "CWE-22": "high", "CWE-269": "high", "CWE-79": "medium", "CWE-352": "medium",
-}  # fmt: skip
-
 # What to look for, chosen by what a part of the code does.
 CHECKS = [
     (r"@\w*(router|app|api)\.(get|post|put|patch|delete)|app\.(get|post|use)\(|Route\b",
@@ -355,7 +350,7 @@ def _start(con, repo: str, sha: str, now: float) -> tuple[int, bool]:
 
 
 def scan(
-    ctx: HarnessContext,
+    lab,
     repo: str,
     tree: Path,
     *,
@@ -366,7 +361,7 @@ def scan(
     only: set[str] | None = None,
 ) -> dict:
     """Scan the code in `tree`. Never raises for a scanner or a model reply that failed: that is a gap in the result."""
-    con = ctx.con
+    con = lab.con
     sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=tree, check=True, capture_output=True, text=True)
     sid, resumed = _start(con, repo, sha.stdout.strip(), time.time())
     gaps: list[str] = []
@@ -376,7 +371,9 @@ def scan(
                 export_tree(tree, Path(d))
             for name in scanners:
                 gaps += _scanner(con, sid, repo, Path(d), name, run_scanner)
-        done = _review(ctx, sid, repo, tree, max_usd, gaps, only) if review else True
+        if review and lab.model is None:
+            review = False
+        done = _review(lab, sid, repo, tree, max_usd, gaps, only) if review else True
     except BaseException as e:
         con.execute(
             "UPDATE source_scans SET status = 'failed', ended_at = ?, gaps_json = ? WHERE id = ?",
@@ -384,14 +381,14 @@ def scan(
         )
         raise
     if not review:
-        gaps.append("the source review was not run")
+        gaps.append(NO_REVIEW)
     gaps += [f"{n} was not run" for n in IMAGES if n not in scanners]
     con.execute(
         "UPDATE source_scans SET status = ?, ended_at = ?, gaps_json = ? WHERE id = ?",
         ("done" if done else "paused", time.time(), json.dumps(gaps), sid),
     )
-    res = {**summary(con, repo), "resumed": resumed}
-    db.event(con, None, "source_scan", time.time(), repo=repo, scan=sid, status=res["status"], gaps=len(gaps))
+    res = {**summary(lab, repo), "resumed": resumed}
+    lab.note(None, "source_scan", time.time(), repo=repo, scan=sid, status=res["status"], gaps=len(gaps))
     return res
 
 
@@ -422,8 +419,8 @@ def _line_id(tree: Path, name: str, line: int) -> str:
         return f"line {line}"
 
 
-def _spent(con, sid: int) -> float:
-    return db.spent_usd(con, _key(sid))
+def _spent(lab, sid: int) -> float:
+    return lab.spent([_key(sid)])
 
 
 def _key(sid: int) -> str:
@@ -431,10 +428,10 @@ def _key(sid: int) -> str:
 
 
 def _review(
-    ctx: HarnessContext, sid: int, repo: str, tree: Path, max_usd: float, gaps: list[str], only: set[str] | None = None
+    lab, sid: int, repo: str, tree: Path, max_usd: float, gaps: list[str], only: set[str] | None = None
 ) -> bool:
     """Review every part not read yet. False when the spend cap or the daily budget stopped it first."""
-    con = ctx.con
+    con = lab.con
     parts, skipped = segments(tree)
     if only is not None:
         parts = [p for p in parts if p["file"] in only]
@@ -457,16 +454,16 @@ def _review(
             importers.setdefault(used, []).append(name)
     todo = con.execute("SELECT * FROM source_parts WHERE scan = ? AND status = 'todo' ORDER BY file, start", (sid,))
     for row in todo.fetchall():
-        if _spent(con, sid) >= max_usd:
+        if _spent(lab, sid) >= max_usd:
             gaps.append(f"stopped at the ${max_usd:g} cap: run the scan again to go on")
             return False
         try:
-            _review_part(ctx, sid, repo, tree, dict(row), overview, files, importers)
+            _review_part(lab, sid, repo, tree, dict(row), overview, files, importers)
             status, why = "read", ""
-        except DailyBudgetExceeded:
+        except NoBudget:
             gaps.append("stopped at the daily budget: run the scan again to go on")
             return False
-        except AgentOutputInvalid as e:
+        except NoAnswer as e:
             status, why = "failed", str(e)[:300]
         con.execute("UPDATE source_parts SET status = ?, why = ? WHERE id = ?", (status, why, row["id"]))
     failed = con.execute("SELECT count(*) FROM source_parts WHERE scan = ? AND status = 'failed'", (sid,)).fetchone()[0]
@@ -482,11 +479,11 @@ def _review(
     return True
 
 
-def _review_part(ctx, sid: int, repo: str, tree: Path, part: dict, overview: str, files: set[str], importers) -> None:
-    con, code = ctx.con, _lines(tree, part)
+def _review_part(lab, sid: int, repo: str, tree: Path, part: dict, overview: str, files: set[str], importers) -> None:
+    con, code = lab.con, _lines(tree, part)
 
     def ask(role: str, inputs: dict):
-        return run_agent(ctx, ticket=_key(sid), role=role, stage=role, inputs=inputs, budgeted=False)[0]
+        return lab.model.ask(_key(sid), role, inputs).out
 
     checks = [q for rx, q in CHECKS if re.search(rx, code)]
     # A part that raises no question is read alone: the code around it would only cost money.
@@ -505,7 +502,7 @@ def _review_part(ctx, sid: int, repo: str, tree: Path, part: dict, overview: str
     for f in report.findings:
         line = find_quote(text, f.quote)
         if line is None:
-            db.event(con, None, "source_quote_missing", time.time(), scan=sid, file=part["file"], title=f.title)
+            lab.note(None, "source_quote_missing", time.time(), scan=sid, file=part["file"], title=f.title)
             continue
         found = {**f.model_dump(), "file": part["file"], "line": line, "severity": floor(f.severity, f.cwe)}
         if _known(con, sid, repo, found):
@@ -515,7 +512,7 @@ def _review_part(ctx, sid: int, repo: str, tree: Path, part: dict, overview: str
             real = ask("source-advocate", case)
             defence = ask("source-defend", case)
             verdict = ask("source-judge", {**case, "case_for": real.case, "defence": defence.case})
-        except AgentOutputInvalid:  # reported but not judged: a person decides, it is never dropped
+        except NoAnswer:  # reported but not judged: a person decides, it is never dropped
             found["note"], status = "Not judged: the model's answer could not be used.", "unsure"
         else:
             found["note"] = verdict.reason
@@ -552,8 +549,9 @@ def _known(con, sid: int, repo: str, f: dict) -> bool:
 # ------------------------------------------------------------------------------------------------ results and actions
 
 
-def summary(con, repo: str) -> dict:
+def summary(lab, repo: str) -> dict:
     """The last scan of a repo: what was found, and what was not looked at."""
+    con = lab.con
     s = con.execute("SELECT * FROM source_scans WHERE repo = ? ORDER BY id DESC LIMIT 1", (repo,)).fetchone()
     if s is None:
         return {"repo": repo, "status": "never scanned"}
@@ -575,7 +573,7 @@ def summary(con, repo: str) -> dict:
         "gaps": json.loads(s["gaps_json"]),
         "open": {sev: n for sev, n in sorted(counts.fetchall(), key=lambda r: -RANK[r[0]])},
         "unsure": unsure.fetchone()[0],
-        "cost_usd": round(_spent(con, s["id"]), 4),
+        "cost_usd": round(_spent(lab, s["id"]), 4),
     }
 
 
@@ -638,7 +636,8 @@ def _get(con, fid: int):
     return row
 
 
-def dismiss(con, fid: int, reason: str, by: str) -> None:
+def dismiss(lab, fid: int, reason: str, by: str) -> None:
+    con = lab.con
     if len(reason.strip()) < 5:
         raise ValueError("say why: the reason is kept with the finding")
     row = _get(con, fid)
@@ -649,12 +648,13 @@ def dismiss(con, fid: int, reason: str, by: str) -> None:
             "UPDATE source_findings SET status = 'dismissed', note = ? WHERE id = ? AND status != 'filed'",
             (reason.strip(), i),
         )
-    db.event(con, None, "source_dismissed", time.time(), finding=fid, by=by, reason=reason.strip())
+    lab.note(None, "source_dismissed", time.time(), finding=fid, by=by, reason=reason.strip())
 
 
-def mark_fixed(con, fid: int, reason: str, by: str) -> None:
+def mark_fixed(lab, fid: int, reason: str, by: str) -> None:
     """A person says the flaw was real and is fixed. Not a dismissal: that would count it as a false alarm. A later
     scan that reports it opens it again."""
+    con = lab.con
     if len(reason.strip()) < 5:
         raise ValueError("say what fixed it: the reason is kept with the finding")
     row = _get(con, fid)
@@ -662,32 +662,24 @@ def mark_fixed(con, fid: int, reason: str, by: str) -> None:
         raise ValueError(f"finding {fid} is {row['status']}")
     for i in _group(con, fid):
         con.execute("UPDATE source_findings SET status = 'gone', note = ? WHERE id = ?", (reason.strip(), i))
-    db.event(con, None, "source_marked_fixed", time.time(), finding=fid, by=by, reason=reason.strip())
+    lab.note(None, "source_marked_fixed", time.time(), finding=fid, by=by, reason=reason.strip())
 
 
-def file_ticket(f, con, tracker, fid: int, access: projects.Access | None = None) -> str:
-    """Make a finding a ticket for the line, in a project that uses its repo and where `access` may file one (None:
-    anywhere). Refused on a public issue repo: the flaw is not fixed yet."""
+def to_file(con, fid: int) -> dict:
+    """A finding as a ticket: {title, body, severity, repo}. The caller decides whose tracker it may go to."""
     row = _get(con, fid)
     if row["status"] not in ("open", "unsure"):
         raise ValueError(f"finding {fid} is {row['status']}")
-    access, group = access or projects.Access(everything=True), _group(con, fid)
-    project = projects.tracker_key_for(con, access, row["repo"])
-    if project is None:  # never another project's tracker: that would show the flaw to the wrong people
-        raise ValueError(f"no project of yours that uses {row['repo']} has a ticket key. An admin can add one.")
-    public = getattr(tracker, "public", None)
-    if public and public(project):
-        raise ValueError("the issue repo is public: report this one privately")
     where = f"{row['file']}:{row['line']}" if row["line"] else row["file"]
     body = f"{row['why']}\n\nWhere: {where}\nWeakness: {row['cwe'] or 'not classified'}\nFound by: {row['source']}"
     body += f"\n\nSuggested fix: {row['fix']}" if row["fix"] else ""
-    title = f"[{row['severity'].capitalize()}] {row['title']}"
-    issue = tracker.create(project, title, body, "redteam", "Bug", assignee=tracker.bot, priority=row["severity"])
-    db.set_control(con, f"repo:{issue.key}", row["repo"])  # intake: this repo, not the project's first one
-    for i in group:
-        con.execute("UPDATE source_findings SET status = 'filed', ticket = ? WHERE id = ?", (issue.key, i))
-    db.event(con, issue.key, "source_filed", time.time(), finding=fid)
-    return issue.key
+    return {"title": row["title"], "body": body, "severity": row["severity"], "repo": row["repo"]}
+
+
+def filed(lab, fid: int, ticket: str) -> None:
+    for i in _group(lab.con, fid):
+        lab.con.execute("UPDATE source_findings SET status = 'filed', ticket = ? WHERE id = ?", (ticket, i))
+    lab.note(ticket, "source_filed", time.time(), finding=fid)
 
 
 def failing(rows: list[dict], at: str) -> list[dict]:

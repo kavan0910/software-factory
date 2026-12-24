@@ -4,11 +4,10 @@ checked again on each later change. Driven through the real line, with staging r
 import json
 
 import pytest
+from swf_security import campaign as rt
 from test_build import ANSWER_ALL, SUB, dev, drive_to_implement
 from test_phase7 import campaign, serve
 from test_security_campaign import target
-
-from swfactory.redteam import campaign as rt
 
 READ, WRITE = "GET /api/tasks/{task_id}", "PATCH /api/tasks/{task_id}"
 DEAD = "http://127.0.0.1:9"
@@ -44,7 +43,7 @@ def stage(line, *branch, main):
         used.append((tree, s))
         return s
 
-    line.orch.security_staging = make
+    line.orch.security.staging = make
     return used
 
 
@@ -63,17 +62,17 @@ def drive(line, key):
 
 
 def checks(line, key):
-    return [dict(r) for r in line.con.execute("SELECT * FROM security_checks WHERE ticket = ? ORDER BY id", (key,))]
+    return [dict(r) for r in line.scon.execute("SELECT * FROM security_checks WHERE ticket = ? ORDER BY id", (key,))]
 
 
 def status(line, fid):
-    return line.con.execute("SELECT status FROM redteam_findings WHERE id = ?", (fid,)).fetchone()[0]
+    return line.scon.execute("SELECT status FROM redteam_findings WHERE id = ?", (fid,)).fetchone()[0]
 
 
 def fixed_flaw(line, urls) -> int:
     """A flaw found and fixed earlier: a standing check from now on."""
     [f] = campaign(line, rt.LocalStaging(urls["open"]), plants=(), file=False)["findings"]
-    assert rt.verify_fixed(line.f, line.con, rt.LocalStaging(urls["clean"]), f["id"])["status"] == "fixed"
+    assert rt.verify_fixed(line.lab, rt.LocalStaging(urls["clean"]), f["id"])["status"] == "fixed"
     return f["id"]
 
 
@@ -122,7 +121,7 @@ def test_the_dev_is_told_what_failed_but_never_sees_the_proof(build_line, urls):
 def test_a_known_flaw_stops_only_the_change_that_brings_it_back(build_line, urls, severity, main, verdict):
     line = build_line({("dev", "implement"): [dev(SUB), {"edits": [], "summary": "again"}]})
     fid = fixed_flaw(line, urls)
-    line.con.execute("UPDATE redteam_findings SET severity = ? WHERE id = ?", (severity, fid))
+    line.scon.execute("UPDATE redteam_findings SET severity = ? WHERE id = ?", (severity, fid))
     stage(line, urls["open"], urls["clean"], main=urls[main])
     key = drive_to_implement(line)
     line.tick()
@@ -148,7 +147,7 @@ def test_staging_that_will_not_build_escalates(build_line, urls):
     def broken(tree, scope, name):
         raise RuntimeError("docker build failed")
 
-    line.orch.security_staging = broken
+    line.orch.security.staging = broken
     drive(line, key)
     assert line.state(key) == "escalated"
     assert verify_record(line, key)["security_checks"]["error"] == "staging could not start"
@@ -194,8 +193,8 @@ def test_the_change_is_what_gets_attacked(build_line, urls):
     fixed_flaw(line, urls)
     used = stage(line, urls["clean"], main=urls["clean"])
     seen = []
-    make = line.orch.security_staging
-    line.orch.security_staging = lambda tree, scope, name: (
+    make = line.orch.security.staging
+    line.orch.security.staging = lambda tree, scope, name: (
         seen.append("def sub" in (tree / "calc/__init__.py").read_text()),
         make(tree, scope, name),
     )[1]

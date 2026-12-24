@@ -90,6 +90,7 @@ security:
 # The parts this factory uses (docs/SETUP.md, "Choosing the parts").
 subsystems:
   knowledge: builtin                               # builtin | off | package.module:function
+  security: builtin                                # the same choices
 
 paths:
   state_db: .factory-state.nosync/factory.db       # .nosync: iCloud must never sync a live SQLite file

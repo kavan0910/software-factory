@@ -12,6 +12,8 @@ PLANT = {
                "content": "\n\ndef peek(records, i):\n    return records[i]  # PLANTED for a drill\n"}],
 }  # fmt: skip
 
+pytestmark = pytest.mark.usefixtures("secures")
+
 
 def reviewer(planted: bool, clean: bool):
     def report(call):

@@ -5,7 +5,7 @@ import { Mark } from "./header";
 export type Role = "admin" | "manager" | "operator" | "viewer";
 export type User = { id: string; email: string; name: string; role: Role };
 export type MyProject = { id: string; name: string; role: ProjectRole | null };
-export type Me = { auth_required: boolean; setup_needed: boolean; user: User | null; can: { write: boolean; admin: boolean; settings: boolean }; projects: MyProject[]; parts: { knowledge: boolean } };
+export type Me = { auth_required: boolean; setup_needed: boolean; user: User | null; can: { write: boolean; admin: boolean; settings: boolean }; projects: MyProject[]; parts: { knowledge: boolean; security: boolean } };
 
 type Auth = {
   me: Me | null;
@@ -100,7 +100,7 @@ export function NotInUse() {
   return (
     <div className="empty" role="status">
       <h1>Not in use</h1>
-      <p>This factory runs without its own knowledge part, so there is nothing to show here. factory.yaml says which part it uses.</p>
+      <p>This factory runs without this part, so there is nothing to show here. factory.yaml says which part it uses.</p>
     </div>
   );
 }

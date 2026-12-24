@@ -11,14 +11,12 @@ from __future__ import annotations
 import json
 import sqlite3
 
-from swf_records import Change, Check, Finding, Health, Plan, Proof, Record, Release, read, write
+from swf_records import Change, Check, Finding, Health, Plan, Record, Release, read, write
 
 from . import db
 
 APPROVED = "plan approved by "
 STATUS = {"advice": "warn", "not checked": "unavailable"}  # extras.Check -> a record's check
-# How the two finding tables name what the record calls by one name.
-FINDING_STATUS = {"unverified": "unsure", "gone": "fixed", "rejected": "dismissed"}
 
 
 def _ticket(con: sqlite3.Connection, key: str) -> sqlite3.Row:
@@ -137,55 +135,9 @@ def releases(con: sqlite3.Connection, *, ticket: str | None = None, repos: list[
     ]
 
 
-def findings(con: sqlite3.Connection, repos: list[str]) -> list[Finding]:
-    """Private. Flaws shown by an attack, then the ones read in the code. A drill's planted flaws are not findings."""
-    marks = ",".join("?" * len(repos))
-    out = []
-    for r in con.execute(
-        "SELECT f.*, c.target FROM redteam_findings f JOIN redteam_campaigns c ON c.id = f.campaign"
-        f" WHERE f.status != 'duplicate' AND c.plants = '' AND c.target IN ({marks}) ORDER BY f.id",
-        repos,
-    ):
-        again = con.execute(
-            "SELECT json_extract(detail, '$.outcome') AS outcome, at FROM events WHERE kind = 'redteam_verified'"
-            " AND json_extract(detail, '$.finding') = ? ORDER BY id DESC LIMIT 1",
-            (r["id"],),
-        ).fetchone()
-        works = {"reproduced": True, "blocked": False}.get(again["outcome"]) if again else None
-        out.append(
-            Finding(
-                id=f"attack-{r['id']}",
-                repo=r["target"],
-                source="attack",
-                severity=r["severity"],
-                cwe=r["cwe"],
-                title=r["title"],
-                why=r["impact"],
-                operations=json.loads(r["ops_json"]).get("ops", []),
-                proven=bool(r["verified"]),
-                proof=Proof(
-                    kind="replay",
-                    where=r["chain_dir"],
-                    still_works=works,
-                    checked_at=again["at"] if again else None,
-                ),
-                status=FINDING_STATUS.get(r["status"], r["status"]),
-                ticket=r["ticket"] or "",
-                found_at=r["found_at"],
-                fixed_at=r["fixed_at"],
-            )
-        )
-    for r in con.execute(f"SELECT * FROM source_findings WHERE repo IN ({marks}) ORDER BY id", repos):
-        out.append(
-            Finding(
-                id=f"source-{r['id']}",
-                **{k: r[k] for k in ("repo", "source", "severity", "cwe", "title", "why", "fix", "file", "line")},
-                status=FINDING_STATUS.get(r["status"], r["status"]),
-                ticket=r["ticket"] or "",
-                found_at=r["found_at"],
-            )
-        )
-    return out
+def findings(part, repos: list[str]) -> list[Finding]:
+    """Private. What the security part knows; nothing when this factory has none."""
+    return part.findings(repos) if part else []
 
 
 def keep(line, key: str) -> None:

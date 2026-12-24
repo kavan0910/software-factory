@@ -17,10 +17,9 @@ import yaml
 
 playwright = pytest.importorskip("playwright.sync_api", reason="install the `browser` extra to run browser proofs")
 
+from swf_security import browser, steps  # noqa: E402
+from swf_security.probes import ScopeViolation  # noqa: E402
 from test_security_shapes import SCOPE, make_target, serve  # noqa: E402
-
-from swfactory.redteam import browser, steps  # noqa: E402
-from swfactory.redteam.probes import ScopeViolation  # noqa: E402
 
 _REAL = yaml.safe_load((pathlib.Path(__file__).resolve().parents[1] / "security" / "scope.yaml").read_text())
 BSCOPE = {**SCOPE, "browser": _REAL["browser"]}
@@ -151,7 +150,7 @@ def test_local_staging_runs_a_browser_proof_from_inside_an_event_loop_and_counts
     import asyncio
     import threading
 
-    from swfactory.redteam.campaign import LocalStaging
+    from swf_security.campaign import LocalStaging
 
     stage = LocalStaging(urls["xss"], control=urls[None], frontend=urls["xss"], control_frontend=urls[None])
     stage.scope = BSCOPE

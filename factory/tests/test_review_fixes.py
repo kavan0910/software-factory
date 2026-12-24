@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from conftest import KNOWS, make_origin
+from conftest import KNOWS, SECURES, make_origin
 from test_phase10 import lines, release_root  # noqa: F401 - fixtures
 
 from swfactory.workspace import Workspace, WorkspaceError
@@ -539,8 +539,8 @@ def test_ops2_backup_copies_every_database(factory_root, tmp_path, capsys):
     assert code == 0
     [snap] = list((tmp_path / "bk").iterdir())
     dbs = {p.name for p in snap.iterdir()}
-    assert {"factory.db", "tracker.db"} <= dbs <= {"factory.db", "tracker.db", "factory.knowledge.db"}
-    assert ("factory.knowledge.db" in dbs) == KNOWS
+    own = {n for n, here in (("factory.knowledge.db", KNOWS), ("factory.security.db", SECURES)) if here}
+    assert dbs == {"factory.db", "tracker.db"} | own
     state = snap / "factory.db"
     assert sqlite3.connect(state).execute("SELECT COUNT(*) FROM tickets").fetchone()[0] == 1
 

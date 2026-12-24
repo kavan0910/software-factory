@@ -6,6 +6,7 @@ The parts of the factory that can be installed without the factory.
 | --- | --- | --- |
 | [`records`](records/) | The six records the parts exchange, as versioned formats | pydantic, pyyaml |
 | [`knowledge`](knowledge/) | What a team knows about its system: documents, a map of who calls whom, decisions | the two others, httpx, mcp |
+| [`security`](security/) | Finds security flaws and proves them, on throwaway copies only | the two others, httpx |
 | [`base`](base/) | What every part shares: masking, secrets, git safety, SQLite, embeddings | nothing (`semantic`: fastembed) |
 
 A package may import `swf_base` and `swf_records`, and never the factory or another part. A test checks it.
@@ -24,6 +25,22 @@ claude mcp add shop -- knowledge --home "$PWD/.knowledge" mcp --project shop
 
 The agent can then search the documents, ask who calls a route before it changes one, and propose a decision. Only a
 person can make a decision active: `knowledge decision --project shop activate 1`.
+
+**Security**, for one repo, with no factory and no model. Docker must be running:
+
+```bash
+uv tool install ./packages/security
+security init                  # then name your repos in .security/security.yaml, and how the app is used in scope.yaml
+security scan --repo shop      # gitleaks, semgrep and trivy
+security check --repo shop     # attacks the change in this folder: run it before you, or your agent, ask for a review
+security attack --repo shop    # attacks everything on the main branch
+```
+
+`check` and `attack` build a throwaway copy of your app from `.security/staging/Dockerfile.app`, which you write, on a
+Docker network with no way out. **No command takes an address**, so none can attack something that is live. With no model,
+only the attacks a proof exists for are tried, and the source is read by scanners alone; the results say so. Exit code 1
+is a flaw, 3 is "not everything was checked". The app must listen on port 8000 and describe itself with OpenAPI. The
+`.security` folder holds working attacks: keep it private.
 
 ## Replacing a part in the factory
 
