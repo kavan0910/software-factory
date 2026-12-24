@@ -24,7 +24,8 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 import httpx
-from swf_records.parts import Subject
+from swf_records.parts import Request, Subject
+from swf_records.plans import plan_from, spec_of, steps_of
 
 from . import (
     alerts,
@@ -36,6 +37,7 @@ from . import (
     forecast,
     knowledge_line,
     knowledge_part,
+    planning_part,
     projects,
     records,
     retry,
@@ -57,7 +59,7 @@ from .missions import MissionHandlers
 from .recipes import RecipeHandlers
 from .release import ReleaseHandlers
 from .runner import DockerRunner, LocalRunner, Runner
-from .schemas import Plan, Questions, Retro, Spec, TechReview
+from .schemas import Plan, Questions, Retro, Spec
 from .tracker.base import STATUS_FOR_STATE, Comment, Tracker, TrackerUnavailable
 from .workspace import Workspace, branch_for
 
@@ -161,6 +163,8 @@ class TicketFlags(TypedDict, total=False):
     sensitive: Any
     show_full: list[str]
     spec_feedback: str
+    given_plan: dict  # a plan record somebody brought (planning_part.py)
+    given_by: str
     spec_version: int
     tests_added: list[str]
     tpm_note: str
@@ -207,7 +211,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         self.pol = factory.blueprint.policies
         projects.seed_default(con, factory.spec)
         # A part that can't be loaded stops the factory here, not in the middle of a ticket.
-        _ = self.knowledge, self.security
+        _ = self.knowledge, self.security, self.planning
         self.lessons = Lessons(con, factory.spec.lessons)
         # Builds another Orchestrator (own DB connection and tracker) for a worker thread; set by the CLI for a
         # file-backed runner. Without it the line stays serial whatever `concurrency` says.
@@ -223,6 +227,11 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
     def security(self):
         """The security part; None when it is off (security_part.py)."""
         return security_part.part(self.f, self.con, self.clock, self.ctx.harness)
+
+    @property
+    def planning(self):
+        """The planning part; None when it is off (planning_part.py)."""
+        return planning_part.part(self.f)
 
     # ------------------------------------------------------------------ loop
 
@@ -1090,6 +1099,15 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         db.event(self.con, t.key, "retro", self.clock(), added=added, **settled)
         return {"added": added, **settled}
 
+    def asks(self, t: Ticket):
+        """The agents, for a part's work on this ticket: with its steering notes, knowledge and budget."""
+        return lambda role, stage, inputs: self.agent(t, role, stage, inputs)
+
+    def planned(self, t: Ticket, steps: bool = True):
+        """The spec as it was approved, and the plan so far, as a record."""
+        plan = json.loads(t.plan_json) if steps else {"size": t.size}
+        return plan_from(t.key, t.repo, t.title, json.loads(t.spec_json), plan)
+
     def ticket_input(self, t: Ticket) -> dict:
         out = {
             "key": t.key,
@@ -1112,18 +1130,19 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         round_no = t.round + 1
         flags = t.flags
         unanswered = flags.get("unanswered", [])
+        planner = planning_part.for_ticket(self, t)
+        if planner is None:
+            return planning_part.needed(self, t)
+        if flags.get("given_plan"):
+            return self.transition(t, "spec", "skip_allowed", why=f"plan given by {flags.get('given_by', 'a person')}")
         lessons = self.lessons_for(t, "pm", kinds=("clarify", "spec")) if round_no == 1 else []
-        inputs = {"ticket": self.ticket_input(t), "round": round_no, "lessons": lessons}
-        if unanswered:
-            inputs["unanswered"] = unanswered
-        pm: Questions = self.agent(t, "pm", "clarify", inputs)
-        questions = list(pm.questions)
-        if round_no == 1:
-            tpm_in = {"ticket": self.ticket_input(t), "pm_questions": [q.text for q in pm.questions]}
+        repos_here = []
+        if round_no == 1 and not flags.get("mission"):  # only a project with several repos is asked about them
             repos_here = projects.project_repo_names(self.con, projects.ticket_project(self.con, t.key))
-            if len(repos_here) > 1 and not t.flags.get("mission"):  # only a project with several repos is asked
-                tpm_in["repos"] = repos_here
-            tpm: TechReview = self.agent(t, "tpm", "clarify", tpm_in)
+        several = repos_here if len(repos_here) > 1 else []
+        found = planner.clarify(self.asks(t), Request(self.ticket_input(t), lessons), round_no, unanswered, several)
+        questions, tpm = list(found.questions), found.about
+        if round_no == 1 and tpm is not None:
             self.con.execute(
                 "UPDATE tickets SET work_type = ?, size = ? WHERE key = ?", (tpm.work_type, tpm.size, t.key)
             )
@@ -1139,12 +1158,12 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
                     f"{tpm.reason or 'please split it into smaller tickets'}.",
                 )
                 return self.transition(t, "rejected", "oversized", why=tpm.reason)
-            if tpm.oversized or (tpm.spans_repos and "repos" in tpm_in):
+            if tpm.oversized or (tpm.spans_repos and several):
                 # R6.2: no longer a rejection; the Lead proposes a mission. A change across several repos is one too:
                 # each child changes one repo, with its own PR, and the parent is done when every child has landed.
                 why = tpm.reason or (f"spans {len(repos_here)} repos" if tpm.spans_repos else tpm.size)
                 return self.transition(t, "mission-plan", "oversized_mission", why=why)
-            questions += clarify.new_questions(questions, tpm.questions)  # the TPM must not re-ask what PM asks
+            questions += found.technical
             if flags.get("clarify_override") != "no-questions":
                 # Learned clarification (R5.2): the creator x repo x work type profile decides how much to ask.
                 d = clarify.decide(
@@ -1200,7 +1219,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
                 # /no-questions: every open point becomes a stated assumption in the spec (R5.3 override).
                 assumed = [
                     {"question": u.get("text") or u.get("question"), "predicted": u["predicted"]} for u in unanswered
-                ] + [{"question": q.text, "predicted": q.predicted} for q in pm.questions]
+                ] + [{"question": q.text, "predicted": q.predicted} for q in found.questions]
                 self.set_flags(t, unanswered_assumed=assumed, unanswered=None)
                 self.con.execute("UPDATE tickets SET round = ? WHERE key = ?", (round_no, t.key))
                 return self._skip_to_spec(t)
@@ -1315,23 +1334,27 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
 
     def h_spec(self, t: Ticket) -> None:
         flags = t.flags
-        inputs = {
-            "ticket": self.ticket_input(t),
-            "answers": flags.get("answers", []),
-            "unanswered_assumed": flags.get("unanswered_assumed", []),
-            "lessons": self.lessons_for(t, "pm", kinds=("clarify", "spec")),
-        }
-        if flags.get("spec_feedback"):
-            inputs["feedback"] = flags["spec_feedback"]
-            inputs["previous_spec"] = json.loads(t.spec_json) if t.spec_json else None
-        spec: Spec = self.agent(t, "pm", "spec", inputs)
-        spec, trimmed = brevity.fit_spec(spec)
+        feedback = flags.get("spec_feedback") or ""
+        planner = planning_part.for_ticket(self, t, feedback)
+        if planner is None:
+            return planning_part.needed(self, t, feedback)
+        proposed = planner.spec(
+            self.asks(t),
+            Request(self.ticket_input(t), self.lessons_for(t, "pm", kinds=("clarify", "spec"))),
+            flags.get("answers", []),
+            flags.get("unanswered_assumed", []),
+            feedback,
+            self.planned(t, steps=False) if feedback and t.spec_json else None,
+        )
+        spec, trimmed = brevity.fit_spec(spec_of(proposed))
         if trimmed:
             db.event(self.con, t.key, "brevity_trimmed", self.clock(), what="spec")
         version = flags.get("spec_version", 0) + 1
         self.con.execute("UPDATE tickets SET spec_json = ? WHERE key = ?", (spec.model_dump_json(), t.key))
         posted = list(dict.fromkeys(flags.get("assumptions_posted", []) + list(spec.assumptions)))
         self.set_flags(t, spec_version=version, spec_feedback=None, assumptions_posted=posted or None)
+        if feedback:  # it was revised here, so what somebody brought is no longer the plan
+            self.set_flags(t, given_plan=None)
         rec = self.f.path(self.f.spec.paths.runs) / t.key
         rec.mkdir(parents=True, exist_ok=True)
         (rec / f"spec-v{version}.json").write_text(spec.model_dump_json(indent=2))
@@ -1413,19 +1436,21 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
 
     def h_plan(self, t: Ticket) -> None:
         flags = t.flags
-        inputs = {
-            "ticket": self.ticket_input(t),
-            "spec": json.loads(t.spec_json),
-            "size": t.size,
-            "lessons": self.lessons_for(t, "lead", kinds=("plan", "implement", "verify", "review")),
-        }
+        feedback = flags.get("plan_feedback") or ""
+        planner = planning_part.for_ticket(self, t, feedback)
+        if planner is None:
+            return planning_part.needed(self, t, feedback)
+        lessons = self.lessons_for(t, "lead", kinds=("plan", "implement", "verify", "review"))
         globs = self.sensitive_globs(t)
-        if globs:
-            inputs["sensitive_paths"] = globs
-        if flags.get("plan_feedback"):
-            inputs["feedback"] = flags["plan_feedback"]
-            inputs["previous_plan"] = json.loads(t.plan_json) if t.plan_json else None
-        plan: Plan = self.agent(t, "lead", "plan", inputs)
+        proposed = planner.plan(
+            self.asks(t),
+            Request(self.ticket_input(t), lessons),
+            self.planned(t, steps=False),
+            globs,
+            feedback,
+            self.planned(t) if feedback and t.plan_json else None,
+        )
+        plan: Plan = steps_of(proposed)  # the steps only: the criteria are the ones a person approved
         from .workspace import is_sensitive
 
         planned = [f for s in plan.subtasks for f in s.files] + list(flags.get("needs_sensitive") or [])
@@ -1446,6 +1471,8 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         self.set_flags(
             t, plan_version=version, plan_feedback=None, plan_gate=kind, plan_level=level, plan_holds=holds or None
         )
+        if feedback:
+            self.set_flags(t, given_plan=None)
         likely = forecast.forecast(self.con, self.ticket(t.key), plan, self.ctx.harness.name == "fake")
         self.set_flags(self.ticket(t.key), forecast=likely)
         said = forecast.lines(likely)

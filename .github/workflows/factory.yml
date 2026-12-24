@@ -24,7 +24,7 @@ jobs:
   packages:
     runs-on: ubuntu-latest
     strategy:
-      matrix: { package: [base, records, knowledge, security] }
+      matrix: { package: [base, records, knowledge, security, planning] }
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -37,7 +37,7 @@ jobs:
   without:
     runs-on: ubuntu-latest
     strategy:
-      matrix: { part: [knowledge, security] }
+      matrix: { part: [knowledge, security, planning] }
     defaults:
       run:
         working-directory: factory

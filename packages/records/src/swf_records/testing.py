@@ -1,4 +1,5 @@
-"""The tests a part must pass to take the place of ours: KnowledgeContract and SecurityContract. In your own test file:
+"""The tests a part must pass to take the place of ours: KnowledgeContract, SecurityContract and
+PlanningContract. In your own test file:
 
     from swf_records.testing import KnowledgeContract
 
@@ -13,6 +14,7 @@ They need pytest to run them, and nothing else."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import subprocess
 from pathlib import Path
@@ -23,13 +25,20 @@ from .parts import (
     Attacked,
     Checkout,
     Knowledge,
+    Planning,
     Project,
     Questions,
     Repo,
+    Request,
     Security,
     Subject,
+    Unclear,
     Verdict,
 )
+from .plans import plan_from, spec_of, steps_of
+from .replies import Plan as Steps
+from .replies import Question, Spec, TechReview
+from .replies import Questions as Asked
 
 REPOS = [Repo("api", "file:///nowhere/api.git"), Repo("web", "file:///nowhere/web.git")]
 SHOP = Project("shop", "Shop", ("api",), 1.0)
@@ -162,3 +171,87 @@ class SecurityContract:
             p.filed(signal, "S-2")
         p.tick()
         p.tick()
+
+
+class PlanningContract:
+    """The agents here are scripted, so a part that uses the ones it is given needs no model to be tested."""
+
+    WORK = {
+        "key": "S-1",
+        "title": "Refund an invoice",
+        "description": "Within thirty days.",
+        "type": "Story",
+        "repo": "api",
+        "creator": "ann",
+    }
+    SPEC = Spec(
+        summary="An invoice can be refunded",
+        criteria=[
+            {"given": "a paid invoice", "when": "it is refunded", "then": "the money goes back"},
+            {"given": "an invoice of 31 days ago", "when": "it is refunded", "then": "it is refused"},
+        ],
+        assumptions=["Only whole invoices"],
+        abuse_cases=["Somebody refunds another person's invoice"],
+    )
+    STEPS = Steps(
+        subtasks=[
+            {"id": "S1", "title": "Add the route", "owner": "dev", "files": ["api/refund.py"], "criteria": [1, 2]},
+        ],
+        size="S",
+        pattern_breaks=[{"pattern": "p", "justification": "j", "expected_gain": "g", "measured_by": "m"}],
+        decisions=[{"decision": 3, "answer": "follow", "why": "w"}],
+        breaks=[{"route": "GET /x", "why": "y"}],
+        flag="refunds",
+    )
+
+    def make(self) -> Planning:
+        raise NotImplementedError
+
+    def _ask(self, role: str, stage: str, inputs: dict):
+        json.dumps(inputs)  # it goes to an agent as it is
+        q = Question(text="How long after the payment?", predicted="thirty days", confidence=0.6)
+        return {
+            ("pm", "clarify"): Asked(questions=[q]),
+            ("tpm", "clarify"): TechReview(work_type="small feature", size="S"),
+            ("pm", "spec"): self.SPEC,
+            ("lead", "plan"): self.STEPS,
+        }[role, stage]
+
+    def _agreed(self):
+        return plan_from("S-1", "api", "Refund an invoice", self.SPEC, size="S")
+
+    def test_it_has_every_method(self):
+        assert isinstance(self.make(), Planning)
+
+    def test_what_it_asks_can_be_sealed(self):
+        for round_, open_ in ((1, []), (2, [{"text": "How long?", "predicted": "x", "confidence": 0.5}])):
+            got = self.make().clarify(self._ask, Request(self.WORK), round_, open_, [])
+            assert isinstance(got, Unclear) and all(q.predicted for q in [*got.questions, *got.technical])
+
+    def test_a_spec_says_what_and_never_that_it_is_approved(self):
+        p = self.make()
+        first = p.spec(self._ask, Request(self.WORK), [], [], "", None)
+        for got in (first, p.spec(self._ask, Request(self.WORK), [], [], "Shorter", first)):
+            assert isinstance(got, Plan) and spec_of(got).criteria and got.status == "draft" and got.repo == "api"
+
+    def test_a_plan_names_its_steps_and_is_a_draft(self):
+        p = self.make()
+        first = p.plan(self._ask, Request(self.WORK), self._agreed(), ["api/auth/*"], "", None)
+        for got in (first, p.plan(self._ask, Request(self.WORK), self._agreed(), [], "Smaller steps", first)):
+            assert steps_of(got).subtasks and got.status == "draft" and not got.approved_by
+
+    def test_a_budget_that_is_spent_stops_it(self):
+        class Spent(RuntimeError):
+            pass
+
+        def ask(*a):
+            raise Spent
+
+        p = self.make()
+        for call in (
+            lambda: p.clarify(ask, Request(self.WORK), 1, [], []),
+            lambda: p.spec(ask, Request(self.WORK), [], [], "", None),
+            lambda: p.plan(ask, Request(self.WORK), self._agreed(), [], "", None),
+        ):
+            with contextlib.suppress(Spent):  # one that never asks has nothing to stop
+                call()

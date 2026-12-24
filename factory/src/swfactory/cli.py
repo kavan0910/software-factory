@@ -18,6 +18,7 @@ factory clarify-level [CREATOR REPO TYPE LEVEL] [--unpin]   show or pin clarific
 factory bench case KEY | list | run SUITE [--yes] | gate --pr N [--no-comment] | promote RUN [--dry-run]
 factory start KEY | --title T [--desc D] [--reporter R]    start a ticket (assign it to the bot)
 factory steer KEY "note"                          a note the ticket's next agent reads
+factory plan KEY plan.json   use a plan you wrote yourself, or with `planning` (packages/planning)
 factory handoff KEY · factory resume KEY --handoff   hand a ticket to your own Claude Code session and back
 factory report KEY                                the ticket's final report
 factory kb add FILE... | list | search "TEXT" | rm N | assign N | reindex   a project's documents (--project ID)
@@ -840,6 +841,20 @@ def cmd_report(args) -> int:
     return 0
 
 
+def cmd_plan(args) -> int:
+    from swf_records import RecordError, read
+
+    from . import planning_part
+
+    try:
+        state = planning_part.give(_orch(args), args.key, read(args.file, "plan"), args.by)
+    except (RecordError, OSError, planning_part.PlanRefused) as e:
+        print(e, file=sys.stderr)
+        return 1
+    print(f"{args.key} has this plan, and is at {state}. It is approved on the ticket, like any other plan")
+    return 0
+
+
 def cmd_handoff(args) -> int:
     path = _orch(args).handoff(args.key, by=args.by)
     print(f"{args.key} handed off. Work in its worktree with your own Claude Code session:\n\n  cd {path} && claude\n")
@@ -1274,6 +1289,11 @@ def main(argv: list[str] | None = None) -> int:
     rp = sub.add_parser("report")
     rp.add_argument("key")
     rp.set_defaults(fn=cmd_report)
+    pl = sub.add_parser("plan", help="use a plan that you, or your own agent, wrote (a plan record)")
+    pl.add_argument("key")
+    pl.add_argument("file", type=Path)
+    pl.add_argument("--by", default="operator")
+    pl.set_defaults(fn=cmd_plan)
     ho = sub.add_parser("handoff", help="hand a ticket to your own Claude Code session in its worktree")
     ho.add_argument("key")
     ho.add_argument("--by", default="operator")

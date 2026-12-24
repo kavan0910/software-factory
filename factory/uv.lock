@@ -1834,6 +1834,25 @@ requires-dist = [
 provides-extras = ["semantic"]
 
 [[package]]
+name = "swf-planning"
+version = "0.1.0"
+source = { editable = "../packages/planning" }
+dependencies = [
+    { name = "pydantic" },
+    { name = "pyyaml" },
+    { name = "swf-base" },
+    { name = "swf-records" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pydantic", specifier = ">=2.14.4" },
+    { name = "pyyaml", specifier = ">=6.0.4" },
+    { name = "swf-base", editable = "../packages/base" },
+    { name = "swf-records", editable = "../packages/records" },
+]
+
+[[package]]
 name = "swf-records"
 version = "0.1.0"
 source = { editable = "../packages/records" }
@@ -1885,6 +1904,7 @@ dependencies = [
     { name = "pyyaml" },
     { name = "swf-base" },
     { name = "swf-knowledge" },
+    { name = "swf-planning" },
     { name = "swf-records" },
     { name = "swf-security" },
     { name = "uvicorn", extra = ["standard"] },
@@ -1917,6 +1937,7 @@ requires-dist = [
     { name = "swf-base", editable = "../packages/base" },
     { name = "swf-base", extras = ["semantic"], marker = "extra == 'semantic'", editable = "../packages/base" },
     { name = "swf-knowledge", editable = "../packages/knowledge" },
+    { name = "swf-planning", editable = "../packages/planning" },
     { name = "swf-records", editable = "../packages/records" },
     { name = "swf-security", editable = "../packages/security" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.56.0" },

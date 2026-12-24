@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
 import shutil
 import subprocess
@@ -22,11 +23,14 @@ ROOT = Path(__file__).resolve().parents[1]
 HOUR = 3600.0
 
 # The factory has to work without any one of its parts. With swf-knowledge or swf-security uninstalled these tests run
-# with that part `off`, and the ones about it are left out: files that import it, and tests that ask for `knows` or
-# `secures`.
+# with that part `off`; without one that every ticket needs, with a stand-in. The tests about it are left out: files
+# that import it, and tests that ask for `knows`, `secures` or `shipped` (our own factory.yaml, which names them all).
 KNOWS = importlib.util.find_spec("swf_knowledge") is not None
 SECURES = importlib.util.find_spec("swf_security") is not None
-OFF = {part: "off" for part, here in (("knowledge", KNOWS), ("security", SECURES)) if not here}
+INSTEAD = {"knowledge": "off", "security": "off", "planning": "standin_planning:make"}
+OFF = {part: other for part, other in INSTEAD.items() if importlib.util.find_spec(f"swf_{part}") is None}
+if "planning" in OFF:  # processes that a test starts have to find the stand-in too
+    os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, [str(Path(__file__).parent), os.environ.get("PYTHONPATH")]))
 collect_ignore = [
     p.name
     for p in Path(__file__).parent.glob("test_*.py")
@@ -44,6 +48,12 @@ def knows():
 def secures():
     if not SECURES:
         pytest.skip("swf-security is not installed")
+
+
+@pytest.fixture
+def shipped():
+    if OFF:
+        pytest.skip(f"not installed: {', '.join(OFF)}")
 
 
 @pytest.fixture(autouse=True)

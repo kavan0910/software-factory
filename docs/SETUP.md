@@ -476,7 +476,7 @@ How it behaves:
 
 ### Choosing the parts
 
-`subsystems:` in `factory.yaml` says which knowledge and which security part the factory uses:
+`subsystems:` in `factory.yaml` says which parts the factory uses:
 
 ```yaml
 subsystems:
@@ -484,6 +484,7 @@ subsystems:
   # knowledge: off                 # none: no documents, map or decisions, and no pages for them
   # knowledge: acme_docs:make      # another one: a Python package that is installed beside the factory
   security: builtin                # the same choices (packages/security)
+  planning: builtin                # the same choices (packages/planning)
 ```
 
 `off` has to be said. If the part that is named can't be loaded, the factory does not start: decisions hold plans back,
@@ -495,9 +496,15 @@ flaw waits for a person because nobody can show that the flaw is gone, and the "
 that breaks while it checks a change sends the ticket to a person too. (`security.enabled: false` is another thing: the
 part is there, and changes are not attacked.)
 
-Your own part is an object with the seven methods of `swf_records.parts.Knowledge` or `swf_records.parts.Security`.
-`swf_records.testing` has the tests it must pass. `factory/tests/standin_knowledge.py` and `standin_security.py` are
-complete ones, in about 60 lines each.
+`planning` writes the questions, the spec and the plan. It proposes and no more: the factory seals the questions, marks
+the sensitive files from the repo's own list and waits for the approvals, whatever a plan says about itself. With
+`planning: off` each ticket waits until somebody gives it a plan: `factory plan KEY plan.json`, written by hand or with
+`planning plan` ([packages](../packages/README.md)). That command works with the part on too, until the work starts. A
+ticket that is too big for one change is still split into a mission by the factory's own Lead. Planning keeps no
+database of its own: a ticket's spec and plan are in `factory.db`.
+
+Your own part is an object with the methods of `swf_records.parts.Knowledge`, `Security` or `Planning`.
+`swf_records.testing` has the tests it must pass. `factory/tests/standin_*.py` are complete ones, in about 60 lines each.
 
 ### Backups
 
