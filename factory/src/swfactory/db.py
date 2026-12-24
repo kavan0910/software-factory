@@ -6,12 +6,35 @@ after a crash or sleep lives here.
 
 from __future__ import annotations
 
-import json
 import sqlite3
-import threading
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from pathlib import Path
+
+from swf_base.sqlite import (
+    LEASE_TTL_S,
+    PerThread,
+    acquire_lease,
+    event,
+    get_control,
+    release_lease,
+    set_control,
+    transaction,
+)
+
+__all__ = [
+    "LEASE_TTL_S",
+    "PerThread",
+    "acquire_lease",
+    "event",
+    "get_control",
+    "release_lease",
+    "set_control",
+    "transaction",
+    "connect",
+    "connect_per_thread",
+    "migrate",
+    "spent_usd",
+]
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tickets (
@@ -426,7 +449,7 @@ def _m2_lesson_approval(con: sqlite3.Connection) -> None:
 
 def _m3_knowledge_base(con: sqlite3.Connection) -> None:
     """The RAG knowledge base: uploaded documents and their embedded chunks (rag.py)."""
-    from .rag import migrate as kb_migrate
+    from .knowledge_tables import migrate as kb_migrate
 
     kb_migrate(con)
 
@@ -497,7 +520,7 @@ def _m9_ticket_indexes(con: sqlite3.Connection) -> None:
 
 def _m10_knowledge_projects(con: sqlite3.Connection) -> None:
     """Knowledge documents belong to projects, and a project can have a Confluence space (rag.py, confluence.py)."""
-    from .rag import migrate_projects
+    from .knowledge_tables import migrate_projects
 
     migrate_projects(con)
 
@@ -509,8 +532,8 @@ def _m11_flags(con: sqlite3.Connection) -> None:
 
 
 def _m12_system_map(con: sqlite3.Connection) -> None:
-    """The system map and the decision records (knowledge/store.py)."""
-    from .knowledge.store import migrate as map_migrate
+    """The system map and the decision records (knowledge_tables.py)."""
+    from .knowledge_tables import migrate_map as map_migrate
 
     map_migrate(con)
 
@@ -556,96 +579,12 @@ def connect(path: str | Path) -> sqlite3.Connection:
     return con
 
 
-class PerThread:
-    """A connection for code that many threads call, such as the console's request handlers: each thread gets its own.
-
-    One sqlite3 connection used by two threads at once fails now and then with "bad parameter or other API misuse",
-    or gives one request another one's rows. `open_` makes a connection; `:memory:` cannot be shared this way."""
-
-    def __init__(self, open_: Callable[[], sqlite3.Connection]):
-        self._open, self._local = open_, threading.local()
-        self._con()  # now, so a bad path fails at start-up and migrations run once
-
-    def _con(self) -> sqlite3.Connection:
-        con = getattr(self._local, "con", None)
-        if con is None:
-            con = self._local.con = self._open()
-        return con
-
-    def __getattr__(self, name: str):
-        return getattr(self._con(), name)
-
-    def __enter__(self):
-        return self._con().__enter__()
-
-    def __exit__(self, *exc):
-        return self._con().__exit__(*exc)
-
-
 def connect_per_thread(path: str | Path) -> sqlite3.Connection | PerThread:
     return connect(path) if str(path) == ":memory:" else PerThread(lambda: connect(path))
 
 
-@contextmanager
-def transaction(con: sqlite3.Connection) -> Iterator[None]:
-    """BEGIN IMMEDIATE … COMMIT, or ROLLBACK when anything at all goes wrong."""
-    con.execute("BEGIN IMMEDIATE")
-    try:
-        yield
-        con.execute("COMMIT")
-    except BaseException:
-        con.execute("ROLLBACK")
-        raise
-
-
-def event(con: sqlite3.Connection, ticket: str | None, kind: str, at: float, **detail) -> None:
-    con.execute(
-        "INSERT INTO events (ticket, kind, detail, at) VALUES (?, ?, ?, ?)",
-        (ticket, kind, json.dumps(detail, default=str), at),
-    )
-
-
-def get_control(con: sqlite3.Connection, key: str, default: str = "") -> str:
-    row = con.execute("SELECT value FROM control WHERE key = ?", (key,)).fetchone()
-    return row["value"] if row else default
-
-
-def set_control(con: sqlite3.Connection, key: str, value: str) -> None:
-    con.execute(
-        "INSERT INTO control (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        (key, value),
-    )
-
-
 OFFLINE_AGENTS = ("scorer", "improver")  # tracked on their own; never charged to a ticket's budget
 # The red team runs under campaign ids (rt-…), not ticket keys, so its spend never touches a ticket either.
-
-
-LEASE_TTL_S = 900.0  # a tick that builds in Docker can take minutes; a crashed holder's lease expires
-
-
-def acquire_lease(con: sqlite3.Connection, name: str, owner: str, now: float, ttl: float = LEASE_TTL_S) -> str | None:
-    """Take a named lease (atomic under BEGIN IMMEDIATE). Returns None when taken, else the current holder."""
-    con.execute("BEGIN IMMEDIATE")
-    try:
-        row = con.execute("SELECT value FROM control WHERE key = ?", (f"lease:{name}",)).fetchone()
-        if row:
-            holder, _, until = row["value"].rpartition("|")
-            if holder != owner and float(until) > now:
-                con.execute("COMMIT")
-                return holder
-        set_control(con, f"lease:{name}", f"{owner}|{now + ttl}")
-        con.execute("COMMIT")
-        return None
-    except Exception:
-        con.execute("ROLLBACK")
-        raise
-
-
-def release_lease(con: sqlite3.Connection, name: str, owner: str) -> None:
-    row = con.execute("SELECT value FROM control WHERE key = ?", (f"lease:{name}",)).fetchone()
-    if row and row["value"].rpartition("|")[0] == owner:
-        con.execute("DELETE FROM control WHERE key = ?", (f"lease:{name}",))
 
 
 def spent_usd(con: sqlite3.Connection, ticket: str) -> float:

@@ -1,0 +1,207 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "factory.finding/1",
+  "$defs": {
+    "Proof": {
+      "additionalProperties": true,
+      "description": "How to show that a flaw is real, and what happened the last time somebody tried.",
+      "properties": {
+        "kind": {
+          "default": "",
+          "description": "How it is shown: http, browser, source, ...",
+          "title": "Kind",
+          "type": "string"
+        },
+        "where": {
+          "default": "",
+          "description": "Where the steps are kept. Private: never the steps themselves",
+          "title": "Where",
+          "type": "string"
+        },
+        "still_works": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "None: not tried again since it was found",
+          "title": "Still Works"
+        },
+        "checked_at": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Checked At"
+        }
+      },
+      "title": "Proof",
+      "type": "object"
+    }
+  },
+  "additionalProperties": true,
+  "description": "A flaw. Private: it stays with the people who look after the system, never in a public tracker or change.",
+  "properties": {
+    "schema": {
+      "const": "factory.finding/1",
+      "default": "factory.finding/1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "private": {
+      "const": true,
+      "default": true,
+      "title": "Private",
+      "type": "boolean"
+    },
+    "id": {
+      "maxLength": 100,
+      "minLength": 1,
+      "title": "Id",
+      "type": "string"
+    },
+    "repo": {
+      "default": "",
+      "title": "Repo",
+      "type": "string"
+    },
+    "source": {
+      "description": "What found it: attack, review, the name of a scanner",
+      "title": "Source",
+      "type": "string"
+    },
+    "severity": {
+      "enum": [
+        "critical",
+        "high",
+        "medium",
+        "low"
+      ],
+      "title": "Severity",
+      "type": "string"
+    },
+    "cwe": {
+      "default": "",
+      "title": "Cwe",
+      "type": "string"
+    },
+    "title": {
+      "title": "Title",
+      "type": "string"
+    },
+    "why": {
+      "default": "",
+      "title": "Why",
+      "type": "string"
+    },
+    "fix": {
+      "default": "",
+      "title": "Fix",
+      "type": "string"
+    },
+    "file": {
+      "default": "",
+      "title": "File",
+      "type": "string"
+    },
+    "line": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Line"
+    },
+    "operations": {
+      "default": [],
+      "description": "Routes it was shown on",
+      "items": {
+        "type": "string"
+      },
+      "title": "Operations",
+      "type": "array"
+    },
+    "proven": {
+      "default": false,
+      "description": "It was made to happen, not only read in the code",
+      "title": "Proven",
+      "type": "boolean"
+    },
+    "proof": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Proof"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "status": {
+      "default": "open",
+      "description": "unsure: nobody could show it is real. regressed: it was fixed and is back",
+      "enum": [
+        "open",
+        "unsure",
+        "filed",
+        "fixed",
+        "regressed",
+        "dismissed"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "ticket": {
+      "default": "",
+      "title": "Ticket",
+      "type": "string"
+    },
+    "found_at": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Found At"
+    },
+    "fixed_at": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Fixed At"
+    }
+  },
+  "required": [
+    "id",
+    "schema",
+    "severity",
+    "source",
+    "title"
+  ],
+  "title": "Finding",
+  "type": "object"
+}

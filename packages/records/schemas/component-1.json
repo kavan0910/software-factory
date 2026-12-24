@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "factory.component/1",
+  "additionalProperties": true,
+  "description": "A piece of the system: a service, an app, a library, or something outside that the others need.",
+  "properties": {
+    "schema": {
+      "const": "factory.component/1",
+      "default": "factory.component/1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "name": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "repo": {
+      "default": "",
+      "description": "The repo that holds it; empty for something outside",
+      "maxLength": 300,
+      "title": "Repo",
+      "type": "string"
+    },
+    "kind": {
+      "default": "",
+      "description": "service, app, library, job, external, ...",
+      "maxLength": 40,
+      "title": "Kind",
+      "type": "string"
+    },
+    "owner": {
+      "default": "",
+      "maxLength": 200,
+      "title": "Owner",
+      "type": "string"
+    },
+    "purpose": {
+      "default": "",
+      "maxLength": 600,
+      "title": "Purpose",
+      "type": "string"
+    },
+    "depends_on": {
+      "default": [],
+      "description": "Names of other components",
+      "items": {
+        "type": "string"
+      },
+      "title": "Depends On",
+      "type": "array"
+    },
+    "provides": {
+      "default": [],
+      "description": "Package names other components install",
+      "items": {
+        "type": "string"
+      },
+      "title": "Provides",
+      "type": "array"
+    },
+    "hosts": {
+      "default": [],
+      "description": "Where it runs: the addresses it answers on",
+      "items": {
+        "type": "string"
+      },
+      "title": "Hosts",
+      "type": "array"
+    },
+    "serves": {
+      "default": [],
+      "description": "Routes it answers, as `METHOD /full/path/{x}`",
+      "items": {
+        "type": "string"
+      },
+      "title": "Serves",
+      "type": "array"
+    },
+    "calls": {
+      "default": [],
+      "description": "Routes it calls on other components",
+      "items": {
+        "type": "string"
+      },
+      "title": "Calls",
+      "type": "array"
+    },
+    "commit": {
+      "default": "",
+      "description": "The commit this was read from",
+      "title": "Commit",
+      "type": "string"
+    }
+  },
+  "required": [
+    "name",
+    "schema"
+  ],
+  "title": "Component",
+  "type": "object"
+}

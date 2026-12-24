@@ -18,7 +18,8 @@ import re
 import time
 from dataclasses import dataclass
 
-from ..redteam.surface import JS_SERVER
+from swf_base.code import JS_SERVER
+
 from .paths import ANY, METHODS, Call, Route, clean
 from .python_code import url
 

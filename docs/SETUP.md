@@ -366,6 +366,8 @@ calls: ["POST /api/invoices"]
 not_calls: []
 ```
 
+The same file may be a full `component` record (add `schema: factory.component/1` and a `name`), so another tool can write it: see [`packages/README.md`](../packages/README.md).
+
 To have a calling repo tested against a change before it is merged, give **the caller's** profile a `contract` command. The service's code is in `$FACTORY_PROVIDER_DIR`, first as it was and then as the ticket leaves it:
 
 ```yaml

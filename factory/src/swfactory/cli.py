@@ -53,6 +53,8 @@ import sys
 import time
 from pathlib import Path
 
+from swf_records import KINDS, dump
+
 from . import alerts, bench, clarify, db, improver, kb_cli, scoring, trust
 from . import metrics as M
 from .config import FactoryConfigError, load_factory, validate
@@ -886,6 +888,37 @@ def cmd_map(args) -> int:
     return 0
 
 
+def cmd_records(args) -> int:
+    """What the factory knows, as records another tool can read. Findings are private: they go to you, and nowhere."""
+    from . import projects, records
+
+    f, con = _setup(args)
+    projects.apply_repos(f, con)
+    if not con.execute("SELECT 1 FROM projects WHERE id = ?", (args.project,)).fetchone():
+        sys.exit(f"no project called {args.project}")
+    repos = projects.project_repo_names(con, args.project)
+    if args.kind == "component":
+        out = records.components(con, args.project)
+    elif args.kind == "decision":
+        out = records.decisions(con, args.project, time.time())
+    elif args.kind == "finding":
+        out = records.findings(con, repos)
+    elif args.kind == "release":
+        out = records.releases(con, ticket=args.ticket, repos=repos)
+    else:
+        q = "SELECT key, repo, project FROM tickets WHERE ? IS NULL OR key = ? ORDER BY key"
+        rows = con.execute(q, (args.ticket, args.ticket))
+        mine = [r for r in rows if r["project"] == args.project]
+        if args.kind == "plan":
+            made = [records.plan(con, r["key"]) for r in mine]
+        else:
+            base = {n: s.default_branch for n, s in f.spec.repos.items()}
+            made = [records.change(con, r["key"], base.get(r["repo"], "main")) for r in mine]
+        out = [r for r in made if r is not None]
+    print(json.dumps([dump(r) for r in out], indent=2))
+    return 0
+
+
 def cmd_decision(args) -> int:
     """Decision records of a project. Making one active, or ending one, is a person's act: this command is one."""
     from .knowledge import decisions as d
@@ -1229,6 +1262,11 @@ def main(argv: list[str] | None = None) -> int:
     mp.add_argument("--who", metavar="ROUTE", help='who calls it, such as "GET /api/tasks/{id}"')
     mp.add_argument("--json", action="store_true")
     mp.set_defaults(fn=cmd_map)
+    rc = sub.add_parser("records", help="what the factory knows, in the formats its parts exchange (JSON)")
+    rc.add_argument("kind", choices=list(KINDS))
+    rc.add_argument("--project", default="default")
+    rc.add_argument("--ticket", metavar="KEY", help="plan, change, release: only this ticket's")
+    rc.set_defaults(fn=cmd_records)
     de = sub.add_parser("decision", help="what the team decided about the code, and temporary designs")
     de.add_argument("--project", default="default")
     de.add_argument("--by", default=os.environ.get("USER", "operator"))

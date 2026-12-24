@@ -11,10 +11,11 @@ Credentials never enter a worktree: clone/fetch/push run on the host through the
 from __future__ import annotations
 
 import fnmatch
-import glob
 import re
 import subprocess
 from pathlib import Path
+
+from swf_base.git import GIT_HARDENING, WorkspaceError, _work_root, trusted_gitdir
 
 from .schemas import Edit
 
@@ -54,10 +55,6 @@ def is_sensitive(rel: str, globs: list[str]) -> bool:
     return any(fnmatch.fnmatchcase(low, g.casefold()) for g in [*globs, *ALWAYS_SENSITIVE])
 
 
-class WorkspaceError(RuntimeError):
-    pass
-
-
 class SensitivePathError(WorkspaceError):
     """An edit to a path the repo profile marks sensitive, on a plan that did not flag it: a plan question, not a
     Dev mistake, so it goes back to the Lead and a person instead of burning rework loops."""
@@ -71,36 +68,6 @@ def branch_for(ticket: str) -> str:
     return "factory/" + re.sub(r"[^a-z0-9-]+", "-", ticket.lower())
 
 
-# Host git never runs repository-controlled code: no hooks, no fsmonitor command.
-GIT_HARDENING = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]
-
-
-def _work_root(cwd: Path) -> Path | None:
-    """The managed worktree containing cwd: <root>/work/<name>, next to <root>/repos. The outermost match wins, so
-    directories the sandbox creates inside a worktree (a nested work/ or repos/) can never be mistaken for it."""
-    cwd = Path(cwd).resolve()
-    hits = [p for p in [cwd, *cwd.parents] if p.parent.name == "work" and (p.parent.parent / "repos").is_dir()]
-    return hits[-1] if hits else None
-
-
-def trusted_gitdir(work_root: Path) -> Path:
-    """The git admin dir for a factory worktree, found from the host-only clone, never from the worktree's own .git.
-
-    A worktree is bind-mounted read-write into the sandbox, so its `.git` file (or a `.git` directory put in its
-    place) is attacker-controlled: following it would let sandboxed code choose the git config, hooks and credential
-    helpers that host git uses. Each clone's `.git/worktrees/<name>/gitdir` file lives on the host only and names the
-    worktree it belongs to, so we look the worktree up there; raises when no clone claims it. Git names <name> after
-    the worktree's folder, so those are read first; only the content decides, and the rest are still tried."""
-    repos = work_root.parent.parent / "repos"
-    want = work_root / ".git"
-    for name in (f"{glob.escape(work_root.name)}*", "*"):
-        for gitdir_file in repos.glob(f"*/.git/worktrees/{name}/gitdir"):
-            try:
-                if Path(gitdir_file.read_text().strip()).resolve() == want:
-                    return gitdir_file.parent
-            except OSError:
-                continue
-    raise WorkspaceError(f"no trusted git dir for {work_root}: refusing to follow its .git")
 
 
 def git_env_for(cwd: Path) -> dict[str, str]:

@@ -11,7 +11,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from ..workspace import GIT_HARDENING, WorkspaceError, _work_root, trusted_gitdir
+from swf_base.git import GIT_HARDENING, WorkspaceError, _work_root, trusted_gitdir
 
 FETCH_TIMEOUT_S = 60
 MAX_FILES = 20_000

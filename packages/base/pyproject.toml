@@ -1,0 +1,14 @@
+[project]
+name = "swf-base"
+version = "0.1.0"
+description = "Software Factory: what every part shares (masking, secrets, git safety, SQLite, embeddings)"
+requires-python = ">=3.12"
+classifiers = ["Private :: Do Not Upload"]
+dependencies = []
+
+[project.optional-dependencies]
+semantic = ["fastembed>=0.10.0"]
+
+[build-system]
+requires = ["uv_build>=0.12.17,<0.13.0"]
+build-backend = "uv_build"

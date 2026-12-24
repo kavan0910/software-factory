@@ -2,7 +2,7 @@ name: factory
 
 on:
   push:
-    paths: ["factory/**", ".github/workflows/factory.yml"]
+    paths: ["factory/**", "packages/**", ".github/workflows/factory.yml"]
   pull_request:
 
 jobs:
@@ -16,8 +16,22 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --frozen
       - run: uv run factory validate
-      - run: uv run ruff check src tests
+      - run: uv run ruff check src tests ../packages
+      - run: uv run pytest -q ../packages
       - run: uv run pytest -q
+
+  # Each package installed alone, with no factory beside it: what someone who takes one part gets.
+  packages:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix: { package: [base, records] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv venv --python 3.12 /tmp/alone
+      - run: uv pip install --python /tmp/alone "./packages/${{ matrix.package }}" pytest
+      - run: "! /tmp/alone/bin/python -c 'import swfactory'"
+      - run: /tmp/alone/bin/python -m pytest -q "packages/${{ matrix.package }}/tests"
 
   console:
     runs-on: ubuntu-latest

@@ -36,6 +36,7 @@ from . import (
     forecast,
     projects,
     rag,
+    records,
     retry,
     scoring,
     security_view,
@@ -64,6 +65,8 @@ HANDOFF_DIR = ".factory-handoff"
 
 HUMAN_WAIT_STATES = ("awaiting-creator", "awaiting-approval", "awaiting-plan-approval", "awaiting-mission-approval")
 EDITABLE_STATES = ("intake", "clarify", "awaiting-creator", "spec", "awaiting-approval")  # before the spec is approved
+# Leaving one of these settles a plan, a change or a release: other tools get the new record (records.py).
+RECORDED_AFTER = ("awaiting-plan-approval", "pr", "deploy", "canary")
 CLAIM_TTL_S = 1800  # a worker's claim on a ticket; a crashed worker's claim lapses after this
 MAX_STEPS_PER_TICK = 8
 
@@ -600,6 +603,8 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
             if own_tx:
                 self.con.execute("ROLLBACK")
             raise
+        if own_tx and src in RECORDED_AFTER:
+            records.keep(self, t.key)
         status = STATUS_FOR_STATE.get(to)
         if status:
             try:
