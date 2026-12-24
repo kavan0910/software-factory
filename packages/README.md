@@ -91,9 +91,10 @@ execution build plan.json --agent 'claude -p --permission-mode acceptEdits' \
 The agent works in your checkout. When the check fails it is asked again with what failed, three times at most, and the
 change is left there for you to read. `execution brief plan.json` prints what the agent is told, for a tool that does
 the rest itself. `checks run` works on any change: it runs the tests and the linter that `.factory/profile.yaml` names,
-as the base branch has it, so a change can't pass by editing them. It says when a sensitive file was touched without an
-approved plan for it, and writes a change record. It runs on your computer with your rights, and it does not judge
-whether the criteria are met: nobody has read the code yet. Exit code 1: something failed. 3: something was not checked.
+as the base branch has it, so a change can't swap them for others; it can still edit the tests they run, so read those.
+It says when a sensitive file was touched without an approved plan for it, and writes a change record. It runs on your
+computer with your rights, and it does not judge whether the criteria are met; the record says so. Exit code 1:
+something failed. 3: something was not checked. An agent that edits the plan it was given is stopped.
 
 ## Replacing a part in the factory
 

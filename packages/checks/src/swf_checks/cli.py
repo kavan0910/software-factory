@@ -3,8 +3,9 @@
     checks run --tree . --base main                               the tests and the linter the repo declares
     checks run --tree . --plan plan.json -o change.json           and whether it stayed inside the plan, as a record
 
-The commands come from .factory/profile.yaml as the base commit has it, so a change can't pass by editing them. They
-run on this computer, with your rights. No model reads anything, so nobody has said that the criteria are met.
+The commands come from .factory/profile.yaml as the base commit has it, so a change can't swap them. It can still edit
+what they run, such as the tests: read those. They run on this computer, with your rights. No model reads anything, so
+nobody has said that the criteria are met.
 
 Exit code 1: something failed. 3: nothing did, but something could not be checked, so do not read it as a pass."""
 
@@ -56,6 +57,9 @@ def against_plan(changed: list[str], globs: list[str], plan: Plan | None) -> lis
         )
         if plan.status != "approved":
             out.append(Check(name="plan", status="warn", detail="nobody has approved it"))
+        if plan.criteria:
+            said = f"{len(plan.criteria)} not judged: nobody read the code"
+            out.append(Check(name="criteria", status="warn", detail=said))
     return out
 
 
@@ -87,6 +91,9 @@ def cmd_run(a) -> int:
             print(f"\n{s.name}: {s.result.cmd}\n{s.result.tail()}", file=sys.stderr)
     failed = any(c.status == "fail" for c in checks)
     missing = any(c.status == "unavailable" for c in checks)
+    # A commit only when it is the whole change: what is not committed yet has none.
+    loose = [f for f in _changed(tree, "HEAD") if (tree / f).resolve() not in ours]
+    draft = plan is not None and plan.status != "approved"
     if a.out:
         said = {"ticket": plan.ticket, "summary": plan.title} if plan else {}
         write(
@@ -97,11 +104,10 @@ def cmd_run(a) -> int:
                 branch=_git(tree, "rev-parse", "--abbrev-ref", "HEAD").strip(),
                 base=a.base,
                 base_commit=base,
-                # A commit only when it is the whole change: what is not committed yet has none.
-                commit="" if _git(tree, "status", "--porcelain").strip() else _git(tree, "rev-parse", "HEAD").strip(),
+                commit="" if loose else _git(tree, "rev-parse", "HEAD").strip(),
                 files=changed,
                 checks=checks,
-                ready=not failed and not missing,
+                ready=not failed and not missing and not draft,
             ),
         )
     return 1 if failed else 3 if missing else 0

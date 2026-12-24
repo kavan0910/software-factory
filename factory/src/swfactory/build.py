@@ -405,6 +405,18 @@ class BuildHandlers:
 
     # ------------------------------------------------------------------ handlers
 
+    def needs_sensitive(self, t, e: SensitivePathError) -> None:
+        """Not a mistake of whoever builds: the plan missed a sensitive file. Back to the Lead with it, then a person
+        approves."""
+        db.event(self.con, t.key, "edit_rejected", self.clock(), error=str(e), sensitive=e.paths)
+        self.set_flags(
+            t,
+            plan_feedback=f"The Dev needs to edit {', '.join(e.paths)}, which the repo profile marks sensitive. "
+            "List them in the subtasks' files and set touches_sensitive.",
+            needs_sensitive=e.paths,
+        )
+        self.transition(self.ticket(t.key), "plan", "needs_sensitive", why=str(e))
+
     def h_implement(self, t) -> None:
         path, profile = self.ensure_workspace(t)
         plan = Plan.model_validate_json(t.plan_json)
@@ -435,9 +447,12 @@ class BuildHandlers:
             )
             return self.transition(self.ticket(t.key), "verify", why=f"recipe {recipe.name}: {len(changed)} files")
         builder = self.building
-        if builder is None:
-            return execution_part.hand_over(self, t)
         reserved = _reserved(t, profile)
+        if builder is None:
+            blocked = execution_part.unapproved(path, base, plan, profile)
+            if blocked:
+                return self.needs_sensitive(t, SensitivePathError(blocked))
+            return execution_part.hand_over(self, t)
         look = execution_part.Reading(path, [d for d in reserved if d != ".factory"])
         so_far, cut = _clip(Workspace.diff_from(path, base, staged=True), MAX_DIFF_CHARS) if mine else ("", "")
         chore = None
@@ -477,15 +492,7 @@ class BuildHandlers:
             self.format_changed(t, path, changed)
             catchup.refuse_leftovers(t, path)
         except SensitivePathError as e:
-            # Not a Dev mistake: the plan missed a sensitive file. Back to the Lead with it, then a person approves.
-            db.event(self.con, t.key, "edit_rejected", self.clock(), error=str(e), sensitive=e.paths)
-            self.set_flags(
-                t,
-                plan_feedback=f"The Dev needs to edit {', '.join(e.paths)}, which the repo profile marks sensitive. "
-                "List them in the subtasks' files and set touches_sensitive.",
-                needs_sensitive=e.paths,
-            )
-            return self.transition(self.ticket(t.key), "plan", "needs_sensitive", why=str(e))
+            return self.needs_sensitive(t, e)
         except WorkspaceError as e:
             db.event(self.con, t.key, "edit_rejected", self.clock(), error=str(e))
             loops = t.flags.get("rework", 0) + 1

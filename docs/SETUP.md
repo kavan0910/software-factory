@@ -515,8 +515,10 @@ an address as the `ref` of what it started. It keeps no database either.
 there itself. The factory applies them under its own rules (sensitive files, hooks, the hidden scenarios) and then runs
 every check itself, so a part never says whether its own work is good. With `execution: off` the factory hands each
 ticket to a person: somebody builds it in the ticket's worktree, by hand or with their own agent, and `factory resume
-KEY --handoff` sends it to the checks. What fails comes back to them the same way. The checks are not a part that can be
-turned off. It keeps no database.
+KEY --handoff` sends it to the checks. What fails comes back to them the same way.
+Their change goes through the same rules: a sensitive file that the plan does not allow sends the ticket back for a new
+plan, and the edit hooks run on what they changed. Two things still write files with `off`: the E2E agent, under `e2e/`
+only, and a chore whose recipe is a command. The checks are not a part that can be turned off. It keeps no database.
 
 Your own part is an object with the methods of `swf_records.parts.Knowledge`, `Security`, `Planning`,
 `Releasing` or `Building`.

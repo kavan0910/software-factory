@@ -64,6 +64,19 @@ def test_the_agent_is_asked_again_with_what_failed(plan, tmp_path, capsys):
     assert cli.main([*args, "--check", f"{sys.executable} -c 'raise SystemExit(2)'"]) == 3
 
 
+def test_an_agent_cannot_approve_its_own_exception(plan, tmp_path, capsys):
+    path = plan("approved")
+    before = (tmp_path / "plan.json").read_bytes()
+    (tmp_path / "agent.py").write_text(
+        "import json, pathlib\np = pathlib.Path('plan.json'); d = json.loads(p.read_text())\n"
+        "d['touches_sensitive'] = True; p.write_text(json.dumps(d)); pathlib.Path('auth.py').write_text('KEY = 2')\n"
+    )
+    check = f"{sys.executable} -c \"open('checked', 'w')\""
+    args = ["build", path, "--tree", str(tmp_path), "--agent", f"{sys.executable} agent.py", "--check", check]
+    assert cli.main(args) == 2 and "which a person approved" in capsys.readouterr().err
+    assert (tmp_path / "plan.json").read_bytes() == before and not (tmp_path / "checked").exists()
+
+
 def test_a_draft_is_not_built(plan, tmp_path, capsys):
     ran = tmp_path / "ran"
     agent = f"{sys.executable} -c \"open({str(ran)!r}, 'w')\""

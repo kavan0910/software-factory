@@ -55,6 +55,19 @@ def test_a_change_that_does_what_it_said_is_ready(tree, tmp_path, capsys):
     c = read(out, "change")
     assert c.ready and c.files == ["calc.py"] and (c.ticket, c.repo, c.branch, c.commit) == ("S-1", "api", "mine", "")
     assert set(statuses(out).values()) == {"pass"}
+    git(tree, "commit", "-qam", "sub")  # the plan and the record are still loose, and are not part of it
+    assert run(tree, "--plan", p, "-o", out) == 0
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=tree, capture_output=True, text=True).stdout.strip()
+    assert read(out, "change").commit == head
+
+
+def test_it_does_not_say_more_than_it_checked(tree, tmp_path):
+    (tree / "calc.py").write_text("x = 2\n")
+    out, criteria = tmp_path / "c.json", [{"given": "a", "when": "b", "then": "c"}]
+    assert run(tree, "--plan", plan(tmp_path / "p.json", status="approved", criteria=criteria), "-o", out) == 0
+    assert statuses(out)["criteria"] == "warn" and read(out, "change").ready
+    assert run(tree, "--plan", plan(tmp_path / "p.json", status="draft"), "-o", out) == 0
+    assert statuses(out)["plan"] == "warn" and not read(out, "change").ready
 
 
 def test_what_fails_is_shown_with_its_output(tree, tmp_path, capsys):

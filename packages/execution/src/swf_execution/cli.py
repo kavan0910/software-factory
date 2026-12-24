@@ -4,7 +4,8 @@
     execution build plan.json --agent 'claude -p --permission-mode acceptEdits' --check 'checks run --plan plan.json'
 
 `build` starts the agent in your checkout with the brief on standard input. Then it runs --check, and as long as that
-fails it asks again, with the end of its output. What the agent may do on your computer is between you and the agent.
+fails it asks again, with the end of its output. An agent that changes the plan is stopped: the plan is what a person
+approved, and the check reads it. What else the agent may do on your computer is between you and the agent.
 The change is left there, not committed, for a person to read."""
 
 from __future__ import annotations
@@ -57,10 +58,19 @@ def cmd_build(a) -> int:
     agent, check = shlex.split(a.agent), shlex.split(a.check)
     if not agent:
         raise ValueError("name the agent to use, such as --agent 'claude -p --permission-mode acceptEdits'")
+    approved, linked = a.plan.read_bytes(), a.plan.is_symlink()
     failed = ""
     for n in range(1, a.tries + 1):
         print(f"try {n}: {agent[0]}", file=sys.stderr)
-        p = subprocess.run(agent, input=brief(plan, failed), text=True, cwd=a.tree, timeout=a.timeout)
+        try:
+            p = subprocess.run(agent, input=brief(plan, failed), text=True, cwd=a.tree, timeout=a.timeout)
+        finally:
+            touched = a.plan.is_symlink() != linked or not a.plan.is_file() or a.plan.read_bytes() != approved
+            if touched:
+                a.plan.unlink(missing_ok=True)
+                a.plan.write_bytes(approved)
+        if touched:
+            raise ValueError(f"{agent[0]} changed {a.plan}, which a person approved: it is put back, and nothing ran")
         if p.returncode:
             raise ValueError(f"{agent[0]} stopped with exit code {p.returncode}")
         if not check:
