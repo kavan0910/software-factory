@@ -166,10 +166,18 @@ def test_a_hook_that_refuses_an_edit_refuses_a_persons_too(handed):
     assert line.orch.resume_handoff(key) == "verify"
 
 
-def test_a_change_that_was_committed_is_not_taken_for_no_change(handed):
+@pytest.mark.parametrize("loose", [False, True])
+@pytest.mark.parametrize("by_hand", [False, True])
+def test_a_change_that_was_committed_is_refused_even_in_part(handed, loose, by_hand):
+    """What verify reviews is what is not committed yet, so the rest would go unread."""
     line, key, path = handed
+    if by_hand:  # an operator's own `factory handoff`
+        line.orch.resume_handoff(key)
+        line.orch.handoff(key, "ann")
     (path / "calc" / "__init__.py").open("a").write(SUB)
     line.workspace.commit(path, "mine")
+    if loose:
+        (path / "tests" / "test_sub.py").write_text(TEST)
     with pytest.raises(ValueError, match="git reset --soft"):
         line.orch.resume_handoff(key)
     assert line.state(key) == "handed-off"
