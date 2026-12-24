@@ -1809,6 +1809,40 @@ requires-dist = [{ name = "fastembed", marker = "extra == 'semantic'", specifier
 provides-extras = ["semantic"]
 
 [[package]]
+name = "swf-checks"
+version = "0.1.0"
+source = { editable = "../packages/checks" }
+dependencies = [
+    { name = "pydantic" },
+    { name = "pyyaml" },
+    { name = "swf-records" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pydantic", specifier = ">=2.14.4" },
+    { name = "pyyaml", specifier = ">=6.0.4" },
+    { name = "swf-records", editable = "../packages/records" },
+]
+
+[[package]]
+name = "swf-execution"
+version = "0.1.0"
+source = { editable = "../packages/execution" }
+dependencies = [
+    { name = "pydantic" },
+    { name = "pyyaml" },
+    { name = "swf-records" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pydantic", specifier = ">=2.14.4" },
+    { name = "pyyaml", specifier = ">=6.0.4" },
+    { name = "swf-records", editable = "../packages/records" },
+]
+
+[[package]]
 name = "swf-knowledge"
 version = "0.1.0"
 source = { editable = "../packages/knowledge" }
@@ -1922,6 +1956,8 @@ dependencies = [
     { name = "pydantic" },
     { name = "pyyaml" },
     { name = "swf-base" },
+    { name = "swf-checks" },
+    { name = "swf-execution" },
     { name = "swf-knowledge" },
     { name = "swf-planning" },
     { name = "swf-records" },
@@ -1956,6 +1992,8 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6.0.4" },
     { name = "swf-base", editable = "../packages/base" },
     { name = "swf-base", extras = ["semantic"], marker = "extra == 'semantic'", editable = "../packages/base" },
+    { name = "swf-checks", editable = "../packages/checks" },
+    { name = "swf-execution", editable = "../packages/execution" },
     { name = "swf-knowledge", editable = "../packages/knowledge" },
     { name = "swf-planning", editable = "../packages/planning" },
     { name = "swf-records", editable = "../packages/records" },

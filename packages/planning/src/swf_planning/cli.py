@@ -3,8 +3,9 @@
     planning ask   request.md --agent 'claude -p'                        what to settle before anybody builds
     planning plan  request.md --agent 'claude -p' --answers answers.md   the plan, as a record: plan.json
     planning check plan.json                                             what is wrong with a plan. No model
+    planning approve plan.json --by ann                                  you read it, and it may be built
 
-request.md: the first line is the title. The plan is a draft, and it stays one: approving it is a person's."""
+request.md: the first line is the title. A plan is written as a draft, and only `approve` changes that."""
 
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -64,6 +66,16 @@ def cmd_check(a) -> int:
     return _tell(problems(read(a.plan, "plan")))
 
 
+def cmd_approve(a) -> int:
+    plan = read(a.plan, "plan")
+    if wrong := problems(plan):
+        return _tell(wrong)
+    now = {"status": "approved", "approved_by": a.by, "approved_at": time.time()}
+    write(a.plan, plan.model_copy(update=now))
+    print(f"{a.plan}: approved by {a.by}")
+    return 0
+
+
 def _tell(wrong: list[str]) -> int:
     for w in wrong:
         print(w, file=sys.stderr)
@@ -85,6 +97,10 @@ def parser() -> argparse.ArgumentParser:
     c = sub.add_parser("check", help="what is wrong with a plan")
     c.add_argument("plan", type=Path)
     c.set_defaults(fn=cmd_check)
+    c = sub.add_parser("approve", help="you have read it, and it may be built")
+    c.add_argument("plan", type=Path)
+    c.add_argument("--by", required=True, help="who approves it")
+    c.set_defaults(fn=cmd_approve)
     return ap
 
 

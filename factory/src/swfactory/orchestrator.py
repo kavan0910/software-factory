@@ -33,6 +33,7 @@ from . import (
     clarify,
     db,
     design,
+    execution_part,
     extras,
     forecast,
     knowledge_line,
@@ -211,7 +212,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         self.pol = factory.blueprint.policies
         projects.seed_default(con, factory.spec)
         # A part that can't be loaded stops the factory here, not in the middle of a ticket.
-        _ = self.knowledge, self.security, self.planning, self.staging
+        _ = self.knowledge, self.security, self.planning, self.staging, self.building
         self.lessons = Lessons(con, factory.spec.lessons)
         # Builds another Orchestrator (own DB connection and tracker) for a worker thread; set by the CLI for a
         # file-backed runner. Without it the line stays serial whatever `concurrency` says.
@@ -232,6 +233,11 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
     def planning(self):
         """The planning part; None when it is off (planning_part.py)."""
         return planning_part.part(self.f)
+
+    @property
+    def building(self):
+        """The execution part; None when it is off (execution_part.py)."""
+        return execution_part.part(self.f)
 
     # ------------------------------------------------------------------ loop
 

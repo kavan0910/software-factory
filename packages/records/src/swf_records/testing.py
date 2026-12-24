@@ -1,5 +1,5 @@
 """The tests a part must pass to take the place of ours: KnowledgeContract, SecurityContract,
-PlanningContract and ReleaseContract. In your own test file:
+PlanningContract, ReleaseContract and ExecutionContract. In your own test file:
 
     from swf_records.testing import KnowledgeContract
 
@@ -25,7 +25,9 @@ from .models import Change, Finding, Plan, Subtask
 from .parts import (
     Agreed,
     Attacked,
+    Building,
     Checkout,
+    Job,
     Knowledge,
     Planning,
     Project,
@@ -41,6 +43,7 @@ from .parts import (
 )
 from .plans import plan_from, spec_of, steps_of
 from .releases import ReleaseProfile, curl
+from .replies import Change as Edits
 from .replies import Plan as Steps
 from .replies import Question, Spec, TechReview
 from .replies import Questions as Asked
@@ -325,3 +328,51 @@ class ReleaseContract:
             assert str(e)
         else:
             raise AssertionError("it said that a version which never answered is up")
+
+
+class ExecutionContract:
+    """The agent here is scripted. A part that brings its own overrides `ask`, or ignores it."""
+
+    TREE = {"calc.py": "def add(a, b):\n    return a + b\n", "auth.py": "KEY = 1\n"}
+
+    def make(self) -> Building:
+        raise NotImplementedError
+
+    def files(self) -> list[str]:
+        return list(self.TREE)
+
+    def read(self, path: str) -> str | None:
+        return self.TREE.get(path)
+
+    def ask(self, role: str, stage: str, inputs: dict):
+        json.dumps(inputs)
+        self.told = inputs
+        edit = {"path": "calc.py", "action": "append", "content": "\n\ndef sub(a, b):\n    return a - b\n"}
+        return Edits(edits=[edit], summary="Adds sub")
+
+    def job(self, **more) -> Job:
+        plan = plan_from("S-1", "api", "Add sub", PlanningContract.SPEC, PlanningContract.STEPS)
+        plan.status = "approved"
+        return Job(ticket=PlanningContract.WORK, plan=plan, look=self, files=dict(self.TREE), **more)
+
+    def test_it_has_every_method(self):
+        assert isinstance(self.make(), Building)
+
+    def test_it_returns_the_change_and_nothing_else(self):
+        got = self.make().build(self.ask, self.job())
+        assert isinstance(got, Edits) and all(e.path and not e.path.startswith("/") for e in got.edits)
+
+    def test_it_can_be_told_what_failed(self):
+        failed = [{"check": "test:unit", "output_tail": "NameError: sub"}]
+        job = self.job(loop=1, evidence=failed, so_far="diff --git a/calc.py b/calc.py", so_far_cut="cut")
+        assert isinstance(self.make().build(self.ask, job), Edits)
+
+    def test_a_budget_that_is_spent_stops_it(self):
+        class Spent(RuntimeError):
+            pass
+
+        def ask(*a):
+            raise Spent
+
+        with contextlib.suppress(Spent):  # one with an agent of its own has nothing to stop
+            self.make().build(ask, self.job())

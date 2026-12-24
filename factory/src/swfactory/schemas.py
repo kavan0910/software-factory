@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import Field
 from swf_records.replies import (  # noqa: F401 - also read from here
     ApiBreak,
+    Change,
     Criterion,
     DecisionAnswer,
     Edit,
@@ -32,15 +33,6 @@ from swf_records.replies import (  # noqa: F401 - also read from here
     TriageReport,
     WorkType,
 )
-
-
-class Change(Out):
-    """Dev (implement) and E2E (verify): a set of edits applied by the orchestrator in the ticket's worktree."""
-
-    edits: list[Edit] = Field(default=[], max_length=40)
-    tests_added: list[str] = []
-    summary: str = Field(default="", max_length=600)
-    self_review: str = Field(default="", max_length=600, description="What the Dev checked in its own diff.")
 
 
 class CriterionResult(Out):

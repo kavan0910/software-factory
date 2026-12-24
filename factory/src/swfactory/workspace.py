@@ -10,12 +10,12 @@ Credentials never enter a worktree: clone/fetch/push run on the host through the
 
 from __future__ import annotations
 
-import fnmatch
 import re
 import subprocess
 from pathlib import Path
 
 from swf_base.git import GIT_HARDENING, WorkspaceError, _work_root, trusted_gitdir
+from swf_records.profile import ALWAYS_SENSITIVE, is_sensitive  # noqa: F401 - also read from here
 
 from .schemas import Edit
 
@@ -42,17 +42,6 @@ GENERATED = [
     "*.db",
     "*.sqlite",
 ]
-
-
-# Paths that need a flagged plan in every repo, whatever its profile says: CI definitions run with the repo's secrets
-# as soon as a branch is pushed, before any person has reviewed them (SEC-4).
-ALWAYS_SENSITIVE = [".github/**"]
-
-
-def is_sensitive(rel: str, globs: list[str]) -> bool:
-    """Case-insensitive glob match against the profile's sensitive paths plus ALWAYS_SENSITIVE."""
-    low = rel.casefold()
-    return any(fnmatch.fnmatchcase(low, g.casefold()) for g in [*globs, *ALWAYS_SENSITIVE])
 
 
 class SensitivePathError(WorkspaceError):

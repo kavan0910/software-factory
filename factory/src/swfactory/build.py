@@ -19,9 +19,9 @@ from fnmatch import fnmatch
 from pathlib import Path
 from typing import NamedTuple
 
-from swf_records.parts import Attacked
+from swf_records.parts import Attacked, Job
 
-from . import alerts, catchup, clarify, db, extras, release_part, trust
+from . import alerts, catchup, clarify, db, execution_part, extras, release_part, trust
 from . import artifacts as A
 from . import report as reports
 from . import sealed as S
@@ -422,25 +422,6 @@ class BuildHandlers:
             first=mine,
             full=t.flags.get("show_full") or [],
         )
-        inputs = {
-            "ticket": self.ticket_input(t),
-            "spec": spec,
-            "subtasks": [s.model_dump() for s in plan.subtasks if s.owner == "dev"],
-            "pattern_breaks": [b.model_dump() for b in plan.pattern_breaks],
-            "patterns": ctx.patterns,
-            "files": ctx.files,
-            "loop": t.flags.get("rework", 0),
-            "sensitive_paths": profile.sensitive_paths,
-            "may_edit_sensitive": plan.touches_sensitive,
-        }
-        if t.flags.get("evidence"):
-            inputs["failing_evidence"] = t.flags["evidence"]  # only what failed, never the whole reports
-        if ctx.partial:
-            inputs["partial_files"] = ctx.partial
-        if mine:  # a rework: its own work so far, so it can fix a file it created and not undo what already passes
-            inputs["your_diff"], cut = _clip(Workspace.diff_from(path, base, staged=True), MAX_DIFF_CHARS)
-            if cut:
-                inputs["your_diff_note"] = cut
         recipe = self.f.recipes.get(t.flags.get("chore") or "")
         if recipe and not recipe.agent and not t.flags.get("evidence") and not t.flags.get("recipe_applied"):
             # The chore lane: the recipe's own commands make the change (deterministic), not the Dev.
@@ -453,19 +434,34 @@ class BuildHandlers:
                 changed=sorted(set(t.flags.get("changed", [])) | set(changed)),
             )
             return self.transition(self.ticket(t.key), "verify", why=f"recipe {recipe.name}: {len(changed)} files")
+        builder = self.building
+        if builder is None:
+            return execution_part.hand_over(self, t)
+        reserved = _reserved(t, profile)
+        look = execution_part.Reading(path, [d for d in reserved if d != ".factory"])
+        so_far, cut = _clip(Workspace.diff_from(path, base, staged=True), MAX_DIFF_CHARS) if mine else ("", "")
+        chore = None
         if recipe and recipe.agent:
-            inputs["recipe"] = {
-                "name": recipe.name,
-                "title": recipe.title,
-                "prompt": recipe.prompt,
-                "paths": recipe.paths,
-            }
-        change: Change = self.agent(t, "dev", "implement", inputs)
+            chore = {k: getattr(recipe, k) for k in ("name", "title", "prompt", "paths")}
+        job = Job(
+            ticket=self.ticket_input(t),
+            plan=self.planned(t).model_copy(update={"status": "approved"}),
+            look=look,
+            patterns=ctx.patterns,
+            files=ctx.files,
+            partial=ctx.partial,
+            loop=t.flags.get("rework", 0),
+            sensitive=profile.sensitive_paths,
+            evidence=t.flags.get("evidence") or [],
+            so_far=so_far,
+            so_far_cut=cut,
+            chore=chore,
+        )
+        change = Change.model_validate(builder.build(self.asks(t), job).model_dump())
         try:
-            reserved = _reserved(t, profile)
             # Every rule (path shape, reserved folders, sensitive globs) is checked before any hook or write (SEC-2).
             Workspace.check(path, change.edits, profile.sensitive_paths, plan.touches_sensitive, reserved)
-            unseen = unseen_rewrites(path, change.edits, ctx)
+            unseen = [f for f in unseen_rewrites(path, change.edits, ctx) if f.casefold() not in look.seen]
             if unseen:
                 self.set_flags(t, show_full=sorted(set(t.flags.get("show_full") or []) | set(unseen)))
                 t = self.ticket(t.key)

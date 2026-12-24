@@ -1,0 +1,21 @@
+[project]
+name = "swf-checks"
+version = "0.1.0"
+description = "Software Factory: runs a repo's own checks on a change and writes down what they showed"
+requires-python = ">=3.12"
+classifiers = ["Private :: Do Not Upload"]
+dependencies = [
+    "pydantic>=2.14.4",
+    "pyyaml>=6.0.4",
+    "swf-records",
+]
+
+[project.scripts]
+checks = "swf_checks.cli:main"
+
+[tool.uv.sources]
+swf-records = { path = "../records", editable = true }
+
+[build-system]
+requires = ["uv_build>=0.12.17,<0.13.0"]
+build-backend = "uv_build"
