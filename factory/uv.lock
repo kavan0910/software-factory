@@ -6,8 +6,8 @@ resolution-markers = [
     "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.14' and platform_python_implementation == 'PyPy'",
     "python_full_version == '3.13.*' and platform_python_implementation != 'PyPy'",
-    "python_full_version < '3.13' and platform_python_implementation != 'PyPy'",
     "python_full_version == '3.13.*' and platform_python_implementation == 'PyPy'",
+    "python_full_version < '3.13' and platform_python_implementation != 'PyPy'",
     "python_full_version < '3.13' and platform_python_implementation == 'PyPy'",
 ]
 
@@ -1795,6 +1795,35 @@ wheels = [
 ]
 
 [[package]]
+name = "swf-base"
+version = "0.1.0"
+source = { editable = "../packages/base" }
+
+[package.optional-dependencies]
+semantic = [
+    { name = "fastembed" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "fastembed", marker = "extra == 'semantic'", specifier = ">=0.10.0" }]
+provides-extras = ["semantic"]
+
+[[package]]
+name = "swf-records"
+version = "0.1.0"
+source = { editable = "../packages/records" }
+dependencies = [
+    { name = "pydantic" },
+    { name = "pyyaml" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pydantic", specifier = ">=2.14.4" },
+    { name = "pyyaml", specifier = ">=6.0.4" },
+]
+
+[[package]]
 name = "swfactory"
 version = "0.1.0"
 source = { editable = "." }
@@ -1806,6 +1835,8 @@ dependencies = [
     { name = "mcp" },
     { name = "pydantic" },
     { name = "pyyaml" },
+    { name = "swf-base" },
+    { name = "swf-records" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -1814,7 +1845,7 @@ browser = [
     { name = "playwright" },
 ]
 semantic = [
-    { name = "fastembed" },
+    { name = "swf-base", extra = ["semantic"] },
 ]
 
 [package.dev-dependencies]
@@ -1827,13 +1858,15 @@ dev = [
 requires-dist = [
     { name = "claude-agent-sdk", specifier = ">=0.2.201" },
     { name = "fastapi", specifier = ">=0.168.0" },
-    { name = "fastembed", marker = "extra == 'semantic'", specifier = ">=0.10.0" },
     { name = "httpx", specifier = ">=0.29.0" },
     { name = "keyring", specifier = ">=25.7.0" },
     { name = "mcp", specifier = ">=2.3.0" },
     { name = "playwright", marker = "extra == 'browser'", specifier = ">=1.66.0" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pyyaml", specifier = ">=6.0.4" },
+    { name = "swf-base", editable = "../packages/base" },
+    { name = "swf-base", extras = ["semantic"], marker = "extra == 'semantic'", editable = "../packages/base" },
+    { name = "swf-records", editable = "../packages/records" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.56.0" },
 ]
 provides-extras = ["browser", "semantic"]

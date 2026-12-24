@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "factory.release/1",
+  "$defs": {
+    "Health": {
+      "additionalProperties": true,
+      "properties": {
+        "requests": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Requests"
+        },
+        "errors": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Errors"
+        },
+        "error_rate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error Rate"
+        },
+        "p95_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "P95 Ms"
+        }
+      },
+      "title": "Health",
+      "type": "object"
+    }
+  },
+  "additionalProperties": true,
+  "description": "A version that was put live, and how it did.",
+  "properties": {
+    "schema": {
+      "const": "factory.release/1",
+      "default": "factory.release/1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "id": {
+      "maxLength": 100,
+      "minLength": 1,
+      "title": "Id",
+      "type": "string"
+    },
+    "ticket": {
+      "default": "",
+      "title": "Ticket",
+      "type": "string"
+    },
+    "repo": {
+      "title": "Repo",
+      "type": "string"
+    },
+    "commit": {
+      "title": "Commit",
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "deploying",
+        "canary",
+        "released",
+        "rolled_back",
+        "superseded",
+        "failed",
+        "skipped"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "where": {
+      "default": "",
+      "description": "The address it was put on",
+      "title": "Where",
+      "type": "string"
+    },
+    "health": {
+      "$ref": "#/$defs/Health",
+      "default": {
+        "requests": null,
+        "errors": null,
+        "error_rate": null,
+        "p95_ms": null
+      }
+    },
+    "started_at": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Started At"
+    },
+    "decided_at": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Decided At"
+    }
+  },
+  "required": [
+    "commit",
+    "id",
+    "repo",
+    "schema",
+    "status"
+  ],
+  "title": "Release",
+  "type": "object"
+}

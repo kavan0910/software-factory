@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
-from ..redteam.surface import METHODS as _METHODS
+from swf_base.code import METHODS as _METHODS
 
 METHODS = tuple(_METHODS.split("|"))
 ANY = "*"  # a method nobody could read, or a route that takes them all

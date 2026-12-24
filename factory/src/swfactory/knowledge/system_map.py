@@ -20,9 +20,10 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from swf_base.git import WorkspaceError
+from swf_base.redaction import redact
+
 from .. import db, projects
-from ..retention import redact
-from ..workspace import WorkspaceError
 from . import detect, source
 from .paths import ANY, Call, Route, best, shape
 

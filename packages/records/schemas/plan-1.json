@@ -1,0 +1,290 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "factory.plan/1",
+  "$defs": {
+    "ApiBreak": {
+      "additionalProperties": true,
+      "properties": {
+        "route": {
+          "description": "METHOD /full/path",
+          "title": "Route",
+          "type": "string"
+        },
+        "why": {
+          "title": "Why",
+          "type": "string"
+        }
+      },
+      "required": [
+        "route",
+        "why"
+      ],
+      "title": "ApiBreak",
+      "type": "object"
+    },
+    "Criterion": {
+      "additionalProperties": true,
+      "properties": {
+        "given": {
+          "title": "Given",
+          "type": "string"
+        },
+        "when": {
+          "title": "When",
+          "type": "string"
+        },
+        "then": {
+          "title": "Then",
+          "type": "string"
+        }
+      },
+      "required": [
+        "given",
+        "when",
+        "then"
+      ],
+      "title": "Criterion",
+      "type": "object"
+    },
+    "DecisionAnswer": {
+      "additionalProperties": true,
+      "properties": {
+        "decision": {
+          "description": "The decision's id",
+          "title": "Decision",
+          "type": "string"
+        },
+        "answer": {
+          "description": "follow: build on it as it is. move: change it to its goal",
+          "enum": [
+            "follow",
+            "move"
+          ],
+          "title": "Answer",
+          "type": "string"
+        },
+        "why": {
+          "default": "",
+          "title": "Why",
+          "type": "string"
+        }
+      },
+      "required": [
+        "decision",
+        "answer"
+      ],
+      "title": "DecisionAnswer",
+      "type": "object"
+    },
+    "Subtask": {
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "owner": {
+          "default": "",
+          "title": "Owner",
+          "type": "string"
+        },
+        "files": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Files",
+          "type": "array"
+        },
+        "criteria": {
+          "default": [],
+          "description": "Which acceptance criteria it serves, counted from 1",
+          "items": {
+            "type": "integer"
+          },
+          "title": "Criteria",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "title"
+      ],
+      "title": "Subtask",
+      "type": "object"
+    }
+  },
+  "additionalProperties": true,
+  "description": "What was asked for, how it will be built, and who approved it.",
+  "properties": {
+    "schema": {
+      "const": "factory.plan/1",
+      "default": "factory.plan/1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "ticket": {
+      "maxLength": 100,
+      "minLength": 1,
+      "title": "Ticket",
+      "type": "string"
+    },
+    "repo": {
+      "title": "Repo",
+      "type": "string"
+    },
+    "title": {
+      "title": "Title",
+      "type": "string"
+    },
+    "summary": {
+      "default": "",
+      "title": "Summary",
+      "type": "string"
+    },
+    "criteria": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Criterion"
+      },
+      "title": "Criteria",
+      "type": "array"
+    },
+    "assumptions": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Assumptions",
+      "type": "array"
+    },
+    "out_of_scope": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Out Of Scope",
+      "type": "array"
+    },
+    "abuse_cases": {
+      "default": [],
+      "description": "What the change must refuse",
+      "items": {
+        "type": "string"
+      },
+      "title": "Abuse Cases",
+      "type": "array"
+    },
+    "subtasks": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Subtask"
+      },
+      "title": "Subtasks",
+      "type": "array"
+    },
+    "size": {
+      "anyOf": [
+        {
+          "enum": [
+            "S",
+            "M",
+            "L",
+            "XL"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Size"
+    },
+    "touches_sensitive": {
+      "default": false,
+      "title": "Touches Sensitive",
+      "type": "boolean"
+    },
+    "touches_schema": {
+      "default": false,
+      "title": "Touches Schema",
+      "type": "boolean"
+    },
+    "flag": {
+      "default": "",
+      "description": "The feature flag the change ships behind, if any",
+      "title": "Flag",
+      "type": "string"
+    },
+    "risks": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Risks",
+      "type": "array"
+    },
+    "decisions": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/DecisionAnswer"
+      },
+      "title": "Decisions",
+      "type": "array"
+    },
+    "breaks": {
+      "default": [],
+      "description": "Routes it removes or narrows on purpose",
+      "items": {
+        "$ref": "#/$defs/ApiBreak"
+      },
+      "title": "Breaks",
+      "type": "array"
+    },
+    "revision": {
+      "default": 1,
+      "minimum": 1,
+      "title": "Revision",
+      "type": "integer"
+    },
+    "status": {
+      "default": "draft",
+      "enum": [
+        "draft",
+        "approved"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "approved_by": {
+      "default": "",
+      "title": "Approved By",
+      "type": "string"
+    },
+    "approved_at": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Approved At"
+    }
+  },
+  "required": [
+    "repo",
+    "schema",
+    "ticket",
+    "title"
+  ],
+  "title": "Plan",
+  "type": "object"
+}

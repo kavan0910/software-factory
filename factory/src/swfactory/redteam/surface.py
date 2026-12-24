@@ -11,18 +11,17 @@ import json
 import re
 from pathlib import Path
 
+from swf_base.code import JS_SERVER, METHODS, SKIP
+
 from ..source_review import imports
 
-METHODS = "get|post|put|patch|delete"
 PY_ROUTE = re.compile(rf"^[ \t]*@\w+\.({METHODS})\(\s*(?:path\s*=\s*)?[\"']([^\"']*)[\"']", re.M)
 JS_ROUTE = re.compile(rf"\b(?:app|router|server|fastify)\.({METHODS})\(\s*[\"'`]([^\"'`]*)[\"'`]")
-JS_SERVER = re.compile(r"""(?:from|require\()\s*['"](?:express|fastify|hono|koa-router|@koa/router)['"]""")
 OWN_PREFIX = re.compile(r"\b(?:APIRouter|Blueprint)\([^)]*?\b(?:url_)?prefix\s*=\s*[\"']([^\"']*)[\"']", re.S)
 MOUNT = re.compile(
     r"\binclude_router\([^)]*?\bprefix\s*=\s*[\"']([^\"']*)[\"']|\b(?:app|router)\.use\(\s*[\"'`](/[^\"'`]*)[\"'`]",
     re.S,
 )
-SKIP = re.compile(r"(^|/)(tests?|node_modules|dist|build|vendor|__tests__|\.venv)(/|$)|(^|/)test_|\.(test|spec)\.")
 
 # What can become of an operation. Only `reproduced` and `blocked` are answers.
 QUEUED, TESTING, SKIPPED = "queued", "testing", "skipped"

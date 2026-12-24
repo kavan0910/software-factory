@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "factory.decision/1",
+  "additionalProperties": true,
+  "description": "A design choice and why it was made. Only an `active` one holds, and only a person makes one active.",
+  "properties": {
+    "schema": {
+      "const": "factory.decision/1",
+      "default": "factory.decision/1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "id": {
+      "maxLength": 100,
+      "minLength": 1,
+      "title": "Id",
+      "type": "string"
+    },
+    "title": {
+      "maxLength": 300,
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+    },
+    "context": {
+      "default": "",
+      "description": "What the system does today, and why",
+      "title": "Context",
+      "type": "string"
+    },
+    "status": {
+      "default": "proposed",
+      "enum": [
+        "proposed",
+        "active",
+        "superseded",
+        "retired"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "temporary": {
+      "default": false,
+      "title": "Temporary",
+      "type": "boolean"
+    },
+    "target": {
+      "default": "",
+      "description": "Temporary only: the design that should replace it",
+      "title": "Target",
+      "type": "string"
+    },
+    "review_by": {
+      "default": "",
+      "description": "Temporary only: YYYY-MM-DD, the day to look at it again",
+      "title": "Review By",
+      "type": "string"
+    },
+    "review_when": {
+      "default": "",
+      "description": "Temporary only: the condition to look at it again",
+      "title": "Review When",
+      "type": "string"
+    },
+    "repo": {
+      "default": "",
+      "description": "Empty: the whole project",
+      "title": "Repo",
+      "type": "string"
+    },
+    "paths": {
+      "default": [],
+      "description": "The files it is about, as globs; empty: all of them",
+      "items": {
+        "type": "string"
+      },
+      "title": "Paths",
+      "type": "array"
+    },
+    "supersedes": {
+      "default": "",
+      "description": "The id of the decision it replaces",
+      "title": "Supersedes",
+      "type": "string"
+    },
+    "proposed_by": {
+      "default": "",
+      "title": "Proposed By",
+      "type": "string"
+    },
+    "proposed_at": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Proposed At"
+    },
+    "decided_by": {
+      "default": "",
+      "title": "Decided By",
+      "type": "string"
+    },
+    "decided_at": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Decided At"
+    }
+  },
+  "required": [
+    "id",
+    "schema",
+    "title"
+  ],
+  "title": "Decision",
+  "type": "object"
+}

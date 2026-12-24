@@ -30,14 +30,15 @@ from typing import Annotated, Any
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from swf_base.code import SKIP
+from swf_records import load
 
-from ..redteam.surface import SKIP
 from .js_code import JavaScript
 from .paths import ANY, METHODS, Call, Route, clean, split_host
 from .python_code import Python
 from .source import Source
 
-VERSION = 1  # raise it when detection changes, so every repo is read again
+VERSION = 2  # raise it when detection changes, so every repo is read again
 SYSTEM_FILE = ".factory/system.yaml"
 MAX_ROUTES, MAX_CALLS, MAX_NAMES = 1500, 2500, 400
 SCAN_S = 30  # for one repo's code; it is read between two steps of the line
@@ -139,6 +140,7 @@ class Declared(BaseModel):
     owner: str = Field("", max_length=120)
     kind: str = Field("", max_length=40)
     depends_on: list[Name] = Field([], max_length=50)
+    provides: list[Name] = Field([], max_length=50)
     hosts: list[Name] = Field([], max_length=20)
     serves: list[Op] = Field([], max_length=300)
     not_serves: list[Op] = Field([], max_length=300)
@@ -157,7 +159,11 @@ def _declared(text: str | None, facts: Facts) -> Declared:
     if text is None:
         return Declared()
     try:
-        return Declared.model_validate(safe_yaml(text) or {})
+        doc = safe_yaml(text) or {}
+        if isinstance(doc, dict) and "schema" in doc:  # a component record, which another tool may have written
+            load(doc, "component")
+            doc = {k: v for k, v in doc.items() if k in Declared.model_fields}
+        return Declared.model_validate(doc)
     except ValidationError as e:
         first = e.errors()[0]
         why = f"{'.'.join(str(x) for x in first['loc'])}: {first['msg']}"
@@ -322,6 +328,7 @@ def scan(src: Source) -> Facts:
 
     say = _declared(small.get(SYSTEM_FILE), facts)
     facts.declared = {k: v for k, v in say.model_dump().items() if v}
+    facts.provides = list(dict.fromkeys([*facts.provides, *say.provides]))
     web = bool(WEB & set(facts.needs))
     served = facts.routes or facts.documented
     guess = "service and web app" if served and web else "service" if served else "web app" if web else ""

@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "factory.change/1",
+  "$defs": {
+    "Check": {
+      "additionalProperties": true,
+      "description": "One piece of evidence. `skipped` and `unavailable` are not passes: nobody may read them as one.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "pass",
+            "fail",
+            "warn",
+            "skipped",
+            "unavailable"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "detail": {
+          "default": "",
+          "title": "Detail",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "status"
+      ],
+      "title": "Check",
+      "type": "object"
+    }
+  },
+  "additionalProperties": true,
+  "description": "A branch, what it touches, and the evidence that it works. It is shown where code is reviewed, so it never says\nwhat a security check found: that is a `finding`, which is private.",
+  "properties": {
+    "schema": {
+      "const": "factory.change/1",
+      "default": "factory.change/1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "ticket": {
+      "default": "",
+      "title": "Ticket",
+      "type": "string"
+    },
+    "repo": {
+      "title": "Repo",
+      "type": "string"
+    },
+    "branch": {
+      "title": "Branch",
+      "type": "string"
+    },
+    "base": {
+      "default": "main",
+      "title": "Base",
+      "type": "string"
+    },
+    "base_commit": {
+      "default": "",
+      "title": "Base Commit",
+      "type": "string"
+    },
+    "commit": {
+      "default": "",
+      "title": "Commit",
+      "type": "string"
+    },
+    "summary": {
+      "default": "",
+      "title": "Summary",
+      "type": "string"
+    },
+    "files": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Files",
+      "type": "array"
+    },
+    "checks": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Check"
+      },
+      "title": "Checks",
+      "type": "array"
+    },
+    "ready": {
+      "default": false,
+      "description": "Every check that had to pass has passed",
+      "title": "Ready",
+      "type": "boolean"
+    },
+    "url": {
+      "default": "",
+      "description": "The pull request",
+      "title": "Url",
+      "type": "string"
+    }
+  },
+  "required": [
+    "branch",
+    "repo",
+    "schema"
+  ],
+  "title": "Change",
+  "type": "object"
+}
