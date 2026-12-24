@@ -12,11 +12,9 @@ import pytest
 from conftest import Line
 from test_build import ANSWER_ALL, DESC, SUB, TITLE, dev
 from test_integrations import GTOKEN, JIRA, JTOKEN, _dump, env, kr  # noqa: F401 - fixtures
-from test_phase7 import campaign, targets  # noqa: F401 - a fixture
 
 from swfactory import db, integrations, retry
 from swfactory.config import GitHubIssuesSpec, TrackerSpec
-from swfactory.redteam import campaign as rt
 from swfactory.service import Operator
 from swfactory.tracker import TrackerUnavailable, github, make_tracker
 from swfactory.tracker.github import BOT, MARKER, GitHubError, GitHubTracker
@@ -542,24 +540,6 @@ def test_the_pull_request_closes_the_issue(factory_root, gh):
     assert pr["body"].endswith(f"\nCloses {REPO}#12\n")
     tr = line.tracker
     assert tr.closing_line("PAY-12") == f"Closes {REPO}#12" and tr.closing_line("FACT-1") == ""
-
-
-def test_the_red_team_does_not_publish_an_exploit(line, targets, gh):  # noqa: F811
-    gh.issue(1)
-    line.tracker, line.f.spec.tracker.projects = tracker(gh, login=""), ["PAY"]
-    staging = rt.LocalStaging(targets["planted"], control=targets["clean"])
-    gh.private = False
-    [found] = campaign(line, staging, plants=())["findings"]
-    assert found["ticket"] is None and "public" in found["not_filed"] and len(gh.issues) == 1
-    assert any("not filed" in title for title, _ in line.notes)
-
-
-def test_a_private_repo_gets_the_red_teams_bug(line, targets, gh):  # noqa: F811
-    gh.issue(1)
-    line.tracker, line.f.spec.tracker.projects = tracker(gh, login=""), ["PAY"]
-    staging = rt.LocalStaging(targets["planted"], control=targets["clean"])
-    [found] = campaign(line, staging, plants=())["findings"]
-    assert found["ticket"] == "PAY-2"
 
 
 def test_the_console_says_where_to_start_and_reply(factory_root, gh):

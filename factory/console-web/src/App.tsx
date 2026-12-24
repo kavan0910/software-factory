@@ -116,7 +116,7 @@ export default function App({ page, ticket, state, error, theme, setTheme }: Pro
             {page === "dashboard" && <Dashboard version={v} />}
             {page === "scorers" && <Scorers version={v} go={go} />}
             {page === "benchmarks" && (can.admin ? <Benchmarks version={v} /> : <AdminsOnly />)}
-            {page === "security" && <Security version={v} go={go} toast={toast} />}
+            {page === "security" && (me?.parts.security === false ? <NotInUse /> : <Security version={v} go={go} toast={toast} />)}
             {page === "knowledge" && (knows ? <Knowledge version={v} toast={toast} /> : <NotInUse />)}
             {page === "system" && (knows ? <System version={v} toast={toast} /> : <NotInUse />)}
             {page === "definition" && (can.admin ? <Definition /> : <AdminsOnly />)}

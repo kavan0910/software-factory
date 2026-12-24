@@ -417,11 +417,12 @@ class RagSpec(Strict):
 
 
 class SubsystemsSpec(Strict):
-    """Which part does the work (knowledge_part.py): `builtin`, `off`, or `package.module:function` for another one."""
+    """Which part does the work (parts.py): `builtin`, `off`, or `package.module:function` for another one."""
 
     knowledge: str = "builtin"
+    security: str = "builtin"
 
-    @field_validator("knowledge", mode="before")
+    @field_validator("knowledge", "security", mode="before")
     @classmethod
     def _off(cls, v):
         return "off" if v is False else v  # YAML reads a bare `off` as false
@@ -550,7 +551,7 @@ class VerifySpec(Strict):
 
 
 class SecuritySpec(Strict):
-    """Stored proofs of known flaws, re-run on every change (redteam/retest.py). `block`: the severities at which a
+    """Stored proofs of known flaws, re-run on every change (packages/security). `block`: the severities at which a
     flaw the change brings back stops it; anything below is advice."""
 
     enabled: bool = False
@@ -558,7 +559,7 @@ class SecuritySpec(Strict):
     changed_routes: bool = True  # also attack the routes a change can reach, for flaws nobody has reported yet
     scan_after_risky_merge: bool = False  # run the scanners when a merge touched routes, dependencies or the build
     attackers: int = Field(1, ge=1, le=6)  # red-team agents that plan and attack at once, sharing one request budget
-    # Source scans by the runner (source_review.py). 0: only on request. The review calls a model, so it is off here
+    # Source scans by the runner (packages/security). 0: only on request. The review calls a model, so it is off here
     # unless asked for, and stops at its cap.
     scan_every_h: float = Field(0, ge=0)
     scan_review: bool = False
@@ -919,10 +920,11 @@ def load_factory(root: str | Path = ".") -> Factory:
         problems.append("agents: judged scorers need agents/scorer.yaml")
     _check_hooks(spec, bp, problems)
     _check_clone_dirs(spec, problems)
-    from .knowledge_part import problem
+    from .parts import problem
 
-    if why := problem(spec.subsystems.knowledge):
-        problems.append(why)
+    for part, name in spec.subsystems:
+        if why := problem(part, name):
+            problems.append(why)
     charters = _load_charters(root, spec, problems)
     recipes = _load_recipes(root, spec, problems)
     for name in spec.enable.charters:

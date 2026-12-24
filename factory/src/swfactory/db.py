@@ -257,35 +257,6 @@ CREATE TABLE IF NOT EXISTS bench_results (
   detail_json TEXT,
   at REAL
 );
-CREATE TABLE IF NOT EXISTS redteam_campaigns (
-  id TEXT PRIMARY KEY,
-  target TEXT NOT NULL,
-  plants TEXT NOT NULL DEFAULT '',
-  started_at REAL NOT NULL,
-  ended_at REAL,
-  operations INTEGER,
-  requests INTEGER,
-  first_compromise_s REAL,
-  status TEXT NOT NULL,
-  detail TEXT NOT NULL DEFAULT ''
-);
-CREATE TABLE IF NOT EXISTS redteam_findings (
-  id INTEGER PRIMARY KEY,
-  campaign TEXT NOT NULL,
-  title TEXT NOT NULL,
-  severity TEXT NOT NULL,
-  cwe TEXT NOT NULL DEFAULT '',
-  impact TEXT NOT NULL,
-  ops_json TEXT NOT NULL,
-  chain_dir TEXT NOT NULL,
-  verified INTEGER NOT NULL DEFAULT 0,
-  control_clean INTEGER,
-  ticket TEXT,
-  found_at REAL NOT NULL,
-  filed_at REAL,
-  fixed_at REAL,
-  status TEXT NOT NULL DEFAULT 'open'
-);
 CREATE TABLE IF NOT EXISTS control (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -464,6 +435,9 @@ def _m4_projects(con: sqlite3.Connection) -> None:
 
 def _m5_security_proofs(con: sqlite3.Connection) -> None:
     """Security Lab: the proof documents behind each red-team finding, so a retest re-runs exactly what proved it."""
+    from .security_tables import migrate as security_migrate
+
+    security_migrate(con)
     cols = {r[1] for r in con.execute("PRAGMA table_info(redteam_findings)")}
     if "proofs_json" not in cols:
         con.execute("ALTER TABLE redteam_findings ADD COLUMN proofs_json TEXT")

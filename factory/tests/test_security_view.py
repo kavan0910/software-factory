@@ -6,10 +6,11 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 from mcp import Client
+from swf_security import source_review as sr
+from swf_security import view as security_view
 from test_source_review import flaw, scan, tree  # noqa: F401 - tree is a fixture
 
-from swfactory import db, security_view
-from swfactory import source_review as sr
+from swfactory import db, security_part
 from swfactory.config import load_factory
 from swfactory.console import policy
 from swfactory.console.app import create_app
@@ -25,12 +26,17 @@ class Started:
     def __init__(self):
         self.calls, self.alive = [], False
 
-    def __call__(self, f, repo, review):
+    def __call__(self, repo, review):
         self.calls.append((repo, review))
         return self
 
     def poll(self):
         return None if self.alive else 0
+
+
+def tick(line, start):
+    line.lab.start_scan = start
+    return security_view.tick(line.lab)
 
 
 def attack(con, *, plants="", status="open", verified=1, clean=1, found=0.0, fixed=None, cid=None):
@@ -63,6 +69,7 @@ def api(factory_root):
     c.get("/api/state")  # picks up the session cookie
     f = load_factory(factory_root)
     c.con = db.connect(f.path(f.spec.paths.state_db))
+    c.scon = security_part.builtin(f, c.con).lab.con
     return c
 
 
@@ -72,7 +79,7 @@ def test_every_security_route_leaves_access_to_its_handler():
 
 
 def test_the_view_shows_flaws_and_gaps_but_never_a_proof(api):
-    attack(api.con)
+    attack(api.scon)
     v = api.get("/api/security")
     assert v.status_code == 200 and "SEALED" not in v.text
     assert v.json()["attacks"][0]["ops"] == ["GET /x/{id}"]
@@ -81,13 +88,13 @@ def test_the_view_shows_flaws_and_gaps_but_never_a_proof(api):
 
 def test_a_report_that_did_not_hold_up_is_not_called_proven(line):
     for status in ("open", "regressed", "unverified", "duplicate"):
-        attack(line.con, status=status)
-    got = {a["status"]: a["proven"] for a in security_view.attacks(line.con, [REPO])}
+        attack(line.scon, status=status)
+    got = {a["status"]: a["proven"] for a in security_view.attacks(line.scon, [REPO])}
     assert got == {"open": True, "regressed": True, "unverified": False}
 
 
 def test_a_session_can_read_security_and_ask_for_a_scan_but_not_decide(api, factory_root):
-    attack(api.con)
+    attack(api.scon)
 
     async def go():
         async with Client(build_server(factory_root)) as c:
@@ -99,12 +106,12 @@ def test_a_session_can_read_security_and_ask_for_a_scan_but_not_decide(api, fact
     names, read, asks = asyncio.run(go())
     assert "SEALED" not in read and json.loads(read)["attacks"][0]["proven"]
     assert [a["already_asked"] for a in asks] == [False, True]
-    assert db.get_control(api.con, security_view.WANTED, "") == "mcp"
+    assert db.get_control(api.scon, security_view.WANTED, "") == "mcp"
     assert not {n for n in names if "dismiss" in n or "file" in n}
 
 
 def test_dismiss_and_file_from_the_console(api):
-    api.con.execute(
+    api.scon.execute(
         "INSERT INTO source_findings (id, fp, repo, source, first_scan, last_scan, severity, title, file, why, status,"
         " found_at) VALUES (1, 'a', ?, 'semgrep', 1, 1, 'high', 'one', 'a.py', 'w', 'open', 0),"
         " (2, 'b', ?, 'semgrep', 1, 1, 'low', 'two', 'b.py', 'w', 'open', 0)",
@@ -122,52 +129,52 @@ def test_dismiss_and_file_from_the_console(api):
 def test_a_requested_scan_runs_once_and_never_calls_a_model(line):
     line.f.spec.security.scan_review = True
     go = Started()
-    assert security_view.tick(line.orch, go) is None  # nothing asked for, no schedule
-    assert security_view.request_scan(line.con, "me") and not security_view.request_scan(line.con, "me")
-    assert security_view.tick(line.orch, go) == REPO and go.calls == [(REPO, False)]
-    assert security_view.tick(line.orch, go) is None
+    assert tick(line, go) is None  # nothing asked for, no schedule
+    assert security_view.request_scan(line.lab, "me") and not security_view.request_scan(line.lab, "me")
+    assert tick(line, go) == REPO and go.calls == [(REPO, False)]
+    assert tick(line, go) is None
 
 
 def test_the_schedule_starts_one_scan_at_a_time(line):
     line.f.spec.security.scan_every_h, line.f.spec.security.scan_review = 24, True
     go = Started()
     go.alive = True
-    assert security_view.tick(line.orch, go) == REPO and go.calls == [(REPO, True)]
+    assert tick(line, go) == REPO and go.calls == [(REPO, True)]
     line.clock.advance(25)
-    assert security_view.tick(line.orch, go) is None  # the last one is still running
+    assert tick(line, go) is None  # the last one is still running
     go.alive = False
-    assert security_view.tick(line.orch, go) == REPO
+    assert tick(line, go) == REPO
 
 
 def test_a_scan_that_died_does_not_block_the_next_one(line):
-    line.con.execute(
+    line.scon.execute(
         "INSERT INTO source_scans (repo, sha, status, started_at) VALUES (?, 'x', 'running', ?)", (REPO, line.clock())
     )
-    security_view.request_scan(line.con, "me")
+    security_view.request_scan(line.lab, "me")
     go = Started()
-    assert security_view.tick(line.orch, go) is None
+    assert tick(line, go) is None
     line.clock.advance(3)
-    assert security_view.tick(line.orch, go) == REPO
-    assert line.con.execute("SELECT status FROM source_scans").fetchone()[0] == "failed"
+    assert tick(line, go) == REPO
+    assert line.scon.execute("SELECT status FROM source_scans").fetchone()[0] == "failed"
 
 
 def test_the_scoreboard_measures_and_says_when_it_cannot(line):
-    empty = security_view.scoreboard(line.f, line.con)
+    empty = security_view.scoreboard(line.lab)
     assert empty["detection_rate"] is None and empty["plants"]["idor-tasks"] == {"drills": 0, "caught": 0}
-    attack(line.con, plants="idor-tasks")
-    attack(line.con, plants="idor-tasks", status="duplicate")  # caught again: still a catch
-    attack(line.con, plants="idor-tasks", status=None)  # missed
-    attack(line.con, plants="idor-tasks", clean=0)  # seen on the clean build too: a false alarm, not a catch
-    attack(line.con, status="fixed", found=0, fixed=2 * 86400)
-    b = security_view.scoreboard(line.f, line.con)
+    attack(line.scon, plants="idor-tasks")
+    attack(line.scon, plants="idor-tasks", status="duplicate")  # caught again: still a catch
+    attack(line.scon, plants="idor-tasks", status=None)  # missed
+    attack(line.scon, plants="idor-tasks", clean=0)  # seen on the clean build too: a false alarm, not a catch
+    attack(line.scon, status="fixed", found=0, fixed=2 * 86400)
+    b = security_view.scoreboard(line.lab)
     assert (b["drills"], b["detection_rate"]) == (4, 0.5)
     assert (b["real_flaws_fixed"], b["avg_days_to_fix"]) == (1, 2.0)
 
 
 def test_the_view_carries_a_scan_from_end_to_end(line, tree):  # noqa: F811
     scan(line, tree, flaw())
-    v = security_view.view(line.f, line.con, line.clock())
+    v = security_view.view(line.lab, line.clock())
     [f] = v["source"]
     assert f["file"] == "app.py" and "quote" not in f
     assert v["repos"][0]["parts_read"] == v["repos"][0]["parts"] > 0
-    assert sr.summary(line.con, REPO)["gaps"] == v["repos"][0]["gaps"]
+    assert sr.summary(line.lab, REPO)["gaps"] == v["repos"][0]["gaps"]

@@ -16,7 +16,7 @@ import json
 import time
 from pathlib import Path
 
-from . import db, security_view
+from . import db
 from . import metrics as M
 from .config import CharterSpec, ObjectiveSpec
 from .harness import run_agent
@@ -134,7 +134,9 @@ class CharterHandlers:
                 for i in issues[:10]
             ]
         elif o.kind == "security":
-            res.update(security_view.goal(self.con, ch.repo, o.severity))
+            if self.security is None:  # "no open flaws" must not be met because nobody looks
+                raise ValueError(f"{o.id}: this factory has no security part, so nobody can say")
+            res.update(self.security.goal(ch.repo, o.severity))
             project = ch.scope.project or self.f.spec.tracker.projects[0]
             public = getattr(self.tracker, "public", None)
             if res["evidence"] and public and public(project):
@@ -352,7 +354,8 @@ class CharterHandlers:
                 (ch.name, issue.key, tk.objective, tk.signal, self.clock()),
             )
             db.set_control(self.con, f"source:{issue.key}", f"charter:{ch.name}")
-            security_view.filed_by_goal(self.con, tk.signal, issue.key)
+            if self.security is not None:
+                self.security.filed(tk.signal, issue.key)
             db.event(
                 self.con,
                 issue.key,

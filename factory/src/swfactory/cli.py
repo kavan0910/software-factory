@@ -287,16 +287,16 @@ def cmd_runs(args) -> int:
 
 
 def cmd_backup(args) -> int:
-    """Copy the state, tracker and knowledge databases with SQLite's online backup: safe while it runs (OPS-2)."""
+    """Copy the databases, those of the parts too, with SQLite's online backup: safe while it runs (OPS-2)."""
     import sqlite3
 
     f, con = _setup(args)
     dest = Path(args.to or f.path(".factory-backups.nosync")) / time.strftime("%Y%m%d-%H%M%S")
     dest.mkdir(parents=True, exist_ok=True)
-    from .knowledge_part import home
+    from .moving import home
 
     files = {name: f.path(getattr(f.spec.paths, name)) for name in ("state_db", "tracker_db")}
-    for name, src in {**files, "knowledge": home(con)}.items():
+    for name, src in {**files, **{part: home(con, part) for part in ("knowledge", "security")}}.items():
         if not src.exists():
             continue
         with sqlite3.connect(str(src)) as a, sqlite3.connect(str(dest / src.name)) as b:
@@ -880,7 +880,7 @@ def cmd_map(args) -> int:
 
 def cmd_records(args) -> int:
     """What the factory knows, as records another tool can read. Findings are private: they go to you, and nowhere."""
-    from . import projects, records
+    from . import projects, records, security_part
 
     f, con = _setup(args)
     projects.seed_default(con, f.spec)
@@ -895,7 +895,7 @@ def cmd_records(args) -> int:
         ours = args.kind == "component"
         out = export.components(k.con, args.project) if ours else export.decisions(k.con, args.project, time.time())
     elif args.kind == "finding":
-        out = records.findings(con, repos)
+        out = records.findings(security_part.part(f, con), repos)
     elif args.kind == "release":
         out = records.releases(con, ticket=args.ticket, repos=repos)
     else:
@@ -984,21 +984,34 @@ def cmd_console(args) -> int:  # pragma: no cover - server loop
     return 0
 
 
-def cmd_security(args) -> int:
-    from . import source_review as sr
+def _security(orch):
+    """Our security part, for the commands that look after it."""
+    from .security_part import SecurityOff, builtin
 
+    try:
+        return builtin(orch.f, orch.con, orch.clock, orch.ctx.harness)
+    except SecurityOff as e:
+        sys.exit(str(e))
+
+
+def cmd_security(args) -> int:
     orch = _orch(args)
-    f, con = orch.f, orch.con
+    lab = _security(orch).lab
+    from swf_security import source_review as sr
+
+    from .security_part import file_ticket
+
+    f, con = orch.f, lab.con
     if args.scmd in ("dismiss", "fixed", "file"):
         try:
             if args.scmd == "dismiss":
-                sr.dismiss(con, args.finding, args.reason, by="operator")
+                sr.dismiss(lab, args.finding, args.reason, by="operator")
                 print(f"finding {args.finding} dismissed")
             elif args.scmd == "fixed":
-                sr.mark_fixed(con, args.finding, args.reason, by="operator")
+                sr.mark_fixed(lab, args.finding, args.reason, by="operator")
                 print(f"finding {args.finding} marked as fixed")
             else:
-                print(sr.file_ticket(f, con, orch.tracker, args.finding))
+                print(file_ticket(f, orch.con, orch.tracker, args.finding))
         except (KeyError, ValueError) as e:
             print(e.args[0], file=sys.stderr)
             return 2
@@ -1013,7 +1026,7 @@ def cmd_security(args) -> int:
     if args.scmd == "scan":
         spec = f.spec.repos[repo]
         tree = orch.workspace.base_checkout(spec.url, spec.default_branch, name=f"_scan-{repo}")
-        res = sr.scan(orch.ctx, repo, tree, review=not args.no_review, max_usd=args.max_usd)
+        res = sr.scan(lab, repo, tree, review=not args.no_review, max_usd=args.max_usd)
         print(json.dumps(res, indent=2))
     rows = sr.findings(con, repo)
     for r in rows:
@@ -1036,7 +1049,7 @@ def _redteam_browser(args, scope: dict) -> int:
     the caller, so the rule that the red team attacks staging copies only is kept here, in code."""
     from urllib.parse import urlsplit
 
-    from .redteam import browser as rb
+    from swf_security import browser as rb
 
     for url in (args.api, args.frontend):
         if urlsplit(url).hostname not in LOCAL_HOSTS:
@@ -1069,11 +1082,14 @@ def _redteam_browser(args, scope: dict) -> int:
 
 
 def cmd_redteam(args) -> int:
-    from .redteam import campaign as rt
-    from .redteam import surface
-
     orch = _orch(args)
-    f, con = orch.f, orch.con
+    part = _security(orch)
+    from swf_security import campaign as rt
+    from swf_security import surface
+
+    from .security_part import Desk
+
+    lab, con = part.lab, part.lab.con
     if args.rcmd == "status":
         print(json.dumps(rt.metrics(con), indent=2))
         for r in con.execute("SELECT * FROM redteam_campaigns ORDER BY started_at DESC LIMIT 5"):
@@ -1099,23 +1115,13 @@ def cmd_redteam(args) -> int:
             print(f"  not covered: {g}")
         return 0
     if args.rcmd == "browser":
-        return _redteam_browser(args, rt.load_scope(f, getattr(args, "repo", None)))
+        return _redteam_browser(args, rt.load_scope(lab, getattr(args, "repo", None)))
     cid = time.strftime("rt-%Y%m%d-%H%M%S")
-    staging = rt.DockerStaging(f, orch.workspace, cid, rt.load_scope(f, getattr(args, "repo", None)))
     if args.rcmd == "verify":
-        print(json.dumps(rt.verify_fixed(f, con, staging, args.finding), indent=2))
+        print(json.dumps(part.verify(args.finding, cid), indent=2))
         return 0
-    res = rt.run_campaign(
-        orch.ctx,
-        orch.tracker,
-        staging,
-        args.plant or [],
-        file=not args.no_file,
-        notify=orch.notify,
-        campaign=cid,
-        repo=args.repo,
-        scanners=args.scanners,
-    )
+    lab.desk = Desk(orch.f, orch.tracker, orch.notify)
+    res = part.attack(args.plant or [], repo=args.repo, name=cid, file=not args.no_file, scanners=args.scanners)
     print(json.dumps(res, indent=2, default=str))
     return 0
 
@@ -1393,7 +1399,7 @@ def main(argv: list[str] | None = None) -> int:
     rp2.add_argument("--days", type=float, help="older than this (default: runs_retention_days in factory.yaml)")
     rp2.add_argument("--apply", action="store_true", help="really delete; without it, only report")
     ru.set_defaults(fn=cmd_runs)
-    bk = sub.add_parser("backup", help="copy the state, tracker and knowledge databases (safe while the runner writes)")
+    bk = sub.add_parser("backup", help="copy the databases (safe while the runner writes)")
     bk.add_argument("--to", help="folder for dated backups (default .factory-backups.nosync/)")
     bk.add_argument("--keep", type=int, default=0, help="keep only the newest N backups in that folder")
     bk.set_defaults(fn=cmd_backup)

@@ -4,10 +4,9 @@ import json
 
 import httpx
 import pytest
+from swf_security import steps
+from swf_security.probes import Guard, ScopeViolation
 from test_phase7 import make_target, serve
-
-from swfactory.redteam import steps
-from swfactory.redteam.probes import Guard, ScopeViolation
 
 SCOPE = {
     "allowed_methods": ["GET", "POST", "PATCH", "DELETE"],

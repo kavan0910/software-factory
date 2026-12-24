@@ -13,9 +13,8 @@ import pytest
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
+from swf_security import campaign as rt
 from test_phase7 import campaign, serve
-
-from swfactory.redteam import campaign as rt
 
 
 def target(*, read_task=False, write_task=False, read_project=False, hide_field=False, ignore_writes=False) -> FastAPI:
@@ -138,15 +137,15 @@ def test_a_real_finding_gets_a_control_on_its_own_build(line, urls):
 
 def test_a_retest_that_cannot_run_is_inconclusive_and_never_fixed(line, urls):
     [f] = campaign(line, rt.LocalStaging(urls["both"]), plants=())["findings"]
-    dead = rt.verify_fixed(line.f, line.con, rt.LocalStaging("http://127.0.0.1:9"), f["id"])
+    dead = rt.verify_fixed(line.lab, rt.LocalStaging("http://127.0.0.1:9"), f["id"])
     assert dead["outcome"] == "inconclusive" and dead["status"] == "open"
-    row = line.con.execute("SELECT status, fixed_at FROM redteam_findings WHERE id = ?", (f["id"],)).fetchone()
+    row = line.scon.execute("SELECT status, fixed_at FROM redteam_findings WHERE id = ?", (f["id"],)).fetchone()
     assert row["status"] == "open" and row["fixed_at"] is None
 
 
 def test_a_scope_for_another_repo_is_refused(line):
     with pytest.raises(ValueError, match="no scope for"):
-        rt.load_scope(line.f, "billing-service")
+        rt.load_scope(line.lab, "billing-service")
 
 
 @pytest.mark.parametrize(
@@ -171,7 +170,7 @@ def test_a_retest_cannot_call_a_flaw_fixed_once_the_field_disappears(line, urls)
     """A real regression trap: the flaw is open, someone renames the field, and the old proof can no longer watch it.
     The finding stays open."""
     [f] = campaign(line, rt.LocalStaging(urls["both"]), plants=())["findings"]
-    out = rt.verify_fixed(line.f, line.con, rt.LocalStaging(urls["hidden"]), f["id"])
+    out = rt.verify_fixed(line.lab, rt.LocalStaging(urls["hidden"]), f["id"])
     assert out["outcome"] == "inconclusive" and out["status"] == "open"
 
 
@@ -182,10 +181,11 @@ def test_a_second_campaign_adds_its_new_operation_to_the_open_finding(line, urls
     assert first["ops"] == ["GET /api/tasks/{task_id}"]
     [second] = campaign(line, rt.LocalStaging(urls["both"]), plants=(), file=False, campaign="rt-b")["findings"]
     assert second["duplicate_of"] == first["id"]
-    row = line.con.execute("SELECT ops_json, proofs_json FROM redteam_findings WHERE id = ?", (first["id"],)).fetchone()
+    q = "SELECT ops_json, proofs_json FROM redteam_findings WHERE id = ?"
+    row = line.scon.execute(q, (first["id"],)).fetchone()
     assert json.loads(row["ops_json"])["ops"] == ["GET /api/tasks/{task_id}", "PATCH /api/tasks/{task_id}"]
     assert {p["op"] for p in json.loads(row["proofs_json"])} == set(json.loads(row["ops_json"])["ops"])
-    re_run = rt.verify_fixed(line.f, line.con, rt.LocalStaging(urls["both"]), first["id"])
+    re_run = rt.verify_fixed(line.lab, rt.LocalStaging(urls["both"]), first["id"])
     assert [r["op"] for r in re_run["results"]] == json.loads(row["ops_json"])["ops"]  # the retest covers both
 
 
@@ -195,6 +195,6 @@ def test_a_retest_still_runs_after_the_run_folder_is_pruned(line, urls):
     import shutil
 
     [f] = campaign(line, rt.LocalStaging(urls["both"]), plants=(), file=False)["findings"]
-    shutil.rmtree(line.con.execute("SELECT chain_dir FROM redteam_findings WHERE id = ?", (f["id"],)).fetchone()[0])
-    out = rt.verify_fixed(line.f, line.con, rt.LocalStaging(urls["both"]), f["id"])
+    shutil.rmtree(line.scon.execute("SELECT chain_dir FROM redteam_findings WHERE id = ?", (f["id"],)).fetchone()[0])
+    out = rt.verify_fixed(line.lab, rt.LocalStaging(urls["both"]), f["id"])
     assert out["outcome"] == "reproduced" and out["status"] == "open"

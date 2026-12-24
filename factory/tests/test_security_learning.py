@@ -5,13 +5,14 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from fastapi.testclient import TestClient
+from swf_security import campaign as rt
+from swf_security import view as security_view
 from test_build import ANSWER_ALL, SUB, dev
 from test_phase7 import campaign
 from test_security_loop import no_rate_limit, urls  # noqa: F401 - fixtures
 
-from swfactory import brevity, db, security_view
+from swfactory import brevity, db
 from swfactory.console.app import create_app
-from swfactory.redteam import campaign as rt
 from swfactory.schemas import Spec
 
 SPEC = {
@@ -54,7 +55,7 @@ def test_a_fixed_flaw_becomes_one_pending_lesson_without_the_proof(line, urls): 
     [f] = campaign(line, rt.LocalStaging(urls["open"]), plants=(), file=False)["findings"]
     assert lessons(line) == []
     for _ in range(2):
-        rt.verify_fixed(line.f, line.con, rt.LocalStaging(urls["clean"]), f["id"])
+        rt.verify_fixed(line.lab, rt.LocalStaging(urls["clean"]), f["id"])
     [got] = lessons(line)
     assert got["status"] == "pending" and got["repo"] == "pilot-tasktracker" and "a tasks record" in got["text"]
     assert not any(w in got["text"] for w in ("{secret}", "Bearer", "attacker", "PATCH"))
@@ -63,13 +64,13 @@ def test_a_fixed_flaw_becomes_one_pending_lesson_without_the_proof(line, urls): 
 def test_a_drills_planted_flaw_teaches_nothing(line, urls):  # noqa: F811
     s = rt.LocalStaging(urls["open"], control=urls["clean"])
     [f] = campaign(line, s, file=False)["findings"]
-    rt.verify_fixed(line.f, line.con, rt.LocalStaging(urls["clean"]), f["id"])
+    rt.verify_fixed(line.lab, rt.LocalStaging(urls["clean"]), f["id"])
     assert lessons(line) == []
 
 
 @pytest.fixture
 def goal(line):
-    line.con.executemany(
+    line.scon.executemany(
         "INSERT INTO source_findings (id, fp, repo, source, first_scan, last_scan, severity, title, file, why, status,"
         " found_at) VALUES (?, ?, 'pilot-tasktracker', 'semgrep', 1, 1, ?, ?, 'a.py', 'w', 'open', 0)",
         [(1, "a", "high", "id joined into a query"), (2, "b", "low", "old header")],
@@ -81,7 +82,7 @@ def test_the_standing_goal_files_a_flaw_once_and_ignores_small_ones(goal):
     first = goal.orch.charter_beat("no-open-flaws")
     [key] = first["filed"]
     assert first["met"] == 0 and "id joined into a query" in goal.tracker.get_issue(key).title
-    assert [tuple(r) for r in goal.con.execute("SELECT status, ticket FROM source_findings ORDER BY id")] == [
+    assert [tuple(r) for r in goal.scon.execute("SELECT status, ticket FROM source_findings ORDER BY id")] == [
         ("filed", key),
         ("open", None),
     ]
@@ -95,7 +96,7 @@ def test_the_standing_goal_never_files_on_a_public_tracker(goal):
     goal.orch.tracker.public = lambda project: True
     out = goal.orch.charter_beat("no-open-flaws")
     assert out["filed"] == [] and out["met"] == 0
-    assert security_view.goal(goal.con, "pilot-tasktracker", "high")["value"] == 1
+    assert security_view.goal(goal.scon, "pilot-tasktracker", "high")["value"] == 1
 
 
 def test_many_requests_at_once_never_break_the_console(factory_root):

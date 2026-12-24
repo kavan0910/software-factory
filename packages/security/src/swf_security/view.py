@@ -1,4 +1,4 @@
-"""Security Lab phases 6 and 7: everything known about a repo's security in one place, a scoreboard that measures the
+"""Everything known about a repo's security in one place, a scoreboard that measures the
 lab itself, and scans on a schedule or on request.
 
 Open flaws are for administrators only. The view never holds a proof: the operations and outcomes are enough to decide
@@ -10,44 +10,41 @@ from __future__ import annotations
 
 import functools
 import json
-import os
 import re
-import subprocess
-import sys
 import time
 from pathlib import Path
 
 import yaml
+from swf_base.sqlite import get_control, set_control
 
-from . import db, source_review
-from .harness import HarnessContext, run_agent
-from .redteam import surface
+from . import source_review, surface
 
 STUCK_S = 2 * 3600  # a scan that has run this long died without saying so
 WANTED = "security_scan_wanted"
 
 
-def view(f, con, now: float, repos: set[str] | None = None, keys: set[str] | None = None) -> dict:
+def view(lab, now: float, repos: set[str] | None = None, keys: set[str] | None = None) -> dict:
     """What the Security Lab knows. `repos`: only these (a person sees their projects' repos). `keys`: the tickets
     they may see, since a repo can belong to several projects and a ticket to only one."""
-    here = [r for r in f.spec.repos if repos is None or r in repos]
+    con, spec = lab.con, lab.settings
+    here = [r for r in lab.repos() if repos is None or r in repos]
 
     def ticket(row: dict) -> dict:
         return row if keys is None or row["ticket"] in keys else {**row, "ticket": None}
 
     queue = _queue(con)
-    asked = bool(db.get_control(con, WANTED, ""))
+    asked = bool(get_control(con, WANTED, ""))
     checks = con.execute(
         "SELECT ticket, repo, finding, op, kind, outcome, main_outcome, verdict, reason, at FROM security_checks"
         f" WHERE repo IN ({_marks(here)}) ORDER BY id DESC LIMIT 200",
         here,
     )
     return {
-        "enabled": f.spec.security.enabled,
-        "scan_every_h": f.spec.security.scan_every_h,
+        "enabled": spec.enabled,
+        "scan_every_h": spec.scan_every_h,
         "scanning": _running(con, now, here),
         "scan_wanted": asked or any(r in queue for r in here),
-        "repos": [source_review.summary(con, r) for r in here],
+        "repos": [source_review.summary(lab, r) for r in here],
         "attacks": [ticket(r) for r in attacks(con, here)],
         "source": [
             ticket({k: v for k, v in r.items() if k not in ("fp", "quote", "twins")})
@@ -55,7 +52,7 @@ def view(f, con, now: float, repos: set[str] | None = None, keys: set[str] | Non
             if r["repo"] in here
         ],
         "checks": [dict(r) for r in checks if keys is None or r["ticket"] in keys][:60],
-        "scoreboard": scoreboard(f, con, here),
+        "scoreboard": scoreboard(lab, here),
         "coverage": surface.coverage(con, here),
     }
 
@@ -65,7 +62,7 @@ def _marks(items) -> str:
 
 
 def _queue(con) -> list[str]:
-    return [r for r in db.get_control(con, "security_scan_queue", "").split(",") if r]
+    return [r for r in get_control(con, "security_scan_queue", "").split(",") if r]
 
 
 def repo_of(con, kind: str, fid: int) -> str | None:
@@ -114,13 +111,13 @@ def _masked(v):
     return v
 
 
-def proof(f, con, fid: int, by: str, now: float) -> dict:
+def proof(lab, fid: int, by: str, now: float) -> dict:
     """What was sent and what came back when a flaw was proven, beside the legitimate requests it was compared with.
     A working attack, so it is asked for one finding at a time and each look is recorded."""
-    row = con.execute("SELECT id, title, chain_dir, ops_json FROM redteam_findings WHERE id = ?", (fid,)).fetchone()
+    row = lab.con.execute("SELECT id, title, chain_dir, ops_json FROM redteam_findings WHERE id = ?", (fid,)).fetchone()
     if row is None:
         raise KeyError(f"no finding {fid}")
-    runs, home = [], f.path(f.spec.paths.runs).resolve()
+    runs, home = [], lab.runs.resolve()
     folder = Path(row["chain_dir"]).resolve()
     mine = set(json.loads(row["ops_json"]).get("ops", []))
     for file in sorted(folder.glob("proofs-*.json")) if home in folder.parents else []:
@@ -136,16 +133,16 @@ def proof(f, con, fid: int, by: str, now: float) -> dict:
                         "control": _masked(res.get("control", [])),
                     }
                 )
-    db.event(con, None, "security_proof_viewed", now, finding=fid, by=by)
+    lab.note(None, "security_proof_viewed", now, finding=fid, by=by)
     return {"id": fid, "title": row["title"], "runs": runs, "missing": sorted(mine - {r["op"] for r in runs})}
 
 
 CHAT = "security-chat"
 
 
-def ask(ctx: HarnessContext, question: str, history: list[dict], repos=None, keys=None) -> dict:
+def ask(lab, question: str, history: list[dict], repos=None, keys=None) -> dict:
     """Answer a question from what is already known. It reads; a person starts scans, dismisses and files."""
-    v = view(ctx.factory, ctx.con, ctx.clock(), repos, keys)
+    v = view(lab, lab.clock(), repos, keys)
     keep = ("id", "severity", "title", "cwe", "file", "line", "status", "ticket", "repo", "source")
     known = {
         "repos": v["repos"],
@@ -156,8 +153,8 @@ def ask(ctx: HarnessContext, question: str, history: list[dict], repos=None, key
         "attack_coverage": v["coverage"],
     }
     asked = {"question": question.strip()[:1000], "earlier": history[-6:], "known": known}
-    out, usage = run_agent(ctx, ticket=CHAT, role="security-assistant", stage=CHAT, inputs=asked, budgeted=False)
-    return {**out.model_dump(), "cost_usd": usage.cost_usd, "scripted": ctx.harness.name == "fake"}
+    got = lab.need_model().ask(CHAT, "security-assistant", asked)
+    return {**got.out.model_dump(), "cost_usd": got.cost_usd, "scripted": got.scripted}
 
 
 def goal(con, repo: str, severity: str) -> dict:
@@ -215,9 +212,10 @@ def _plant(text: str) -> tuple[str, str]:
     return about["repo"], about.get("cwe", "")
 
 
-def scoreboard(f, con, repos: list[str] | None = None) -> dict:
+def scoreboard(lab, repos: list[str] | None = None) -> dict:
     """How well the lab itself does. Every rate has the count behind it; no data is None, never 0%."""
-    repos = list(f.spec.repos) if repos is None else repos
+    con = lab.con
+    repos = list(lab.repos()) if repos is None else repos
     marks, types = _marks(repos), {}
 
     def of(cwe: str) -> dict:
@@ -225,7 +223,7 @@ def scoreboard(f, con, repos: list[str] | None = None) -> dict:
         return types.setdefault(cwe or "unclassified", {"name": TYPES.get(cwe, cwe or "Not classified"), **new})
 
     plants = {}
-    for p in sorted((f.root / "security" / "plants").glob("*.yaml")):
+    for p in sorted((lab.home / "plants").glob("*.yaml")):
         repo, cwe = _plant(p.read_text())
         if repo not in repos:
             continue
@@ -283,7 +281,7 @@ def scoreboard(f, con, repos: list[str] | None = None) -> dict:
     return {
         "plants": plants,
         "types": types,
-        "cost": _cost(con, repos, sum(t["proven"] for t in types.values())),
+        "cost": _cost(lab, repos, sum(t["proven"] for t in types.values())),
         "drills": drills,
         "detection_rate": round(caught / drills, 3) if drills else None,
         "sources": sources,
@@ -293,16 +291,14 @@ def scoreboard(f, con, repos: list[str] | None = None) -> dict:
     }
 
 
-def _cost(con, repos: list[str], proven: int) -> dict:
+def _cost(lab, repos: list[str], proven: int) -> dict:
     """Money really spent looking for flaws: the scripted model's prices are pretend, so they do not count."""
     marks = _marks(repos)
-    spent = con.execute(
-        "SELECT COALESCE(sum(cost_usd), 0) FROM runs r WHERE harness != 'fake' AND ("
-        f" EXISTS (SELECT 1 FROM source_scans s WHERE r.ticket = 'scan-' || s.id AND s.repo IN ({marks}))"
-        " OR EXISTS (SELECT 1 FROM redteam_campaigns c WHERE (r.ticket = c.id OR r.ticket LIKE c.id || '-%')"
-        f" AND c.target IN ({marks})))",
-        [*repos, *repos],
-    ).fetchone()[0]
+    con = lab.con
+    scans = con.execute(f"SELECT id FROM source_scans WHERE repo IN ({marks})", repos)
+    keys = [f"scan-{r['id']}" for r in scans]
+    keys += [r["id"] for r in con.execute(f"SELECT id FROM redteam_campaigns WHERE target IN ({marks})", repos)]
+    spent = lab.spent(keys, real=True)
     confirmed = con.execute(
         "SELECT count(*) FROM source_findings WHERE source = 'review' AND status IN ('open', 'filed', 'gone')"
         f" AND repo IN ({marks})",
@@ -329,20 +325,21 @@ def _running(con, now: float, repos: list[str] | None = None) -> bool:
     )
 
 
-def request_scan(con, by: str, repos: set[str] | None = None) -> bool:
+def request_scan(lab, by: str, repos: set[str] | None = None) -> bool:
     """Ask the runner for a scanners-only scan of every repo, or of `repos`. False when it is already asked for."""
+    con = lab.con
     if repos is not None:
         queue = _queue(con)
         new = sorted(repos - set(queue))
-        if not new or db.get_control(con, WANTED, ""):
+        if not new or get_control(con, WANTED, ""):
             return False
-        db.set_control(con, "security_scan_queue", ",".join([*queue, *new]))
-        db.event(con, None, "security_scan_asked", time.time(), by=by, repos=new)
+        set_control(con, "security_scan_queue", ",".join([*queue, *new]))
+        lab.note(None, "security_scan_asked", time.time(), by=by, repos=new)
         return True
-    if db.get_control(con, WANTED, ""):
+    if get_control(con, WANTED, ""):
         return False
-    db.set_control(con, WANTED, by)
-    db.event(con, None, "security_scan_asked", time.time(), by=by, repos="all")
+    set_control(con, WANTED, by)
+    lab.note(None, "security_scan_asked", time.time(), by=by, repos="all")
     return True
 
 
@@ -352,37 +349,25 @@ RISKY = re.compile(
 )
 
 
-def after_merge(f, con, ticket: str, repo: str, verify: dict, now: float) -> bool:
+def after_merge(lab, ticket: str, repo: str, files: list[str], routes: int, now: float) -> bool:
     """Queue the scanners for a repo whose merge touched routes, dependencies or the build. No model is called."""
-    spec, checks = f.spec.security, verify.get("security_checks") or {}
-    routes = checks.get("changed_routes", 0) + checks.get("changed_not_tried", 0)
+    con, spec = lab.con, lab.settings
     if not (spec.enabled and spec.scan_after_risky_merge):
         return False
-    if not routes and not any(RISKY.search(n) for n in verify.get("changed_files", [])):
+    if not routes and not any(RISKY.search(n) for n in files):
         return False
     queue = _queue(con)
     if repo not in queue:
-        db.set_control(con, "security_scan_queue", ",".join([*queue, repo]))
-        db.event(con, ticket, "security_scan_queued", now, repo=repo, why="risky merge")
+        set_control(con, "security_scan_queue", ",".join([*queue, repo]))
+        lab.note(ticket, "security_scan_queued", now, repo=repo, why="risky merge")
     return True
 
 
-def start_scan(f, repo: str, review: bool) -> subprocess.Popen:
-    """In its own process: a scan takes minutes, and the line must not wait for it."""
-    cmd = [sys.executable, "-m", "swfactory.cli", "--root", str(f.root), "security", "scan", "--repo", repo]
-    cmd += ["--max-usd", str(f.spec.security.scan_max_usd)] if review else ["--no-review"]
-    log = f.path(f.spec.paths.runs) / "security-scan.log"
-    log.parent.mkdir(parents=True, exist_ok=True)
-    with log.open("ab") as out:
-        return subprocess.Popen(cmd, stdout=out, stderr=out, stdin=subprocess.DEVNULL, env=os.environ.copy())
-
-
-def tick(orch, start=start_scan) -> str | None:
+def tick(lab) -> str | None:
     """At most one scan at a time. A request runs the scanners; only the schedule can include the paid review, and only
-    when factory.yaml says so. Returns the repo whose scan was started."""
-    f, con, now, spec = orch.f, orch.con, orch.clock(), orch.f.spec.security
-    proc = getattr(orch, "_scan_proc", None)
-    if proc is not None and proc.poll() is None:
+    when the settings say so. Returns the repo whose scan was started."""
+    con, now, spec, every = lab.con, lab.clock(), lab.settings, lab.repos()
+    if lab.start_scan is None or (lab.scanning is not None and lab.scanning.poll() is None):
         return None
     con.execute(
         "UPDATE source_scans SET status = 'failed', ended_at = ? WHERE status = 'running' AND started_at <= ?",
@@ -390,22 +375,22 @@ def tick(orch, start=start_scan) -> str | None:
     )
     if _running(con, now):
         return None
-    queue = [r for r in _queue(con) if r in f.spec.repos]
-    if db.get_control(con, WANTED, ""):
-        db.set_control(con, WANTED, "")
-        queue = list(f.spec.repos)
+    queue = [r for r in _queue(con) if r in every]
+    if get_control(con, WANTED, ""):
+        set_control(con, WANTED, "")
+        queue = list(every)
     asked = bool(queue)
     if not queue and spec.scan_every_h:
-        for repo in f.spec.repos:
-            if now - float(db.get_control(con, f"security_scan_at:{repo}", "0") or 0) >= spec.scan_every_h * 3600:
+        for repo in every:
+            if now - float(get_control(con, f"security_scan_at:{repo}", "0") or 0) >= spec.scan_every_h * 3600:
                 queue = [repo]
                 break
     if not queue:
         return None
     repo, rest = queue[0], queue[1:]
-    db.set_control(con, "security_scan_queue", ",".join(rest))
-    db.set_control(con, f"security_scan_at:{repo}", str(now))
+    set_control(con, "security_scan_queue", ",".join(rest))
+    set_control(con, f"security_scan_at:{repo}", str(now))
     review = spec.scan_review and not asked
-    orch._scan_proc = start(f, repo, review)
-    db.event(con, None, "source_scan_started", now, repo=repo, asked=asked, review=review)
+    lab.scanning = lab.start_scan(repo, review)
+    lab.note(None, "source_scan_started", now, repo=repo, asked=asked, review=review)
     return repo

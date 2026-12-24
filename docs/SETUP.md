@@ -476,25 +476,32 @@ How it behaves:
 
 ### Choosing the parts
 
-`subsystems:` in `factory.yaml` says which knowledge part the factory uses:
+`subsystems:` in `factory.yaml` says which knowledge and which security part the factory uses:
 
 ```yaml
 subsystems:
   knowledge: builtin               # ours (packages/knowledge); the default
   # knowledge: off                 # none: no documents, map or decisions, and no pages for them
   # knowledge: acme_docs:make      # another one: a Python package that is installed beside the factory
+  security: builtin                # the same choices (packages/security)
 ```
 
 `off` has to be said. If the part that is named can't be loaded, the factory does not start: decisions hold plans back,
 so doing without them by accident would let through what a person was meant to see. With `off`, what was stored stays
 where it is, and turning it on again finds it.
 
-Your own part is an object with the seven methods of `swf_records.parts.Knowledge`. `swf_records.testing` has the tests
-it must pass. `factory/tests/standin_knowledge.py` is a complete one in 60 lines.
+`security: off` never reads as safe. Every pull request says that nothing was attacked, a ticket that was filed for a
+flaw waits for a person because nobody can show that the flaw is gone, and the "no open flaws" goal can't be met. A part
+that breaks while it checks a change sends the ticket to a person too. (`security.enabled: false` is another thing: the
+part is there, and changes are not attacked.)
+
+Your own part is an object with the seven methods of `swf_records.parts.Knowledge` or `swf_records.parts.Security`.
+`swf_records.testing` has the tests it must pass. `factory/tests/standin_knowledge.py` and `standin_security.py` are
+complete ones, in about 60 lines each.
 
 ### Backups
 
-`factory backup` copies the state, knowledge and tracker databases with SQLite's online backup, so it is safe while the runner works. To run it nightly with launchd, save this as `~/Library/LaunchAgents/com.example.factory-backup.plist` (paths are examples) and `launchctl load` it:
+`factory backup` copies the state, knowledge, security and tracker databases with SQLite's online backup, so it is safe while the runner works. To run it nightly with launchd, save this as `~/Library/LaunchAgents/com.example.factory-backup.plist` (paths are examples) and `launchctl load` it:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -514,14 +521,16 @@ it must pass. `factory/tests/standin_knowledge.py` is a complete one in 60 lines
 
 The state database records its schema version (`PRAGMA user_version`). A newer factory applies its migrations once, in order, the first time it opens the database; a database made before migrations existed is taken as the baseline. Back it up first (`factory backup`).
 
-**Knowledge in a database of its own.** Documents, the map and decisions used to be in `factory.db`. The first command or
-console that needs them moves them to `factory.knowledge.db` beside it: it writes a checked copy of the whole
+**Knowledge and security in databases of their own.** Documents, the map and decisions, and the security findings, used
+to be in `factory.db`. The first command or console that needs them moves them to `factory.knowledge.db` and
+`factory.security.db` beside it. For each, it writes a checked copy of the whole
 `factory.db` to `backups/` in the same folder, copies the rows, compares every one, and only then removes the old tables.
 Stopped half way, it picks up at the next start. Stop the console and the runner before you update, because an older
-version can't read the moved tables. From then on the two files belong together: back up and restore both.
+version can't read the moved tables. From then on the three files belong together: back up and restore all of them.
+`factory.security.db` holds working attacks, so only its owner can read it, and so should whoever has the backup.
 
 To go back to the older version, stop everything first. In the state folder, delete `factory.db` and
-`factory.knowledge.db` **together with their `-wal` and `-shm` files**, then copy the file from `backups/` in as
+`factory.knowledge.db` and `factory.security.db` **together with their `-wal` and `-shm` files**, then copy the file from `backups/` in as
 `factory.db`. A left-over `-wal` file would be played back over the restored database and damage it. What was added since
 the move is lost.
 

@@ -1,10 +1,11 @@
 """Who may see and act on open flaws: a person's project roles decide, repo by repo."""
 
 import pytest
+from swf_security import view as security_view
 from test_projects import H, world  # noqa: F401 - world is a fixture
 from test_security_view import attack
 
-from swfactory import db, security_view, source_review
+from swfactory import db, security_part
 from swfactory.config import load_factory
 
 REPO = "pilot-tasktracker"
@@ -15,6 +16,8 @@ def lab(world):  # noqa: F811
     """One proven flaw and one source finding in the repo; Alpha has it, and Beta does not."""
     con = world["con"]
     con.execute("DELETE FROM project_repos WHERE project = 'beta'")
+    con = security_part.builtin(load_factory(world["root"]), con).lab.con
+    world["scon"] = con
     attack(con)
     con.execute("UPDATE redteam_findings SET ticket = 'BBB-1'")
     world["flaw"] = con.execute("SELECT id FROM redteam_findings").fetchone()[0]
@@ -63,7 +66,8 @@ def test_an_operator_acts_on_their_own_repos(lab):
     assert got["file"].json()["ticket"].startswith("AAA-")  # her project's key, not the factory's first one
     asked = con.execute("SELECT detail FROM events WHERE kind = 'security_scan_asked'").fetchone()[0]
     assert "alice@example.com" in asked
-    assert db.get_control(con, "security_scan_queue") == REPO and not db.get_control(con, security_view.WANTED, "")
+    own = lab["scon"]
+    assert db.get_control(own, "security_scan_queue") == REPO and not db.get_control(own, security_view.WANTED, "")
 
 
 def test_a_flaw_is_never_filed_in_a_project_the_person_is_not_in(lab):
@@ -71,19 +75,19 @@ def test_a_flaw_is_never_filed_in_a_project_the_person_is_not_in(lab):
     con.execute("UPDATE projects SET tracker_keys = '' WHERE id = 'alpha'")
     r = lab["alice"].post(f"/api/security/source/{lab['source']}/file", headers=H)
     assert r.status_code == 400 and "ticket key" in r.json()["detail"]
-    assert con.execute("SELECT status FROM source_findings").fetchone()[0] == "open"
+    assert lab["scon"].execute("SELECT status FROM source_findings").fetchone()[0] == "open"
 
 
 def test_a_filed_flaw_runs_on_its_own_repo_not_the_projects_first(line):
     con, f = line.con, line.f
     f.spec.repos["second"] = f.spec.repos[REPO].model_copy()
     con.execute("INSERT INTO project_repos (project, repo, position) SELECT id, 'second', 9 FROM projects LIMIT 1")
-    fid = con.execute(
+    fid = line.scon.execute(
         "INSERT INTO source_findings (fp, repo, source, first_scan, last_scan, severity, cwe, title, file, line, why,"
         " fix, status, found_at) VALUES ('y', 'second', 'review', 1, 1, 'high', 'CWE-89', 'A query', 'a.py', 3, 'w',"
         " 'f', 'open', 1)"
     ).lastrowid
-    key = source_review.file_ticket(f, con, line.tracker, fid)
+    key = security_part.file_ticket(f, con, line.tracker, fid)
     line.orch.intake()
     assert con.execute("SELECT repo FROM tickets WHERE key = ?", (key,)).fetchone()[0] == "second"
 
@@ -94,18 +98,18 @@ def test_an_administrator_keeps_everything(lab):
 
 
 def test_the_scoreboard_splits_by_kind_and_counts_only_real_spend(line):
-    con = line.con
+    con = line.scon
     attack(con, plants="idor-tasks")
     attack(con, status="fixed", found=0.0, fixed=2 * 86400.0)
     con.execute("UPDATE redteam_findings SET cwe = 'CWE-639'")
     con.execute("INSERT INTO source_scans (repo, sha, status, started_at) VALUES (?, 'a', 'done', 1)", (REPO,))
     for harness, cost in (("fake", 9.0), ("claude-cli", 1.5)):
-        con.execute(
+        line.con.execute(
             "INSERT INTO runs (ticket, agent, stage, attempt, harness, model, cost_usd, status, path, started_at)"
             " VALUES ('scan-1', ?, 's', 1, ?, 'm', ?, 'ok', '', 1)",
             (harness, harness, cost),
         )
-    b = security_view.scoreboard(line.f, con)
+    b = security_view.scoreboard(line.lab)
     assert b["types"]["CWE-639"] == {
         "name": "Another person's record", "drills": 1, "caught": 1, "proven": 1, "fixed": 1, "avg_days_to_fix": 2.0
     }  # fmt: skip

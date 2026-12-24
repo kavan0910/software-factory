@@ -10,10 +10,10 @@ import types
 from pathlib import Path
 
 import pytest
+from swf_security import campaign as rc
+from swf_security import generate, retest, steps
 
 from swfactory import report
-from swfactory.redteam import campaign as rc
-from swfactory.redteam import generate, retest, steps
 
 XSS = {
     "version": 1,
@@ -66,8 +66,8 @@ def docker(monkeypatch):
 
 
 def staging(tmp_path: Path, scope: dict | None = None) -> rc.DockerStaging:
-    f = types.SimpleNamespace(root=tmp_path / "factory")
-    s = rc.DockerStaging(f, None, "c1", scope or {"browser_proofs": [XSS], "max_requests": 500})
+    lab = types.SimpleNamespace(home=tmp_path / "factory/security")
+    s = rc.DockerStaging(lab, "c1", scope or {"browser_proofs": [XSS], "max_requests": 500})
     s.images = {"target": "factory-redteam-app:c1-target", "control": "factory-redteam-app:c1-control"}
     s.paths = {"target": tmp_path / "planted", "control": tmp_path / "main"}
     return s
@@ -78,7 +78,7 @@ def test_a_browser_proof_runs_in_its_own_locked_down_container_against_the_same_
     s._start("target")
     res = s.prove(tmp_path, XSS)
     assert res["outcome"] == steps.REPRODUCED and s.spent == 4
-    [build] = docker.find("build", str(tmp_path / "factory/security/staging/Dockerfile.web"))
+    [build] = docker.find("build", str(rc.STAGING / "Dockerfile.web"))
     assert build[-1] == str(tmp_path / "planted" / "frontend")  # the planted copy's pages, not main's
     [web] = docker.find("run", "-d", "rt-c1-web")
     assert {"--read-only", "--cap-drop", "no-new-privileges", "rt-c1", "frontend"} <= set(web)
@@ -124,8 +124,7 @@ def test_a_frontend_that_will_not_build_is_inconclusive_and_the_campaign_goes_on
 
 def test_teardown_removes_the_frontend_before_the_network_and_its_images(tmp_path, docker):
     s = staging(tmp_path)
-    s.keys, s.ws = [], None
-    s.f.spec = types.SimpleNamespace(repos={"r": types.SimpleNamespace(url="u")})
+    s.keys = []
     s.scope["repo"] = "r"
     s._start("target")
     s.prove(tmp_path, XSS)
@@ -178,7 +177,7 @@ def gate(line, tmp_path, stub, changed):
     tree.mkdir(exist_ok=True)
     subprocess.run(["git", "init", "-q"], cwd=tree, check=True)
     return retest.run(
-        line.f, line.con, lambda t, s: stub, "FACT-1", "pilot-tasktracker", tree, tmp_path / "out", 0.0, changed
+        line.lab, lambda t, s: stub, "FACT-1", "pilot-tasktracker", tree, tmp_path / "out", 0.0, changed
     )
 
 
@@ -237,7 +236,7 @@ def test_the_build_line_sends_a_frontend_only_change_back_when_its_page_runs_a_s
     first["edits"] = [*first["edits"], {"action": "write", "path": PAGE[0], "content": "export const x = 1;\n"}]
     line = build_line({("dev", "implement"): [first, AGAIN]})
     seq = [Stub({"xss": steps.REPRODUCED}, {"xss": steps.BLOCKED}), Stub({}, {})]  # the rework fixes the page
-    line.orch.security_staging = lambda tree, scope, name: seq.pop(0) if len(seq) > 1 else seq[0]
+    line.orch.security.staging = lambda tree, scope, name: seq.pop(0) if len(seq) > 1 else seq[0]
     key = drive_to_implement(line)
     for _ in range(2):
         line.tick()

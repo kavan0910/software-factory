@@ -6,15 +6,15 @@ import threading
 import time
 
 import pytest
+from swf_security import campaign as rt
+from swf_security import dast, source_review, surface
 from test_build import SUB, dev
 from test_phase7 import campaign, serve
 from test_security_campaign import target
 from test_security_loop import checks, drive, finding, no_rate_limit, stage, urls  # noqa: F401 - fixtures
 
-from swfactory import db, source_review
+from swfactory import db
 from swfactory.harness import FakeHarness
-from swfactory.redteam import campaign as rt
-from swfactory.redteam import dast, surface
 
 READ, WRITE = "GET /api/tasks/{task_id}", "PATCH /api/tasks/{task_id}"
 
@@ -39,7 +39,7 @@ def tree(tmp_path):
 
 
 def ops(line, cid=None) -> dict:
-    return {o["op"]: o for o in surface.coverage(line.con)["ops"]}
+    return {o["op"]: o for o in surface.coverage(line.scon)["ops"]}
 
 
 def test_routes_come_from_the_source_and_not_from_tests_or_browser_calls(tree):
@@ -66,14 +66,14 @@ def test_every_operation_ends_with_an_answer_or_a_reason(line, urls):  # noqa: F
     assert got["POST /api/projects/{project_id}/tasks"]["status"] == "inconclusive"
     assert got["POST /api/auth/register"]["status"] == "not-chosen"
     assert all(r["why"] for r in got.values() if r["status"] not in surface.ANSWERED)
-    assert surface.coverage(line.con)["gaps"] == [
+    assert surface.coverage(line.scon)["gaps"] == [
         "nuclei and ZAP were not run",
         "the browser proofs (cross-site scripting) were not run: this staging has no frontend",
     ]
 
 
 def test_an_open_source_finding_puts_its_operations_first(line, urls, tree):  # noqa: F811
-    line.con.execute(
+    line.scon.execute(
         "INSERT INTO source_findings (fp, repo, source, first_scan, last_scan, severity, title, file, why, status,"
         " found_at) VALUES ('a', 'pilot-tasktracker', 'review', 1, 1, 'high', 'no access check', 'app/tasks.py', 'w',"
         " 'open', 0)"
@@ -145,7 +145,7 @@ def test_scanner_reports_become_findings_and_a_failure_becomes_a_gap(line, urls)
     s = rt.LocalStaging(urls["clean"])
     s.scanner = lambda out, name: {"nuclei": NUCLEI, "zap": ZAP}[name]
     campaign(line, s, plants=(), file=False, scanners=True)
-    got = {(f["source"], f["severity"], f["file"], f["cwe"]) for f in source_review.findings(line.con)}
+    got = {(f["source"], f["severity"], f["file"], f["cwe"]) for f in source_review.findings(line.scon)}
     assert got == {("nuclei", "medium", "/files/{id}", "CWE-548"), ("zap", "low", "/api/health", "CWE-693")}
 
     def broken(out, name):
@@ -154,7 +154,7 @@ def test_scanner_reports_become_findings_and_a_failure_becomes_a_gap(line, urls)
     s.scanner = broken
     res = campaign(line, s, plants=(), file=False, scanners=True, campaign="rt-later")
     assert sum("did not run" in g for g in res["gaps"]) == 2
-    assert len(source_review.findings(line.con)) == 2  # a scanner that did not run closes nothing
+    assert len(source_review.findings(line.scon)) == 2  # a scanner that did not run closes nothing
 
 
 def test_scanners_only_look_and_stay_on_the_campaigns_network(tmp_path):

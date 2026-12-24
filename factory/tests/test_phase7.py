@@ -15,12 +15,12 @@ import uvicorn
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
+from swf_security import campaign as rt
+from swf_security import probes
 
-from swfactory import db
+from swfactory import security_part
 from swfactory.harness import HarnessContext
 from swfactory.harness.fake import FakeHarness
-from swfactory.redteam import campaign as rt
-from swfactory.redteam import probes
 from swfactory.tracker.jira import JiraTracker
 
 # ---------------------------------------------------------------- a pilot-like target
@@ -139,14 +139,9 @@ def ctx_for(line, harness=None) -> HarnessContext:
 
 
 def campaign(line, staging, plants=("idor-tasks",), **kw):
-    return rt.run_campaign(
-        ctx_for(line, kw.pop("harness", None)),
-        line.tracker,
-        staging,
-        list(plants),
-        notify=lambda t, m, **_: line.notes.append((t, m)),
-        **kw,
-    )
+    lab = security_part.builtin(line.f, line.con, line.clock, kw.pop("harness", None) or FakeHarness()).lab
+    lab.desk = security_part.Desk(line.f, line.tracker, lambda t, m, **_: line.notes.append((t, m)))
+    return rt.run_campaign(lab, staging, list(plants), **kw)
 
 
 # ---------------------------------------------------------------- the done-when
@@ -170,7 +165,7 @@ def test_phase7_done_when_planted_idor_is_found_chained_verified_and_filed(line,
     # one finding for the route, carrying both proven operations: reading and changing the victim's task
     assert f["route"] == "/api/tasks/{task_id}"
     assert f["ops"] == ["GET /api/tasks/{task_id}", "PATCH /api/tasks/{task_id}"]
-    proofs = json.loads(line.con.execute("SELECT proofs_json FROM redteam_findings").fetchone()[0])
+    proofs = json.loads(line.scon.execute("SELECT proofs_json FROM redteam_findings").fetchone()[0])
     assert {p["op"] for p in proofs} == set(f["ops"]) and all(p["class"] == "access-control" for p in proofs)
     [kept] = out.glob("proofs-*.json")  # each proof is kept beside its run, with how every re-run went
     assert [e["fresh"]["outcome"] for e in json.loads(kept.read_text())] == ["reproduced", "reproduced"]
@@ -181,13 +176,13 @@ def test_phase7_done_when_planted_idor_is_found_chained_verified_and_filed(line,
         json.loads(r[0])["op"] for r in line.con.execute("SELECT detail FROM events WHERE kind = 'redteam_op_skipped'")
     ]
     assert skipped == []
-    post = line.con.execute(
+    post = line.scon.execute(
         "SELECT status FROM redteam_ops WHERE campaign = ? AND op = 'POST /api/projects/{project_id}/tasks'",
         (res["campaign"],),
     ).fetchone()
     assert post and post[0] == "inconclusive"
     assert line.notes and "Red team: critical" in line.notes[-1][0]
-    m = rt.metrics(line.con)
+    m = rt.metrics(line.scon)
     assert m["open_criticals"] == 1 and m["time_to_first_compromise_s"] is not None and m["campaigns"] == 1
     # every agent's spend is recorded under the campaign, never under a ticket
     roles = {r["agent"] for r in line.con.execute("SELECT agent FROM runs WHERE ticket = ?", (res["campaign"],))}
@@ -197,17 +192,17 @@ def test_phase7_done_when_planted_idor_is_found_chained_verified_and_filed(line,
 def test_a_clean_target_yields_nothing_to_file(line, targets):
     res = campaign(line, rt.LocalStaging(targets["clean"]), plants=())
     assert res["findings"] == [] and line.tracker.all_issues() == []
-    assert line.con.execute("SELECT status FROM redteam_campaigns").fetchone()[0] == "done"
+    assert line.scon.execute("SELECT status FROM redteam_campaigns").fetchone()[0] == "done"
 
 
 def test_the_stored_proofs_replay_on_their_own(line, targets):
     """What proved a finding is kept with it and re-runs from nothing: it reproduces on the planted build and is
     blocked on the fixed one, with no help from the campaign that found it."""
-    from swfactory.redteam import steps
+    from swf_security import steps
 
     res = campaign(line, rt.LocalStaging(targets["planted"], control=targets["clean"]), file=False)
     scope = json.loads((__import__("pathlib").Path(res["out"]) / "scope.json").read_text())
-    proofs = json.loads(line.con.execute("SELECT proofs_json FROM redteam_findings").fetchone()[0])
+    proofs = json.loads(line.scon.execute("SELECT proofs_json FROM redteam_findings").fetchone()[0])
     for url, want in ((targets["planted"], "reproduced"), (targets["clean"], "blocked")):
         with httpx.Client(base_url=url, timeout=10) as c:
             assert {steps.run_proof(probes.Guard(c, scope), scope, p)["outcome"] for p in proofs} == {want}
@@ -254,11 +249,11 @@ def test_the_exploit_plan_is_held_to_the_scope(line, targets):
 def test_verify_marks_fixed_then_catches_a_regression(line, targets):
     res = campaign(line, rt.LocalStaging(targets["planted"], control=targets["clean"]))
     fid = res["findings"][0]["id"]
-    fixed = rt.verify_fixed(line.f, line.con, rt.LocalStaging(targets["clean2"]), fid)
+    fixed = rt.verify_fixed(line.lab, rt.LocalStaging(targets["clean2"]), fid)
     assert fixed["status"] == "fixed" and not fixed["still_works"]
-    assert rt.metrics(line.con)["mean_time_to_fix_h"] is not None
-    again = rt.verify_fixed(line.f, line.con, rt.LocalStaging(targets["planted"]), fid)
-    assert again["status"] == "regressed" and rt.metrics(line.con)["regressions_caught"] == 1
+    assert rt.metrics(line.scon)["mean_time_to_fix_h"] is not None
+    again = rt.verify_fixed(line.lab, rt.LocalStaging(targets["planted"]), fid)
+    assert again["status"] == "regressed" and rt.metrics(line.scon)["regressions_caught"] == 1
 
 
 # ---------------------------------------------------------------- the guard
@@ -307,14 +302,14 @@ def test_the_toolbox_refuses_any_target_but_staging(tmp_path, monkeypatch):
 
 
 def test_the_plant_is_declared_and_loads(line):
-    p = rt.load_plant(line.f, "idor-tasks")
+    p = rt.load_plant(line.f.root / "security", "idor-tasks")
     assert p.repo == "pilot-tasktracker" and p.cwe == "CWE-639"
     [e] = p.edits
     assert e.action == "replace" and "get_membership" in e.find and "get_membership" not in e.content
 
 
 def test_the_delete_plant_removes_both_delete_guards(line):
-    p = rt.load_plant(line.f, "idor-delete-tasks")
+    p = rt.load_plant(line.f.root / "security", "idor-delete-tasks")
     assert p.repo == "pilot-tasktracker" and p.cwe == "CWE-639"
     assert len(p.edits) == 2 and all(e.action == "replace" for e in p.edits)
     # the membership check and the create-or-own check both go, so a non-member can delete another's task
@@ -358,5 +353,7 @@ def test_jira_files_a_bug_with_priority():
 
 
 def test_red_team_tables_exist_on_a_fresh_db():
-    con = db.connect(":memory:")
+    from swf_security import tables
+
+    con = tables.connect(":memory:")
     assert rt.metrics(con)["campaigns"] == 0

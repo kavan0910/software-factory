@@ -5,10 +5,9 @@ import json
 
 import httpx
 import pytest
+from swf_security import generate, steps
+from swf_security.probes import Guard
 from test_phase7 import make_target, serve
-
-from swfactory.redteam import generate, steps
-from swfactory.redteam.probes import Guard
 
 SCOPE = {
     "allowed_methods": ["GET", "POST", "PATCH"],

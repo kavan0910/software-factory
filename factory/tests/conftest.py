@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from swfactory import alerts, db
+from swfactory import alerts, db, security_part
 from swfactory.config import load_factory
 from swfactory.githost import FakeGitHost
 from swfactory.harness.fake import FakeHarness
@@ -21,13 +21,16 @@ from swfactory.workspace import Workspace
 ROOT = Path(__file__).resolve().parents[1]
 HOUR = 3600.0
 
-# The factory has to work without its knowledge part. With swf-knowledge uninstalled these tests run with
-# `knowledge: off`, and the ones about that part are left out: files that import it, and tests that ask for `knows`.
+# The factory has to work without any one of its parts. With swf-knowledge or swf-security uninstalled these tests run
+# with that part `off`, and the ones about it are left out: files that import it, and tests that ask for `knows` or
+# `secures`.
 KNOWS = importlib.util.find_spec("swf_knowledge") is not None
+SECURES = importlib.util.find_spec("swf_security") is not None
+OFF = {part: "off" for part, here in (("knowledge", KNOWS), ("security", SECURES)) if not here}
 collect_ignore = [
     p.name
     for p in Path(__file__).parent.glob("test_*.py")
-    if not KNOWS and re.search(r"^(from|import) swf_knowledge", p.read_text(), re.M)
+    if any(re.search(rf"^(from|import) swf_{part}", p.read_text(), re.M) for part in OFF)
 ]
 
 
@@ -35,6 +38,12 @@ collect_ignore = [
 def knows():
     if not KNOWS:
         pytest.skip("swf-knowledge is not installed")
+
+
+@pytest.fixture
+def secures():
+    if not SECURES:
+        pytest.skip("swf-security is not installed")
 
 
 @pytest.fixture(autouse=True)
@@ -162,8 +171,7 @@ def factory_root(tmp_path: Path) -> Path:
     origin = make_origin(tmp_path)
     cfg = yaml.safe_load((dst / "factory.yaml").read_text())
     cfg["runner"]["kind"] = "local"
-    if not KNOWS:
-        cfg["subsystems"] = {"knowledge": "off"}
+    cfg["subsystems"] = {**cfg["subsystems"], **OFF}
     cfg["verify"] = {"e2e": False, "perf": False}
     cfg["release"] = {"enabled": False}  # tests that release turn it on with local staging
     cfg["repos"] = {"pilot-tasktracker": {"url": str(origin), "default_branch": "main"}}
@@ -205,6 +213,16 @@ class Line:
     def kcon(self):
         """The knowledge part's own database."""
         return self.orch.knowledge.con
+
+    @property
+    def lab(self):
+        """What the security part works with."""
+        return security_part.builtin(self.f, self.con, self.clock, self.harness).lab
+
+    @property
+    def scon(self):
+        """The security part's own database."""
+        return self.lab.con
 
     def ticket(
         self,

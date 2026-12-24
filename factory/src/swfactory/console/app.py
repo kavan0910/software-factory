@@ -24,12 +24,11 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
-from .. import alerts, bench, benchviz, changes, credentials, db, projects, retry, security_view, source_review
+from .. import alerts, bench, benchviz, changes, credentials, db, projects, retry
 from .. import metrics as M
 from ..config import Factory, load_factory
-from ..harness import AgentOutputInvalid, DailyBudgetExceeded, HarnessContext, RealCallsDisabled, make_harness
 from ..hooks import runs as hook_runs
 from ..missions import view as mission_view
 from ..service import Operator
@@ -143,20 +142,6 @@ class ByoBody(BaseModel):
     key: str | None = None  # only ever received: no endpoint returns it, and nothing logs a request body
 
 
-class ReasonBody(BaseModel):
-    reason: str
-
-
-class ChatTurn(BaseModel):
-    who: Literal["you", "assistant"]
-    text: str = Field(max_length=2000)
-
-
-class AskBody(BaseModel):
-    question: str = Field(max_length=1000)
-    history: list[ChatTurn] = Field(default=[], max_length=20)
-
-
 class AnswerBody(BaseModel):
     text: str
 
@@ -214,7 +199,7 @@ def create_app(
 
     # Added before guard_writes, so that one is outermost: a cross-origin or token-less write is refused (403) before
     # anyone is asked to sign in.
-    parts = {"knowledge": f.spec.subsystems.knowledge == "builtin"}  # another part has its own pages, and none has none
+    parts = {part: name == "builtin" for part, name in f.spec.subsystems}  # another part has its own pages
     # accounts, roles and the gate every /api call passes
     auth_routes.install(app, con, public_url=public_url, parts=parts)
     register_integrations(app, con=con, f=f, wake=ops.wake)  # Jira, Sentry, git host, Slack (see auth.py)
@@ -856,68 +841,10 @@ def create_app(
     def guardrails_preview(body: QueryBody):
         return act(ops.guard_preview, body.text)
 
-    def finding_repo(request: Request, kind: str, fid: int) -> str:
-        """The finding's repo, when the person may act there. One in another project does not exist for them."""
-        repo = security_view.repo_of(con, kind, fid)
-        read, act_on = (projects.repos_for(con, request.state.access, need) for need in ("viewer", "operator"))
-        if repo is None or (read is not None and repo not in read):
-            raise HTTPException(404, f"no finding {fid}")
-        if act_on is not None and repo not in act_on:
-            raise HTTPException(403, "your role in this project cannot do that")
-        return repo
+    if parts["security"]:
+        from .security_routes import register as register_security
 
-    @app.get("/api/security")
-    def security(request: Request):
-        access = request.state.access
-        read, act_on = (projects.repos_for(con, access, need) for need in ("viewer", "operator"))
-        v = security_view.view(f, con, time.time(), read, seen(request))
-        return {**v, "can_act": sorted(f.spec.repos if act_on is None else act_on)}
-
-    @app.post("/api/security/scan")
-    def security_scan(request: Request):
-        repos = projects.repos_for(con, request.state.access, "operator")
-        if repos is not None and not repos:
-            raise HTTPException(403, "your role cannot start a scan")
-        started = security_view.request_scan(con, by=who(request), repos=repos)
-        ops.wake()
-        return {"ok": True, "already_asked": not started}
-
-    @app.get("/api/security/proof/{fid}")
-    def security_proof(fid: int, request: Request):
-        finding_repo(request, "attack", fid)
-        return security_view.proof(f, con, fid, by=who(request), now=time.time())
-
-    @app.post("/api/security/ask")
-    def security_ask(body: AskBody, request: Request):
-        if len(body.question.strip()) < 3:
-            raise HTTPException(400, "ask a question first")
-        repos = projects.repos_for(con, request.state.access, "operator")  # an answer costs a model call
-        if repos is not None and not repos:
-            raise HTTPException(403, "your role cannot ask")
-        ctx = HarnessContext(f, con, make_harness(f))
-        try:
-            return security_view.ask(ctx, body.question, [m.model_dump() for m in body.history], repos, seen(request))
-        except (RealCallsDisabled, DailyBudgetExceeded, AgentOutputInvalid) as e:
-            raise HTTPException(409, str(e)) from None
-
-    @app.post("/api/security/source/{fid}/dismiss")
-    def security_dismiss(fid: int, body: ReasonBody, request: Request):
-        finding_repo(request, "source", fid)
-        try:
-            source_review.dismiss(con, fid, body.reason, by=who(request))
-        except ValueError as e:
-            raise HTTPException(400, str(e)) from None
-        return {"ok": True}
-
-    @app.post("/api/security/source/{fid}/file")
-    def security_file(fid: int, request: Request):
-        finding_repo(request, "source", fid)
-        try:
-            key = source_review.file_ticket(f, con, ops.tracker, fid, request.state.access)
-        except ValueError as e:
-            raise HTTPException(400, str(e)) from None
-        ops.wake()
-        return {"ok": True, "ticket": key}
+        register_security(app, con=con, ops=ops, who=who, seen=seen)  # flaws, for those who may see them
 
     @app.get("/api/log")
     def log():

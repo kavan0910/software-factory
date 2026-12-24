@@ -16,7 +16,7 @@ from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 
-from . import brevity, security_view
+from . import brevity, security_part
 from .config import load_factory
 from .service import Operator
 
@@ -148,13 +148,25 @@ def build_server(root: str | Path = ".") -> MCPServer:
     def security() -> str:
         """Security: each repo's last source scan (with what it did not cover), open flaws, and the scoreboard. Read
         only: dismissing a flaw or making it a ticket is a person's decision, in the console or the CLI."""
-        v = security_view.view(ops.f, ops.con, time.time())
+        try:
+            p = security_part.builtin(ops.f, ops.con)
+        except security_part.SecurityOff as e:
+            return out({"ok": False, "error": str(e)})
+        from swf_security import view
+
+        v = view.view(p.lab, time.time())
         return out({k: v[k] for k in ("scanning", "repos", "attacks", "source", "scoreboard")})
 
     @server.tool()
     def scan_security() -> str:
         """Ask the runner to scan every repo with gitleaks, semgrep and trivy. No model is called."""
-        started = security_view.request_scan(ops.con, by="mcp")
+        try:
+            p = security_part.builtin(ops.f, ops.con)
+        except security_part.SecurityOff as e:
+            return out({"ok": False, "error": str(e)})
+        from swf_security import view
+
+        started = view.request_scan(p.lab, by="mcp")
         return out({"ok": True, "already_asked": not started})
 
     @server.tool()

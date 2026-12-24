@@ -12,9 +12,9 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, runtime_checkable
 
-from .models import Change, Check, Plan
+from .models import Change, Check, Finding, Plan
 
 
 @dataclass(frozen=True)
@@ -106,3 +106,72 @@ class Knowledge(Protocol):
 
     def tick(self) -> None:
         """Called every few seconds, for upkeep. Keep it short; whatever fails is for this part to record."""
+
+
+# ------------------------------------------------------------------------------------------------ security
+
+
+@dataclass
+class Attacked:
+    """What the attacks on a change showed. `evidence` goes back to whoever wrote the change: which operation, and what
+    it lets through, never how. `summary` is counts only, since a pull request may be public."""
+
+    evidence: list[dict] = field(default_factory=list)  # {"check", "output_tail"}: each one sends the change back
+    summary: dict = field(default_factory=dict)  # empty: there was nothing to attack
+    unsure: bool = False  # a known flaw could not be checked: a person decides, never a guess
+
+
+@runtime_checkable
+class Security(Protocol):
+    """Finds flaws and shows them: attacks on a throwaway copy, scanners, and a review of the source.
+
+    `repo` is always the name of one. Findings are private: nothing here may put one where others can read it."""
+
+    def check(self, ticket: str, repo: str, tree: Path, out: Path, changed: list[str]) -> Attacked:
+        """Attack a change that is not merged yet. `tree` is the change, `out` a private folder for what is kept."""
+
+    def close(self, ticket: str, repo: str) -> str:
+        """After the merge: is the flaw this ticket was filed for gone from main? `none`: it was not filed for one.
+        `fixed`, `reproduced` (it still works), or `unsure` (it could not be tried: ask again later)."""
+
+    def merged(self, ticket: str, repo: str, files: list[str], routes: int) -> None:
+        """A change was merged that touched these files and could reach this many routes."""
+
+    def goal(self, repo: str, severity: str) -> dict:
+        """How many flaws are open at this severity or over: {value, evidence: [{signal, title, detail}]}."""
+
+    def filed(self, signal: str, ticket: str) -> None:
+        """A ticket was made for one of `goal`'s signals."""
+
+    def findings(self, repos: list[str]) -> list[Finding]:
+        """What is known about these repos. A drill's planted flaws are not findings."""
+
+    def tick(self) -> None:
+        """Called every few seconds, for upkeep. Keep it short: a scan runs in a process of its own."""
+
+
+class NoAnswer(RuntimeError):
+    """The model answered with something that can't be used, or refused."""
+
+
+class NoBudget(RuntimeError):
+    """The money for today, or for this, is spent."""
+
+
+@dataclass
+class Answer:
+    out: Any  # one of swf_records.replies, checked
+    cost_usd: float = 0
+    scripted: bool = False  # not a real model
+
+
+class Model(Protocol):
+    """How a part asks a model. Whoever hands it in owns the prompts, the keys, the budget and the record of calls."""
+
+    parallel: bool  # may be called from several threads at once
+
+    def ask(self, key: str, role: str, inputs: dict) -> Answer:
+        """`key` groups the calls of one piece of work. Raises NoAnswer or NoBudget."""
+
+    def spent(self, keys: list[str], real: bool = False) -> float:
+        """What these pieces of work cost so far, their sub-keys (`KEY-...`) too. `real`: leave scripted ones out."""

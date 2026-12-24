@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .. import source_review
+from . import source_review
 
 NUCLEI = "projectdiscovery/nuclei:v3.4.10"
 ZAP = "ghcr.io/zaproxy/zaproxy:2.16.1"

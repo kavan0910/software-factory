@@ -4,15 +4,15 @@ import json
 
 import pytest
 from fastapi.testclient import TestClient
+from swf_security import campaign as rt
+from swf_security import view as security_view
 from test_phase7 import campaign
 from test_security_loop import no_rate_limit, urls  # noqa: F401 - fixtures
 
-from swfactory import db, security_view
+from swfactory import db, security_part
 from swfactory.config import load_factory
 from swfactory.console.app import create_app
-from swfactory.harness import HarnessContext
 from swfactory.harness.fake import FakeHarness
-from swfactory.redteam import campaign as rt
 
 H = {"X-Factory": "1"}
 
@@ -28,7 +28,7 @@ def api(factory_root):
 
 def test_a_proof_shows_both_sides_hides_credentials_and_records_who_looked(line, urls):  # noqa: F811
     [f] = campaign(line, rt.LocalStaging(urls["open"]), plants=(), file=False)["findings"]
-    got = security_view.proof(line.f, line.con, f["id"], "ann@example.com", line.clock())
+    got = security_view.proof(line.lab, f["id"], "ann@example.com", line.clock())
     assert [r["op"] for r in got["runs"]] == f["ops"] and got["missing"] == []
     for r in got["runs"]:
         assert r["outcome"] == "reproduced" and r["attack"] and r["control"]
@@ -47,14 +47,14 @@ def test_a_token_in_an_answer_that_was_cut_short_is_hidden_too():
 def test_a_proof_is_read_only_from_the_run_folder(line, urls, tmp_path):  # noqa: F811
     [f] = campaign(line, rt.LocalStaging(urls["open"]), plants=(), file=False)["findings"]
     (tmp_path / "elsewhere").mkdir()
-    line.con.execute("UPDATE redteam_findings SET chain_dir = ?", (str(tmp_path / "elsewhere"),))
-    got = security_view.proof(line.f, line.con, f["id"], "me", line.clock())
+    line.scon.execute("UPDATE redteam_findings SET chain_dir = ?", (str(tmp_path / "elsewhere"),))
+    got = security_view.proof(line.lab, f["id"], "me", line.clock())
     assert got["runs"] == [] and got["missing"] == f["ops"]  # says what it no longer has
 
 
 def test_the_view_has_the_map_and_still_no_proof(line, urls):  # noqa: F811
     campaign(line, rt.LocalStaging(urls["open"]), plants=(), file=False)
-    v = security_view.view(line.f, line.con, line.clock())
+    v = security_view.view(line.lab, line.clock())
     assert v["coverage"]["answered"] >= 3 and v["coverage"]["status"] == "done"
     assert "body_contains" not in json.dumps(v) and "rt-pass-" not in json.dumps(v)
 
@@ -62,13 +62,13 @@ def test_the_view_has_the_map_and_still_no_proof(line, urls):  # noqa: F811
 def test_the_assistant_gets_findings_but_never_a_proof_and_starts_nothing(line, urls):  # noqa: F811
     campaign(line, rt.LocalStaging(urls["open"]), plants=(), file=False)
     model = FakeHarness({("security-assistant", "security-chat"): [{"answer": "Fix #1 first.", "suggest_scan": True}]})
-    ctx = HarnessContext(line.f, line.con, model, line.clock)
-    out = security_view.ask(ctx, "What first?", [{"who": "you", "text": "hello"}] * 9)
+    lab = security_part.builtin(line.f, line.con, line.clock, model).lab
+    out = security_view.ask(lab, "What first?", [{"who": "you", "text": "hello"}] * 9)
     assert out["answer"] == "Fix #1 first." and out["suggest_scan"]
     sent = model.calls[0].inputs
     assert sent["known"]["proven_flaws"] and len(sent["earlier"]) == 6
     assert not any(w in json.dumps(sent) for w in ("body_contains", "rt-pass-", "proofs_json", "chain_dir"))
-    assert db.get_control(line.con, security_view.WANTED, "") == ""  # suggesting a scan does not start one
+    assert db.get_control(line.scon, security_view.WANTED, "") == ""  # suggesting a scan does not start one
 
 
 def test_ask_and_proof_over_http(api):

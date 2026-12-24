@@ -1849,6 +1849,29 @@ requires-dist = [
 ]
 
 [[package]]
+name = "swf-security"
+version = "0.1.0"
+source = { editable = "../packages/security" }
+dependencies = [
+    { name = "httpx" },
+    { name = "pydantic" },
+    { name = "pyyaml" },
+    { name = "swf-base" },
+    { name = "swf-records" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.29.0" },
+    { name = "playwright", marker = "extra == 'browser'", specifier = ">=1.66.0" },
+    { name = "pydantic", specifier = ">=2.14.4" },
+    { name = "pyyaml", specifier = ">=6.0.4" },
+    { name = "swf-base", editable = "../packages/base" },
+    { name = "swf-records", editable = "../packages/records" },
+]
+provides-extras = ["browser"]
+
+[[package]]
 name = "swfactory"
 version = "0.1.0"
 source = { editable = "." }
@@ -1863,6 +1886,7 @@ dependencies = [
     { name = "swf-base" },
     { name = "swf-knowledge" },
     { name = "swf-records" },
+    { name = "swf-security" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -1894,6 +1918,7 @@ requires-dist = [
     { name = "swf-base", extras = ["semantic"], marker = "extra == 'semantic'", editable = "../packages/base" },
     { name = "swf-knowledge", editable = "../packages/knowledge" },
     { name = "swf-records", editable = "../packages/records" },
+    { name = "swf-security", editable = "../packages/security" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.56.0" },
 ]
 provides-extras = ["browser", "semantic"]

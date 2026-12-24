@@ -40,7 +40,7 @@ from . import (
     records,
     retry,
     scoring,
-    security_view,
+    security_part,
     trust,
 )
 from . import artifacts as A
@@ -206,7 +206,8 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         self.bp = factory.blueprint
         self.pol = factory.blueprint.policies
         projects.seed_default(con, factory.spec)
-        self.knowledge  # noqa: B018 - a part that can't be loaded stops the factory here, not in the middle of a ticket
+        # A part that can't be loaded stops the factory here, not in the middle of a ticket.
+        _ = self.knowledge, self.security
         self.lessons = Lessons(con, factory.spec.lessons)
         # Builds another Orchestrator (own DB connection and tracker) for a worker thread; set by the CLI for a
         # file-backed runner. Without it the line stays serial whatever `concurrency` says.
@@ -217,6 +218,11 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
     def knowledge(self):
         """The knowledge part, up to date with the projects; None when it is off (knowledge_part.py)."""
         return knowledge_part.part(self.f, self.con, self.clock)
+
+    @property
+    def security(self):
+        """The security part; None when it is off (security_part.py)."""
+        return security_part.part(self.f, self.con, self.clock, self.ctx.harness)
 
     # ------------------------------------------------------------------ loop
 
@@ -294,7 +300,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         try:
             self.charters_tick()  # standing goals on their heartbeat; the tickets they file are picked up next intake
             self.recipes_tick()  # chores on their schedule (the chore lane)
-            security_view.tick(self)  # source scans, each in its own process
+            self.security_tick()  # source scans, each in its own process
             knowledge_line.tick(self)  # wiki pages in their own process, and the system map when a branch moved
         except DailyBudgetExceeded:  # the line is now paused (COST-1); stop this tick here
             return {"new": new, "advanced": 0, "paused": "daily budget"}
