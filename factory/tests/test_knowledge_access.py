@@ -13,14 +13,15 @@ import pytest
 import yaml
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from swf_knowledge import decisions as D
+from swf_knowledge import documents
+from swf_knowledge import system_map as SM
+from swf_knowledge.detect import Facts
+from swf_knowledge.paths import Call, Route
 from test_projects import H, world  # noqa: F401 - a fixture: accounts and roles in two projects
 
-from swfactory import cli, db, projects, rag
+from swfactory import cli, db, knowledge_part, projects
 from swfactory.config import RagSpec, load_factory
-from swfactory.knowledge import decisions as D
-from swfactory.knowledge import system_map as SM
-from swfactory.knowledge.detect import Facts
-from swfactory.knowledge.paths import Call, Route
 
 NEW = {
     "title": "Reads skip the store", "context": "Handlers query the table themselves.", "temporary": True,
@@ -43,7 +44,8 @@ def test_the_console_keeps_to_the_project_and_its_roles(world):  # noqa: F811
     con.execute("DELETE FROM project_repos")
     for p, r in (("alpha", "api"), ("alpha", "web"), ("beta", "api"), ("beta", "zebra")):
         con.execute("INSERT INTO project_repos (project, repo, position) VALUES (?, ?, 0)", (p, r))
-    fill(con)
+    kcon = knowledge_part.builtin(load_factory(world["root"]), con).con
+    fill(kcon)
     alice, bob, carol = world["alice"], world["bob"], world["carol"]  # operator, viewer elsewhere, manager
     seen = alice.get("/api/projects/alpha/system")
     assert {c["repo"] for c in seen.json()["components"]} == {"api", "web"}
@@ -67,7 +69,7 @@ def test_the_console_keeps_to_the_project_and_its_roles(world):  # noqa: F811
     bad = alice.post(url, json={**NEW, "repo": "zebra"}, headers=H)
     assert bad.status_code == 400
     assert alice.post("/api/projects/alpha/system/refresh", headers=H).json() == {"asked": True}
-    assert set(db.get_control(con, SM.WANTED).split(",")) == {"api", "web"}
+    assert set(db.get_control(kcon, SM.WANTED).split(",")) == {"api", "web"}
 
 
 # ------------------------------------------------------------------------------------------------ the command line
@@ -140,10 +142,11 @@ def test_the_mcp_server_keeps_to_its_project_and_can_only_propose(bare):
     known = {"api", "web", "zebra"}
     projects.create_project(con, "Alpha", "AAA", repos=["api", "web"], known_repos=known)
     projects.create_project(con, "Beta", "BBB", repos=["api", "zebra"], known_repos=known)
+    con = knowledge_part.builtin(cli._settings_only(bare), con).con
     fill(con)
     other = D.propose(con, "beta", title="Zebra plan", context="A zebra decision", by="x", now=time.time())
     D.activate(con, "beta", other["id"], "x", time.time())
-    store = rag.Store(con, rag.make_embedder("hash"), RagSpec())
+    store = documents.Store(con, documents.make_embedder("hash"), RagSpec())
     store.add("refunds.md", b"# Refunds\n\nA refund is paid back within five days.", project="alpha")
     store.add("zebra.md", b"# Refunds\n\nA zebra refund takes ninety days.", project="beta")
     store.add("house.md", b"# Refunds\n\nEvery refund needs a receipt.", project="beta", shared=True)
@@ -162,7 +165,7 @@ def test_the_mcp_server_keeps_to_its_project_and_can_only_propose(bare):
 
 def test_the_mcp_server_needs_none_of_the_line():
     code = (
-        "import sys, swfactory.knowledge.mcp\n"
+        "import sys, swf_knowledge.mcp\n"
         "bad = [m for m in sys.modules if m.startswith(('swfactory.orchestrator', 'swfactory.tracker',"
         " 'swfactory.build', 'swfactory.runner'))]\n"
         "sys.exit(str(bad) if bad else 0)"

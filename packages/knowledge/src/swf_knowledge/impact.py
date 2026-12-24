@@ -5,10 +5,10 @@ Two checks, both against the commit the ticket's branch started from (so what ot
 * Routes. The routes the branch serves are compared with those it started with. A route that is gone, or now asks for
   more or answers with less, is a finding when a call the system map knows of reaches it. The repo's own calls are read
   from the branch, since a page may be changed together with the API it uses.
-* Contract. A caller may have a `contract` command in its profile. It runs in the caller's own sandbox, at one fixed
-  commit of the caller, against this repo as it was and then as the ticket leaves it. Only "passed before, fails now"
+* Contract. A caller may have a check of its own against this repo. Whoever asks runs it (`Contract`), at one fixed
+  commit of the caller, against this repo as it was and then as the change leaves it. Only "passed before, fails now"
   is a finding: a caller's own tests usually mock the API and prove nothing here, and one that already failed is not
-  this ticket's doing.
+  this change's doing.
 
 A break the approved plan declares goes ahead: a person read it, with its callers named. A caller outside the ticket's
 project is never named, and only a person can weigh it. What could not be read is "not checked", never "no callers".
@@ -18,24 +18,21 @@ The pull request may be public and its repo in several projects, so the line for
 
 from __future__ import annotations
 
-import os
-import re
-import shutil
+import sqlite3
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import db
-from .. import verify as V
-from ..extras import Check
-from ..profile import parse_profile
-from . import detect, source
+from swf_base.source import Source, git
+from swf_records import Change as ChangeRecord
+from swf_records import Check
+from swf_records.parts import Agreed, Checkout, Contract, Verdict
+
+from . import detect
 from .paths import ANY, Route, shape
-from .system_map import OUTSIDE, Key, Repo, Scope, Use, about, stores_of
+from .system_map import OUTSIDE, Key, Repo, Scope, Use, about
 
 NAME = "known callers"
-PROVIDER = ".factory-provider"  # inside the caller's checkout: a sandbox sees one folder
-MAX_CONTRACTS = 4
 
 
 @dataclass
@@ -85,13 +82,13 @@ def _names(uses: list[Use], scope: Scope) -> list[str]:
     return names + (["a caller " + OUTSIDE] if any(u.caller not in scope.names for u in uses) else [])
 
 
-def declared_breaks(line, t, plan) -> tuple[list[str], dict[str, list[str]]]:
+def declared_breaks(con: sqlite3.Connection, project: str | None, plan) -> tuple[list[str], dict[str, list[str]]]:
     """(what the person approving must be told, {route: the callers they were told of})."""
     if not plan.breaks:
         return [], {}
-    scope = Scope(line.con, t.project, t.repo)
-    uses = scope.map.uses_of(t.repo)
-    here = scope.map.repos.get(t.repo)
+    scope = Scope(con, project, plan.repo)
+    uses = scope.map.uses_of(plan.repo)
+    here = scope.map.repos.get(plan.repo)
     out, told = [], {}
     for (method, path), b in breaks_of(plan):
         keys = [k for k in (here.routes if here else {}) if k[1] == path and (k[0] == method or ANY in (method, k[0]))]
@@ -110,22 +107,27 @@ def declared_breaks(line, t, plan) -> tuple[list[str], dict[str, list[str]]]:
     return out, told
 
 
-def check(line, t, ctx) -> Check | None:
-    con, base = line.con, line.ticket(t.key).flags["profile_base"]
-    if not line.f.spec.system_map.enabled:
-        return None
-    source.git(ctx.path, "add", "-A")
-    tree = source.git(ctx.path, "write-tree").decode().strip()  # the change is not committed yet
-    old, new = detect.scan(source.Source(ctx.path, base)), detect.scan(source.Source(ctx.path, tree))
-    scope = Scope(con, t.project, t.repo)
-    routes, others = served(old), [n for n in scope.names if n != t.repo]
-    needed = any(n in scope.map.repos and scope.map.depends(n, t.repo) for n in others)  # a library has no routes
+def check(
+    con: sqlite3.Connection,
+    change: ChangeRecord,
+    project: str | None,
+    at: Checkout,
+    agreed: Agreed,
+    contract: Contract,
+    stores: Path,
+) -> Verdict | None:
+    git(at.path, "add", "-A")
+    tree = git(at.path, "write-tree").decode().strip()  # the change is not committed yet
+    old, new = detect.scan(Source(at.path, at.base)), detect.scan(Source(at.path, tree))
+    scope = Scope(con, project, change.repo)
+    routes, others = served(old), [n for n in scope.names if n != change.repo]
+    needed = any(n in scope.map.repos and scope.map.depends(n, change.repo) for n in others)  # a library has no routes
     if not routes and not needed and not (others and (old.gaps or old.declared.get("serves"))):
         return None  # it serves nobody
-    me = Repo(t.repo, base, "", None, about(old), routes, new.calls, set())
-    scope.map.repos[t.repo] = me
-    uses = scope.map.uses_of(t.repo)
-    told = line.ticket(t.key).flags.get("plan_breaks") or {}
+    me = Repo(change.repo, at.base, "", None, about(old), routes, new.calls, set())
+    scope.map.repos[change.repo] = me
+    uses = scope.map.uses_of(change.repo)
+    told = agreed.breaks
 
     evidence, holds, broken, excused = [], [], [], []
     for key, c in compare(old, new).items():
@@ -150,7 +152,7 @@ def check(line, t, ctx) -> Check | None:
             continue
         broken.append(op)
         if inside:
-            by = lambda u: "this repo" if u.caller == t.repo else u.caller  # noqa: E731
+            by = lambda u: "this repo" if u.caller == change.repo else u.caller  # noqa: E731
             places = [f"{by(u)} ({u.call.file}:{u.call.line})" for u in inside]
             evidence.append(
                 {
@@ -164,7 +166,7 @@ def check(line, t, ctx) -> Check | None:
             holds.append(f"{op} {c.what}, and a caller {OUTSIDE} uses it. Go on only if its people know.")
 
     gaps = _gaps(scope, old, new, others)
-    ran = [] if evidence else _contracts(line, t, ctx, scope, uses, base, tree)
+    ran = [] if evidence else _contracts(change, scope, uses, tree, contract, stores)
     for r in ran:
         if r["result"] != "fail":
             continue
@@ -187,7 +189,7 @@ def check(line, t, ctx) -> Check | None:
     said = _line(uses, broken, excused, holds, gaps, new, ran, elsewhere)
     failed = evidence or any(r["result"] == "fail" for r in ran)
     unsure = gaps or any(r["result"] == "not run" for r in ran)
-    status = "fail" if failed else "advice" if holds else "not checked" if unsure else "pass"
+    status = "fail" if failed else "warn" if holds else "unavailable" if unsure else "pass"
     data = {
         "routes": len(routes),
         "callers": _names(uses, scope),
@@ -196,7 +198,7 @@ def check(line, t, ctx) -> Check | None:
         "contracts": [{k: r[k] for k in ("caller", "result")} for r in ran],
         "not_known": gaps,
     }
-    return Check(NAME, status, said, evidence, " ".join(dict.fromkeys(holds)), data)
+    return Verdict(Check(name=NAME, status=status, detail=said), evidence, " ".join(dict.fromkeys(holds)), data)
 
 
 def _gaps(scope: Scope, old: detect.Facts, new: detect.Facts, others: list[str]) -> list[str]:
@@ -242,68 +244,15 @@ def _line(uses, broken, excused, holds, gaps, new, ran, elsewhere) -> str:
 # ------------------------------------------------------------------------------------------------ contract checks
 
 
-def _contracts(line, t, ctx, scope: Scope, uses: list[Use], base: str, tree: str) -> list[dict]:
-    """Run the `contract` command of every caller in this project that has one."""
-    callers = [n for n in scope.names if n != t.repo and n in scope.map.repos and scope.map.repos[n].sha]
-    callers = [n for n in callers if any(u.caller == n for u in uses) or scope.map.depends(n, t.repo)]
+def _contracts(change, scope: Scope, uses: list[Use], tree: str, contract: Contract, stores: Path) -> list[dict]:
+    """The contract check of every caller in this project, for whoever asked to run."""
+    callers = [n for n in scope.names if n != change.repo and n in scope.map.repos and scope.map.repos[n].sha]
+    callers = [n for n in callers if any(u.caller == n for u in uses) or scope.map.depends(n, change.repo)]
     out = []
-    for name in callers:
-        spec, sha = line.f.spec.repos.get(name), scope.map.repos[name].sha
-        if spec is None or not ctx.changed:
-            continue
-        try:
-            text = source.Source(stores_of(line.f) / name, sha).read([spec.profile]).get(spec.profile, "")
-            profile = parse_profile(text, sandbox=line.f.spec.runner.kind == "docker") if text else None
-        except Exception:  # noqa: BLE001 - its own profile check says what is wrong with it
-            out.append({"caller": name, "result": "not run"})
-            continue
-        if profile is None or not profile.commands.contract:
-            out.append({"caller": name, "result": "no command"})
-            continue
-        if sum("cmd" in r for r in out) >= MAX_CONTRACTS:
-            out.append({"caller": name, "result": "not run"})
-            continue
-        try:
-            got = _contract(line, t, ctx.path, name, spec, sha, profile, base, tree)
-        except Exception as e:  # noqa: BLE001 - docker, network, a broken checkout: said as "could not run"
-            got = {"result": "not run", "tail": f"{type(e).__name__}: {e}"[:1000]}
-        out.append({"caller": name, "cmd": profile.commands.contract, **got})
-        tail = got.get("tail", "")[-500:]
-        db.event(line.con, t.key, "contract_check", line.clock(), caller=name, result=got["result"], output=tail)
+    for name in callers if change.files else []:
+        sha = scope.map.repos[name].sha
+        read = lambda path, name=name, sha=sha: Source(stores / name, sha).read([path]).get(path, "")  # noqa: E731
+        got = contract(name, sha, read, tree)
+        if got:  # nothing: the caller is not one whoever asked works on
+            out.append({"caller": name, **got})
     return out
-
-
-def _contract(line, t, provider: Path, name: str, spec, sha: str, profile, base: str, tree: str) -> dict:
-    timeout = line.f.spec.runner.timeout_s
-    key = f"{t.key}-contract-{re.sub(r'[^A-Za-z0-9-]+', '-', name)[:40]}"
-    line.workspace.remove(key, spec.url)  # left by a run that was cut short
-    line.workspace.fetched_clone(spec.url, spec.default_branch)
-    where = line.workspace.detached(spec.url, sha, key)
-    try:
-        if os.path.lexists(where / PROVIDER):  # never write through something the caller's repo put there
-            return {"result": "not run", "tail": f"the repo has a {PROVIDER} of its own"}
-        # Both are written before anything runs, so nothing that runs can choose where the host writes.
-        source.export(provider, base, where / PROVIDER / "main")
-        source.export(provider, tree, where / PROVIDER / "branch")
-        line.runner.prepare(key, where)
-        for step in V.install(line.runner, key, profile, timeout):
-            if not step.result.ok:
-                return {"result": "not run", "tail": f"install failed: {step.result.tail(20)}"}
-
-        def run(side: str):
-            alive = getattr(line, "alive", None)
-            if alive:
-                alive()
-            here = f'export FACTORY_PROVIDER_DIR="$PWD/{PROVIDER}/{side}"; '
-            return line.runner.run(key, here + profile.commands.contract, timeout)
-
-        before = run("main")
-        if not before.ok:
-            return {"result": "broken before", "tail": before.tail(20)}
-        after = run("branch")
-        return {"result": "pass" if after.ok else "fail", "tail": after.tail(60)}
-    finally:
-        line.runner.release(key)
-        line.workspace.remove(key, spec.url)
-        if where.exists():
-            shutil.rmtree(where, ignore_errors=True)

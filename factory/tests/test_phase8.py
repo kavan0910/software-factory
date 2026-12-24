@@ -255,7 +255,7 @@ def test_hook_config_is_validated(factory_root):
     assert any("tool 'bash'" in p for p in problems)
 
 
-def test_the_shipped_definition_declares_both_hooks():
+def test_the_shipped_definition_declares_both_hooks(knows):
     f = load_factory(Path(__file__).resolve().parents[1])
     assert [h.name for h in f.spec.hooks] == ["no-secrets"]
     assert [h.name for h in f.spec.repos["pilot-tasktracker"].hooks] == ["migration-needs-tpm-note"]

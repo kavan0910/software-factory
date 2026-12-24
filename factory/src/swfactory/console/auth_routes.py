@@ -59,7 +59,8 @@ class InviteBody(BaseModel):
     minutes: int = 15
 
 
-def install(app: FastAPI, con, *, public_url: str | None) -> None:
+def install(app: FastAPI, con, *, public_url: str | None, parts: dict[str, bool]) -> None:
+    """`parts` says which subsystems have pages here, so that the menu leaves the others out."""
     auth.ensure(con)
     https = bool(public_url and public_url.startswith("https://"))
     login_limit, code_limit = auth.Limiter(8, 15 * 60), auth.Limiter(10, 15 * 60)
@@ -89,6 +90,7 @@ def install(app: FastAPI, con, *, public_url: str | None) -> None:
             "setup_needed": n == 0,
             "setup_token_needed": bool(setup_token) and n == 0,
             "user": user,
+            "parts": parts,
             "can": can_do_for(user, access),
             "projects": [
                 {"id": p["id"], "name": p["name"], "role": access.role(p["id"])}

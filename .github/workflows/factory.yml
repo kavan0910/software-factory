@@ -24,7 +24,7 @@ jobs:
   packages:
     runs-on: ubuntu-latest
     strategy:
-      matrix: { package: [base, records] }
+      matrix: { package: [base, records, knowledge] }
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -32,6 +32,20 @@ jobs:
       - run: uv pip install --python /tmp/alone "./packages/${{ matrix.package }}" pytest
       - run: "! /tmp/alone/bin/python -c 'import swfactory'"
       - run: /tmp/alone/bin/python -m pytest -q "packages/${{ matrix.package }}/tests"
+
+  # The factory with the knowledge package not there at all, which is more than `knowledge: off`.
+  without-knowledge:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: factory
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
+      - run: uv pip uninstall swf-knowledge
+      - run: "! .venv/bin/python -c 'import swf_knowledge'"
+      - run: .venv/bin/python -m pytest -q
 
   console:
     runs-on: ubuntu-latest

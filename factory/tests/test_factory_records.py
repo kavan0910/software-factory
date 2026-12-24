@@ -8,8 +8,6 @@ from test_build import SUB, dev, drive_to_implement
 from test_phase10 import GOOD_DIV, div_change, lines, merge, release_line, release_root, to_review  # noqa: F401
 
 from swfactory import records
-from swfactory.knowledge import decisions, detect
-from swfactory.knowledge.detect import Facts
 
 
 def kept(line, key):
@@ -124,21 +122,26 @@ def test_findings_keep_what_proved_them_apart_and_leave_drills_out(line):
     assert records.findings(con, ["other"]) == [] == records.findings(con, [])
 
 
-def test_a_decision_survives_the_trip(line):
+def test_a_decision_survives_the_trip(knows, line):
+    from swf_knowledge import decisions, export
+
     line.tick()
     pid = line.con.execute("SELECT id FROM projects").fetchone()["id"]
     made = decisions.propose(
-        line.con, pid, title="Poll for now", context="The page asks every five seconds.", by="ann", now=1.0,
+        line.kcon, pid, title="Poll for now", context="The page asks every five seconds.", by="ann", now=1.0,
         temporary=True, target="Push over a socket", review_when="a second page needs it", paths=["src/**"],
     )  # fmt: skip
-    decisions.activate(line.con, pid, made["id"], "bob", 2.0)
-    [d] = records.decisions(line.con, pid, 3.0)
+    decisions.activate(line.kcon, pid, made["id"], "bob", 2.0)
+    [d] = export.decisions(line.kcon, pid, 3.0)
     assert (d.status, d.temporary, d.target, d.paths) == ("active", True, "Push over a socket", ["src/**"])
     assert (d.proposed_by, d.decided_by, d.review_by) == ("ann", "bob", "")
 
 
-def test_a_repo_may_describe_itself_with_a_component_record():
+def test_a_repo_may_describe_itself_with_a_component_record(knows):
     """What another tool writes, such as the one that sets the infrastructure up."""
+    from swf_knowledge import detect
+    from swf_knowledge.detect import Facts
+
     f = Facts()
     said = "schema: factory.component/1\nname: billing\nkind: service\nhosts: [b.example]\ncommit: abc\nregion: eu\n"
     d = detect._declared(said, f)
@@ -160,7 +163,7 @@ def test_a_release_that_failed_leaves_a_record_too(release_root, lines):  # noqa
     assert read(kept(line, key) / f"release-{r.id}.json").status == "failed"
 
 
-def test_the_command_prints_records_that_read_back(factory_root, capsys):
+def test_the_command_prints_records_that_read_back(knows, factory_root, capsys):
     from swfactory.cli import main
 
     root = ["--root", str(factory_root)]

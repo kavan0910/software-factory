@@ -9,13 +9,12 @@ from types import SimpleNamespace
 
 import pytest
 import yaml
-from conftest import Line
+from conftest import Line, commit
+from swf_knowledge import decisions as D
+from swf_knowledge import system_map as SM
 from test_build import ANSWER_ALL, DESC, SUB, TITLE, dev
-from test_knowledge_detect import commit
 
-from swfactory import db, extras, projects, trust
-from swfactory.knowledge import decisions as D
-from swfactory.knowledge import system_map as SM
+from swfactory import db, extras, knowledge_line, projects, trust
 from swfactory.schemas import Plan
 
 API = (
@@ -73,7 +72,7 @@ def world(factory_root, tmp_path):
         projects.create_project(line.con, "Tasks", "FACT", repos=["pilot-tasktracker", "web-app"], known_repos=all_)
         projects.create_project(line.con, "Hush", "HUSH", repos=["pilot-tasktracker", "zebra-app"], known_repos=all_)
         if known:
-            SM.tick(line.orch)
+            knowledge_line.tick(line.orch)
             assert not line.events("system_map_error"), [tuple(e) for e in line.events("system_map_error")]
         return line
 
@@ -115,18 +114,18 @@ def everything(line) -> str:
 
 def test_the_map_is_read_when_main_moves_and_not_before(world):
     line = world()
-    rows = lambda: {r["repo"]: r["scanned_at"] for r in line.con.execute("SELECT * FROM map_repos")}  # noqa: E731
+    rows = lambda: {r["repo"]: r["scanned_at"] for r in line.kcon.execute("SELECT * FROM map_repos")}  # noqa: E731
     first = rows()
     assert set(first) == {"pilot-tasktracker", "web-app", "zebra-app"}
-    assert SM.due(line.con, line.f, line.clock()) == []
+    assert SM.due(line.kcon, line.clock(), line.f.spec.system_map.every_min * 60) == []
     line.clock.advance(1)
-    SM.tick(line.orch)
+    knowledge_line.tick(line.orch)
     assert rows() == first  # looked at, and nothing had moved
     change(line.origin, {"service/new.py": "from fastapi import FastAPI\na = FastAPI()\n@a.get('/n')\ndef n(): ...\n"})
     line.clock.advance(1)
-    SM.tick(line.orch)
+    knowledge_line.tick(line.orch)
     assert rows()["pilot-tasktracker"] > first["pilot-tasktracker"] and rows()["web-app"] == first["web-app"]
-    assert SM.Scope(line.con, "tasks").who_uses("GET /n")["served_by"]
+    assert SM.Scope(line.kcon, "tasks").who_uses("GET /n")["served_by"]
 
 
 def test_a_repo_that_cannot_be_read_keeps_what_was_known_and_says_so_once(world):
@@ -134,9 +133,9 @@ def test_a_repo_that_cannot_be_read_keeps_what_was_known_and_says_so_once(world)
     line.origin.rename(line.origin.with_suffix(".gone"))
     for _ in range(3):
         line.clock.advance(1)
-        SM.tick(line.orch)
+        knowledge_line.tick(line.orch)
     assert len(line.events("system_map_error")) == 1
-    scope = SM.Scope(line.con, "tasks")
+    scope = SM.Scope(line.kcon, "tasks")
     assert scope.who_uses("/api/stats")["served_by"] and any("was last read at" in x for x in scope.not_known())
 
 
@@ -151,7 +150,7 @@ def test_the_line_goes_on_when_the_map_breaks(world, monkeypatch):
 def test_declarations_win_and_say_that_they_are_declarations(world):
     say = "purpose: The web app\nowner: team-web\ndepends_on: [zebra-app, Stripe]\ncalls: ['GET /api/stats']\n"
     line = world(web={".factory/system.yaml": say + "not_calls: ['GET /api/tasks/{id}']\n"})
-    view = SM.Scope(line.con, "tasks").view()
+    view = SM.Scope(line.kcon, "tasks").view()
     web = next(c for c in view["components"] if c["repo"] == "web-app")
     how = web["sources"]
     assert (web["purpose"], how["purpose"], how["kind"]) == ("The web app", "declared", "detected")
@@ -165,40 +164,23 @@ def test_declarations_win_and_say_that_they_are_declarations(world):
 
 def test_a_project_sees_only_its_own_repos(world):
     line = world()
-    tasks, hush = SM.Scope(line.con, "tasks"), SM.Scope(line.con, "hush")
+    tasks, hush = SM.Scope(line.kcon, "tasks"), SM.Scope(line.kcon, "hush")
     [use] = tasks.who_uses("GET /api/tasks/{id}")["callers"]
     assert (use["caller"], use["file"], use["line"]) == ("web-app", "src/api.ts", 1) and use["sha"]
     [use] = tasks.who_uses("/api/hidden")["callers"]
     assert use["caller"] == SM.OUTSIDE and not use["file"] and not use["sha"]
     assert "zebra" not in json.dumps(tasks.view()) and "spy" not in json.dumps(tasks.view())
     assert "web-app" not in json.dumps(hush.view()) and "zebra-app" in json.dumps(hush.view())
-    nobody = SM.Scope(line.con, None, "pilot-tasktracker").view()  # a ticket in no project sees its own repo
+    nobody = SM.Scope(line.kcon, None, "pilot-tasktracker").view()  # a ticket in no project sees its own repo
     assert [c["repo"] for c in nobody["components"]] == ["pilot-tasktracker"]
     assert "web-app" not in json.dumps(nobody) and "zebra" not in json.dumps(nobody)
-
-
-def test_the_same_address_in_an_unrelated_project_is_not_a_caller():
-    con = db.connect(":memory:")
-    from swfactory.knowledge.detect import Facts
-    from swfactory.knowledge.paths import Call, Route
-
-    for name, facts in {
-        "api": Facts(routes=[Route("GET", "/api/me", "a.py")]),
-        "web": Facts(calls=[Call("GET", "/api/me", "w.ts")]),
-        "other-api": Facts(routes=[Route("GET", "/api/me", "o.py")]),
-        "other-web": Facts(calls=[Call("GET", "/api/me", "p.ts")]),
-    }.items():  # fmt: skip
-        SM.save(con, name, "a" * 40, facts, [], 1.0)
-    for i, pair in enumerate((["api", "web"], ["other-api", "other-web"])):
-        projects.create_project(con, f"P{i}", f"P{i}X", repos=pair, known_repos=set(pair))
-    assert [u["caller"] for u in SM.Scope(con, "p0").uses()] == ["web"]
 
 
 # ------------------------------------------------------------------------------------------------ what agents are told
 
 
 def test_the_lead_gets_the_files_and_the_map_even_with_one_repo(line):
-    SM.tick(line.orch)
+    knowledge_line.tick(line.orch)
     key = line.ticket(title=TITLE, desc=DESC)
     for reply in (None, ANSWER_ALL, "/approve"):
         if reply:
@@ -213,15 +195,15 @@ def test_the_lead_gets_the_files_and_the_map_even_with_one_repo(line):
 
 
 def test_what_an_agent_gets_is_bounded_and_counts_the_rest(line):
-    from swfactory.knowledge.detect import Facts
-    from swfactory.knowledge.line import map_input
-    from swfactory.knowledge.paths import Route
+    from swf_knowledge.brief import map_input
+    from swf_knowledge.detect import Facts
+    from swf_knowledge.paths import Route
 
     routes = [Route("GET", f"/api/thing{i}/{{id}}", f"src/things/file{i}.py") for i in range(900)]
     routes.append(Route("GET", "/api/reminders", "src/reminders.py"))
     files = [f"src/things/file{i}.py" for i in range(5000)] + ["src/reminders.py", "logo.png"]
-    SM.save(line.con, "pilot-tasktracker", "b" * 40, Facts(routes=routes), files, 1.0)
-    scope = SM.Scope(line.con, None, "pilot-tasktracker")
+    SM.save(line.kcon, "pilot-tasktracker", "b" * 40, Facts(routes=routes), files, 1.0)
+    scope = SM.Scope(line.kcon, None, "pilot-tasktracker")
     got = map_input(scope, "pilot-tasktracker", "snooze a reminder", 9000, files)
     assert len(json.dumps(got)) < 10_000
     assert got["files"][0] == "src/reminders.py" and got["routes"][0].startswith("GET /api/reminders")
@@ -244,9 +226,9 @@ STOPGAP = {
 
 
 def decide(line, project="tasks", activate=True, **more) -> int:
-    d = D.propose(line.con, project, by="dana", now=line.clock(), **{**STOPGAP, **more})
+    d = D.propose(line.kcon, project, by="dana", now=line.clock(), **{**STOPGAP, **more})
     if activate:
-        D.activate(line.con, project, d["id"], "dana", line.clock())
+        D.activate(line.kcon, project, d["id"], "dana", line.clock())
     return d["id"]
 
 
@@ -296,7 +278,7 @@ def test_a_plan_that_touches_no_decision_is_not_held(world):
     decide(line, project="hush")  # the same repo, another project's decision: not even hinted at
     decide(line, activate=False)  # only proposed
     retired = decide(line)
-    D.retire(line.con, "tasks", retired, "dana", line.clock())
+    D.retire(line.kcon, "tasks", retired, "dana", line.clock())
     trust.set_level(line.con, "alice", "pilot-tasktracker", "L2", "test", line.clock(), line.f.spec.trust)
     key = to_plan(line)
     assert line.state(key) == "implement"
@@ -318,8 +300,9 @@ def test_an_overdue_decision_is_shown_as_overdue_and_still_holds(world):
     line = world()
     did = decide(line, review_by="2027-01-15")
     now = line.clock() + 400 * 86400
-    assert not D.get(line.con, "tasks", did, line.clock())["overdue"] and D.get(line.con, "tasks", did, now)["overdue"]
-    [q] = D.questions(line.con, "tasks", "pilot-tasktracker", Plan.model_validate(plan()), now)
+    assert not D.get(line.kcon, "tasks", did, line.clock())["overdue"]
+    assert D.get(line.kcon, "tasks", did, now)["overdue"]
+    [q] = D.questions(line.kcon, "tasks", "pilot-tasktracker", Plan.model_validate(plan()), now)
     assert "its review was due on 2027-01-15" in q
 
 
@@ -327,7 +310,7 @@ def test_a_lasting_decision_holds_only_a_plan_that_goes_against_it(world):
     line = world()
     did = decide(line, temporary=False, target="", review_by="")
     ask = lambda a: D.questions(  # noqa: E731
-        line.con, "tasks", "pilot-tasktracker",
+        line.kcon, "tasks", "pilot-tasktracker",
         Plan.model_validate(plan(decisions=[{"decision": did, "answer": a}])), line.clock(),
     )  # fmt: skip
     assert ask("follow") == [] and "goes against it" in ask("move")[0]
@@ -335,7 +318,7 @@ def test_a_lasting_decision_holds_only_a_plan_that_goes_against_it(world):
 
 def test_the_life_of_a_decision(world):
     line = world()
-    con, now = line.con, line.clock()
+    con, now = line.kcon, line.clock()
     old = decide(line)
     new = decide(line, activate=False, title="Tasks go through the store", supersedes=old)
     assert D.get(con, "tasks", old, now)["status"] == "active"  # a proposal changes nothing
@@ -449,7 +432,7 @@ def test_a_caller_that_appeared_after_the_approval_is_asked_about(world):
     assert any("No caller is known" in c for c in line.bot_comments(key))
     change(line.origin.parent / "web-app.git", {"src/more.ts": "fetch('/api/stats');\n"})
     line.clock.advance(1)
-    SM.tick(line.orch)
+    knowledge_line.tick(line.orch)
     db.set_control(line.con, "hold", "")
     line.tick()
     assert line.state(key) == "escalated"
@@ -525,7 +508,7 @@ def test_a_library_without_routes_is_checked_by_the_contract_of_a_repo_that_depe
     web = web_with_contract(**{".factory/system.yaml": "depends_on: [pilot-tasktracker]\n", "src/api.ts": "\n"})
     line = world({("dev", "implement"): [DROP_ADD, {"edits": []}]}, web=web, known=False)
     change(line.origin, {"service/main.py": None})
-    SM.tick(line.orch)
+    knowledge_line.tick(line.orch)
     drive(line)
     second = [c for c in line.harness.calls if c.role == "dev"][1]
     assert any(e["check"] == "contract of web-app" for e in second.inputs["failing_evidence"])
@@ -533,13 +516,13 @@ def test_a_library_without_routes_is_checked_by_the_contract_of_a_repo_that_depe
 
 def test_a_caller_that_can_no_longer_be_read_is_not_a_pass(world):
     line = world({("dev", "implement"): [dev(SUB)]})
-    line.con.execute("UPDATE map_repos SET error = 'gone', checked_at = ? WHERE repo = 'web-app'", (line.clock(),))
+    line.kcon.execute("UPDATE map_repos SET error = 'gone', checked_at = ? WHERE repo = 'web-app'", (line.clock(),))
     drive(line)
     assert "| known callers | not checked: " in pr_of(line) and "could not be read again lately" in pr_of(line)
 
 
 def test_a_sandbox_that_replaces_the_worktrees_git_folder_runs_nothing_on_the_host(world, tmp_path):
-    from swfactory.knowledge import source
+    from swf_base import source
 
     line = world({("dev", "implement"): [dev(SUB)]}, hold=("implement",))
     line.workspace.checkout("EVIL-1", str(line.origin), "main")
@@ -560,21 +543,21 @@ def test_what_belonged_to_a_removed_repo_or_project_is_gone(world):
     line = world()
     decide(line)
     del line.f.spec.repos["web-app"]
-    SM.tick(line.orch)
-    assert not line.con.execute("SELECT 1 FROM map_facts WHERE repo = 'web-app'").fetchall()
-    assert "web-app" not in [c["repo"] for c in SM.Scope(line.con, "tasks").view()["components"]]
+    knowledge_line.tick(line.orch)
+    assert not line.kcon.execute("SELECT 1 FROM map_facts WHERE repo = 'web-app'").fetchall()
+    assert "web-app" not in [c["repo"] for c in SM.Scope(line.kcon, "tasks").view()["components"]]
     projects.delete_project(line.con, "tasks")
-    assert not line.con.execute("SELECT 1 FROM decisions").fetchall()
+    assert not line.kcon.execute("SELECT 1 FROM decisions").fetchall()
 
 
 def test_an_agent_that_proposes_without_end_does_not_stop_people(world):
     line = world(known=False)
     say = {"title": "One more", "context": "Something the code does.", "now": line.clock()}
     for _ in range(D.MAX_OPEN_PROPOSALS):
-        D.propose(line.con, "tasks", by=D.MCP, **say)
+        D.propose(line.kcon, "tasks", by=D.MCP, **say)
     with pytest.raises(D.DecisionError):
-        D.propose(line.con, "tasks", by=D.MCP, **say)
-    assert D.propose(line.con, "tasks", by="dana", **say)["status"] == "proposed"
+        D.propose(line.kcon, "tasks", by=D.MCP, **say)
+    assert D.propose(line.kcon, "tasks", by="dana", **say)["status"] == "proposed"
 
 
 def test_the_contract_of_a_repo_outside_the_project_is_not_run(world):
@@ -587,7 +570,7 @@ def test_the_contract_of_a_repo_outside_the_project_is_not_run(world):
 
 
 def test_a_broken_check_on_the_plan_holds_and_a_broken_impact_check_says_not_checked(world, monkeypatch):
-    from swfactory.knowledge import impact
+    from swf_knowledge import impact
 
     line = world({("dev", "implement"): [dev(SUB)]})
     monkeypatch.setattr(impact, "compare", lambda *a: 1 / 0)

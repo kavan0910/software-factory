@@ -397,7 +397,7 @@ class GuardrailSpec(Strict):
 
 
 class RagSpec(Strict):
-    """Knowledge base (rag.py): a project's documents, retrieved as background for the agents that read requirements."""
+    """A project's documents (packages/knowledge), retrieved as background for the agents that read requirements."""
 
     enabled: bool = True
     embedder: Literal["hash", "fastembed"] = "hash"  # fastembed: by meaning (`uv sync --extra semantic`), then reindex
@@ -416,9 +416,20 @@ class RagSpec(Strict):
         return self
 
 
+class SubsystemsSpec(Strict):
+    """Which part does the work (knowledge_part.py): `builtin`, `off`, or `package.module:function` for another one."""
+
+    knowledge: str = "builtin"
+
+    @field_validator("knowledge", mode="before")
+    @classmethod
+    def _off(cls, v):
+        return "off" if v is False else v  # YAML reads a bare `off` as false
+
+
 class ConfluenceSpec(Strict):
-    """Confluence Cloud as a source of knowledge (confluence.py). The console's Integrations page fills in the site and
-    the email too, and wins. Which space belongs to which project is set per project, by an admin."""
+    """Confluence Cloud as a source of knowledge (packages/knowledge). The console's Integrations page fills in the
+    site and the email too, and wins. Which space belongs to which project is set per project, by an admin."""
 
     site: str = ""  # https://yourteam.atlassian.net
     email: str = ""  # the account whose token is in the keychain, under factory/confluence
@@ -427,7 +438,7 @@ class ConfluenceSpec(Strict):
 
 
 class SystemMapSpec(Strict):
-    """What each repo serves, calls and is for (knowledge/system_map.py). Read from git, never by running a repo."""
+    """What each repo serves, calls and is for (packages/knowledge). Read from git, never by running a repo."""
 
     enabled: bool = True
     every_min: float = Field(10, ge=0)  # how often each default branch is looked at; it is read again only if it moved
@@ -584,6 +595,7 @@ class FactorySpec(Strict):
     trust: TrustSpec = TrustSpec()
     clarification: ClarificationSpec = ClarificationSpec()
     guardrails: GuardrailSpec = GuardrailSpec()
+    subsystems: SubsystemsSpec = SubsystemsSpec()
     rag: RagSpec = RagSpec()
     confluence: ConfluenceSpec = ConfluenceSpec()
     system_map: SystemMapSpec = SystemMapSpec()
@@ -620,6 +632,7 @@ class Factory(BaseModel):
     scorers: dict[str, ScorerSpec] = {}
     charters: dict[str, CharterSpec] = {}
     recipes: dict[str, RecipeSpec] = {}
+    added_repos: set[str] = set()  # the ones in spec.repos that came from the console, not from factory.yaml
 
     def path(self, rel: str) -> Path:
         return (self.root / rel).resolve()
@@ -906,6 +919,10 @@ def load_factory(root: str | Path = ".") -> Factory:
         problems.append("agents: judged scorers need agents/scorer.yaml")
     _check_hooks(spec, bp, problems)
     _check_clone_dirs(spec, problems)
+    from .knowledge_part import problem
+
+    if why := problem(spec.subsystems.knowledge):
+        problems.append(why)
     charters = _load_charters(root, spec, problems)
     recipes = _load_recipes(root, spec, problems)
     for name in spec.enable.charters:

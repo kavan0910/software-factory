@@ -8,10 +8,12 @@ from urllib.parse import parse_qs
 
 import httpx
 import pytest
+from swf_knowledge import confluence as wiki
+from swf_knowledge import documents
 from test_integrations import MemoryKeyring
 from test_projects import H, world  # noqa: F401 - a fixture: two projects and their people
 
-from swfactory import cli, confluence, credentials, db, integrations, rag
+from swfactory import cli, confluence, credentials, db, integrations
 from swfactory.config import load_factory
 from swfactory.guardrails import mask_inputs
 from swfactory.service import Operator
@@ -95,9 +97,9 @@ def ops(factory_root, monkeypatch, site):
     kr.set_password("factory/confluence", EMAIL, TOKEN)
     monkeypatch.setattr(credentials, "_keyring", lambda: kr)
     monkeypatch.setattr(integrations, "_TRANSPORT", httpx.MockTransport(site))
-    monkeypatch.setattr(confluence.time, "sleep", lambda s: None)
+    monkeypatch.setattr(wiki.time, "sleep", lambda s: None)
     monkeypatch.setattr(
-        confluence.Confluence.__init__, "__defaults__", (None, lambda s: site.slept.append(s))
+        wiki.Confluence.__init__, "__defaults__", (None, lambda s: site.slept.append(s))
     )  # never really wait
     f = load_factory(factory_root)
     f.spec.confluence.site, f.spec.confluence.email = SITE, EMAIL
@@ -161,7 +163,7 @@ def test_losing_the_whole_space_empties_the_index_and_says_so(ops, site):
 def test_page_text_is_masked_and_the_link_reaches_the_agent_whole(ops, site):
     site.put("123456789012", "Talk with Dr. Alvarez / notes", "<p>Write to alvarez@corp.com about refunds.</p>")
     ops.kb_sync()
-    dump = "\n".join(ops.con.iterdump()).lower()
+    dump = "\n".join([*ops.con.iterdump(), *ops.knowledge.con.iterdump()]).lower()
     assert "alvarez" not in dump and "[email_1]" in dump and TOKEN.lower() not in dump
     hit = next(h for h in ops.kb_search("write about refunds", k=9)["hits"] if "123456789012" in h["url"])
     assert hit["source"] == "Talk with Dr. [NAME_1] / notes"
@@ -176,18 +178,18 @@ def test_storage_format_keeps_code_and_tables_apart_and_drops_macro_settings():
         "</ac:structured-macro><table><tbody><tr><th>Plan</th><th>Days</th></tr><tr><td>Basic</td><td>30</td></tr>"
         "</tbody></table><ac:task><ac:task-id>77</ac:task-id><ac:task-body>Ship it</ac:task-body></ac:task>"
     )
-    text = rag.extract_text("page.html", confluence.page_html("A & B", storage))
+    text = documents.extract_text("page.html", wiki.page_html("A & B", storage))
     assert text.startswith("# A & B\n") and "\n## Setup\n" in text  # the page's own headings go under its title
     assert "if a < b && c > d; then run --fast; fi" in text and "Basic | 30" in text and "Ship it" in text
     assert "bashlang" not in text and "77" not in text and "CDATA" not in text
-    chunks = rag.chunk_text(text)
+    chunks = documents.chunk_text(text)
     assert chunks[0].heading == "A & B > Setup" and "run --fast" in chunks[0].text
 
 
 def test_a_page_emptied_or_grown_too_big_loses_its_old_text_and_is_not_read_every_time(ops, site):
     ops.kb_sync()
     site.put("11", "Refund policy", "", version=2)
-    site.put("12", "On call", "x" * (rag.MAX_BYTES + 1), version=2)
+    site.put("12", "On call", "x" * (documents.MAX_BYTES + 1), version=2)
     assert ops.kb_sync()["ok"]
     notes = {d["name"]: d["note"] for d in ops.kb_list()["docs"]}
     assert notes == {"Refund policy": "no text to read", "On call": "too large to read", "Exports": ""}
@@ -225,7 +227,7 @@ def test_a_listing_that_failed_or_stopped_half_way_removes_nothing(ops, site, wh
     ops.kb_sync()
     site.size = 1  # so the list still takes two requests
     del site.pages["11"]  # really gone, and still it waits for a sync that can be trusted
-    site.fail[where] = [answer] * confluence.TRIES
+    site.fail[where] = [answer] * wiki.TRIES
     r = ops.kb_sync()
     assert not r["ok"] and said in r["detail"] and r["counts"]["removed"] == 0
     assert names(ops) == ALL and ops.kb_space()["status"] == "error"
@@ -256,7 +258,7 @@ def test_one_page_that_fails_keeps_its_old_text_and_is_tried_again(ops, site):
     ops.kb_sync()
     site.put("11", "Refund policy", "<p>A refund within 45 days.</p>", version=2)
     site.put("12", "On call", "<p>The pager rota changes on Fridays.</p>", version=2)
-    site.fail["/wiki/api/v2/pages/11"] = [_bad(503)] * confluence.TRIES
+    site.fail["/wiki/api/v2/pages/11"] = [_bad(503)] * wiki.TRIES
     r = ops.kb_sync()
     assert r["status"] == "partial" and r["counts"]["failed"] == 1 and r["counts"]["updated"] == 1
     assert "30 days" in json.dumps(ops.kb_search("refund within days")["hits"])
@@ -267,7 +269,7 @@ def test_one_failing_page_does_not_keep_the_others_from_going_or_changing(ops, s
     ops.kb_sync()
     del site.pages["11"], site.pages["12"]  # both left the list; Confluence can't say anything about 11 today
     site.put("13", "Exports", "<p>An export holds 200,000 rows.</p>", version=2)
-    site.fail["/wiki/api/v2/pages/11"] = [_bad(503)] * confluence.TRIES
+    site.fail["/wiki/api/v2/pages/11"] = [_bad(503)] * wiki.TRIES
     r = ops.kb_sync()
     assert r["status"] == "partial" and r["counts"] == {"pages": 1, "updated": 1, "removed": 1, "failed": 1}
     assert names(ops) == {"Refund policy", "Exports"}  # 12 went, 13 changed, 11 waits for a clear answer
@@ -276,7 +278,7 @@ def test_one_failing_page_does_not_keep_the_others_from_going_or_changing(ops, s
 
 
 @pytest.mark.parametrize(
-    "trouble", [[_bad(429, headers={"Retry-After": "1847"})], [_bad(503)] * confluence.TRIES * confluence.GIVE_UP_AFTER]
+    "trouble", [[_bad(429, headers={"Retry-After": "1847"})], [_bad(503)] * wiki.TRIES * wiki.GIVE_UP_AFTER]
 )
 def test_a_sync_that_must_stop_still_removes_what_it_knows_is_gone(ops, site, trouble):
     for n in range(20, 26):
@@ -300,7 +302,7 @@ def test_a_short_wait_is_waited_and_a_long_one_is_put_off(ops, site):
     now = ops.clock()
     r = ops.kb_sync()
     assert r["status"] == "partial" and "wait 3" in r["detail"] and site.slept == []
-    assert ops.con.execute("SELECT next_at FROM kb_spaces").fetchone()[0] >= now + 1847
+    assert ops.knowledge.con.execute("SELECT next_at FROM kb_spaces").fetchone()[0] >= now + 1847
     site.read()
     assert ops.kb_sync()["ok"] and site.read() == ["12"]  # page 11 was already done
 
@@ -332,8 +334,8 @@ def test_the_next_page_link_cannot_send_the_token_elsewhere(ops, site):
     ],
 )
 def test_only_an_atlassian_site_over_https(ops, site, bad):
-    with pytest.raises(confluence.ConfluenceError):
-        confluence.Confluence(bad, EMAIL, TOKEN)
+    with pytest.raises(wiki.ConfluenceError):
+        wiki.Confluence(bad, EMAIL, TOKEN)
     if bad:
         ops.f.spec.confluence.site = bad  # written into factory.yaml by hand
         assert "must look like" in ops.kb_sync()["detail"] and site.asked == []
@@ -376,23 +378,23 @@ def test_a_space_unlinked_during_a_sync_stays_gone(ops, site):
 
     def unlink_midway(req):
         if req.url.path.endswith("/pages/12"):
-            confluence.link(ops.con, "default", None)
+            wiki.link(ops.knowledge.con, "default", None)
         return real(req)
 
-    client = confluence.Confluence(SITE, EMAIL, TOKEN, httpx.MockTransport(unlink_midway))
-    r = confluence.sync(ops.f, ops.con, ops.kb(), "default", client)
+    client = wiki.Confluence(SITE, EMAIL, TOKEN, httpx.MockTransport(unlink_midway))
+    r = wiki.sync(ops.knowledge.con, ops.kb(), "default", lambda: client, ops.f.spec.confluence)
     assert r["status"] == "stopped" and names(ops) == set() and ops.kb_space()["space"] is None
 
 
 def test_pages_of_another_site_are_not_taken_for_this_ones(ops, site):
     ops.kb_sync()
-    ops.con.execute("UPDATE kb_docs SET url = replace(url, 'acme', 'old')")
+    ops.knowledge.con.execute("UPDATE kb_docs SET url = replace(url, 'acme', 'old')")
     r = ops.kb_sync()
     assert r["counts"]["removed"] == 3 and r["counts"]["updated"] == 3 and names(ops) == ALL
 
 
 def test_two_syncs_of_one_project_never_overlap(ops, site):
-    db.acquire_lease(ops.con, "kb-sync:default", "someone", ops.clock(), 900)
+    db.acquire_lease(ops.knowledge.con, "kb-sync:default", "someone", ops.clock(), 900)
     r = ops.kb_sync()
     assert r["status"] == "running" and site.asked == [] and ops.kb_space()["status"] == "running"
     assert not ops.kb_sync_start()["ok"]
@@ -412,7 +414,7 @@ class Proc:
 
 
 def test_the_line_starts_a_sync_when_one_is_due_and_does_not_wait(line, monkeypatch):
-    f, con = line.f, line.con
+    f, con = line.f, line.kcon
     started = []
     proc = Proc()
 
@@ -423,7 +425,7 @@ def test_the_line_starts_a_sync_when_one_is_due_and_does_not_wait(line, monkeypa
     monkeypatch.setattr(confluence, "start_sync", start)
     line.tick()
     assert started == []  # nothing is linked or connected
-    confluence.link(con, "default", "ENG")
+    wiki.link(con, "default", "ENG")
     line.tick()
     assert started == []
     f.spec.confluence.site, f.spec.confluence.email = SITE, EMAIL
@@ -451,7 +453,7 @@ def test_a_sync_that_cannot_start_never_stops_the_line(line, monkeypatch):
 
     monkeypatch.setattr(confluence, "start_sync", broken)
     line.f.spec.confluence.site, line.f.spec.confluence.email = SITE, EMAIL
-    confluence.link(line.con, "default", "ENG")
+    wiki.link(line.kcon, "default", "ENG")
     key = line.ticket()
     line.tick()
     assert line.state(key) and "no more processes" in line.events("kb_sync_error")[0]["detail"]
@@ -475,7 +477,7 @@ def test_the_command_line_links_and_syncs(ops, site, factory_root, capsys):
 def test_only_an_admin_links_a_space_and_a_manager_syncs_it(world, monkeypatch):  # noqa: F811
     started = []
     monkeypatch.setattr(confluence, "start_sync", lambda f, project: started.append(project))
-    monkeypatch.setattr(confluence, "settings", lambda f, con: confluence.Settings(SITE, EMAIL))
+    monkeypatch.setattr(confluence, "settings", lambda f, con: wiki.Settings(SITE, EMAIL))
     admin, alice, bob, carol = (world[w] for w in ("admin", "alice", "bob", "carol"))
     where = "/api/projects/alpha/confluence"
     for c in (alice, carol):  # carol manages alpha, but the factory's account may read more than she can

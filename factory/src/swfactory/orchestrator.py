@@ -24,18 +24,19 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 import httpx
+from swf_records.parts import Subject
 
 from . import (
     alerts,
     brevity,
     clarify,
-    confluence,
     db,
     design,
     extras,
     forecast,
+    knowledge_line,
+    knowledge_part,
     projects,
-    rag,
     records,
     retry,
     scoring,
@@ -51,7 +52,6 @@ from .config import Factory
 from .githost import GitHost, make_githost
 from .harness import DailyBudgetExceeded, HarnessContext, OverBudget, run_agent
 from .harness.base import Harness
-from .knowledge import line as knowledge_line
 from .lessons import Lessons
 from .missions import MissionHandlers
 from .recipes import RecipeHandlers
@@ -206,11 +206,17 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         self.bp = factory.blueprint
         self.pol = factory.blueprint.policies
         projects.seed_default(con, factory.spec)
+        self.knowledge  # noqa: B018 - a part that can't be loaded stops the factory here, not in the middle of a ticket
         self.lessons = Lessons(con, factory.spec.lessons)
         # Builds another Orchestrator (own DB connection and tracker) for a worker thread; set by the CLI for a
         # file-backed runner. Without it the line stays serial whatever `concurrency` says.
         self.spawn = None
         self._intake_said: dict[str, str] = {}  # what intake last reported per issue or repo, so it is said once
+
+    @property
+    def knowledge(self):
+        """The knowledge part, up to date with the projects; None when it is off (knowledge_part.py)."""
+        return knowledge_part.part(self.f, self.con, self.clock)
 
     # ------------------------------------------------------------------ loop
 
@@ -289,8 +295,7 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
             self.charters_tick()  # standing goals on their heartbeat; the tickets they file are picked up next intake
             self.recipes_tick()  # chores on their schedule (the chore lane)
             security_view.tick(self)  # source scans, each in its own process
-            confluence.tick(self)  # wiki pages into the knowledge base, in its own process
-            knowledge_line.tick(self)  # the system map, when a default branch moved
+            knowledge_line.tick(self)  # wiki pages in their own process, and the system map when a branch moved
         except DailyBudgetExceeded:  # the line is now paused (COST-1); stop this tick here
             return {"new": new, "advanced": 0, "paused": "daily budget"}
         feature_flags.tick(self)  # one step for each flag on its way
@@ -885,24 +890,19 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         spec = self.f.spec.rag
         if not spec.enabled or role not in spec.agents or "ticket" not in inputs:
             return inputs
-        tk = inputs["ticket"]
-        answers = " ".join(str(a) for a in inputs.get("answers", []))
         try:
-            store = rag.Store(self.con, rag.make_embedder(spec.embedder, spec.dim), spec)
-            hits = store.search(
-                f"{tk.get('title', '')}\n{tk.get('description', '')}\n{answers}",
-                project=projects.ticket_project(self.con, t.key),  # the ticket's own; its repo may be in several
-            )
+            part = self.knowledge
+            if part is None:
+                return inputs
+            tk = inputs["ticket"]
+            answers = " ".join(str(a) for a in inputs.get("answers", []))
+            text = f"{tk.get('title', '')}\n{tk.get('description', '')}\n{answers}"
+            # The ticket's own project; its repo may be in several.
+            out = part.passages(Subject(projects.ticket_project(self.con, t.key), t.repo, text))
         except Exception as e:  # noqa: BLE001 - background only (the local model may be missing on this machine)
             error = f"{type(e).__name__}: {e}"[:500]
             db.event(self.con, t.key, "knowledge_error", self.clock(), agent=role, stage=stage, error=error)
             return inputs
-        out, used = [], 0
-        for h in hits:
-            if used + len(h.text) > spec.max_chars and out:
-                break
-            out.append(h.as_input())
-            used += len(h.text)
         if not out:
             return inputs
         db.event(

@@ -303,7 +303,7 @@ uv run factory lessons approve 12            # a factory-wide lesson: live, and 
 uv run factory runs prune                    # what retention would remove (add --apply to delete)
 uv run factory kb add glossary.md --project payments   # a document for that project's agents
 uv run factory kb search "refund window" --project payments   # what they would be given
-uv run factory backup --keep 14              # copy the state and tracker databases (safe while running)
+uv run factory backup --keep 14              # copy the state, knowledge and tracker databases (safe while running)
 ```
 
 Lessons the Lead writes that apply factory-wide reach other people's tickets only after `factory lessons approve`; until then they serve only the creator whose ticket produced them.
@@ -474,9 +474,27 @@ How it behaves:
 
 ---
 
+### Choosing the parts
+
+`subsystems:` in `factory.yaml` says which knowledge part the factory uses:
+
+```yaml
+subsystems:
+  knowledge: builtin               # ours (packages/knowledge); the default
+  # knowledge: off                 # none: no documents, map or decisions, and no pages for them
+  # knowledge: acme_docs:make      # another one: a Python package that is installed beside the factory
+```
+
+`off` has to be said. If the part that is named can't be loaded, the factory does not start: decisions hold plans back,
+so doing without them by accident would let through what a person was meant to see. With `off`, what was stored stays
+where it is, and turning it on again finds it.
+
+Your own part is an object with the seven methods of `swf_records.parts.Knowledge`. `swf_records.testing` has the tests
+it must pass. `factory/tests/standin_knowledge.py` is a complete one in 60 lines.
+
 ### Backups
 
-`factory backup` copies the state and tracker databases with SQLite's online backup, so it is safe while the runner works. To run it nightly with launchd, save this as `~/Library/LaunchAgents/com.example.factory-backup.plist` (paths are examples) and `launchctl load` it:
+`factory backup` copies the state, knowledge and tracker databases with SQLite's online backup, so it is safe while the runner works. To run it nightly with launchd, save this as `~/Library/LaunchAgents/com.example.factory-backup.plist` (paths are examples) and `launchctl load` it:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -496,6 +514,17 @@ How it behaves:
 
 The state database records its schema version (`PRAGMA user_version`). A newer factory applies its migrations once, in order, the first time it opens the database; a database made before migrations existed is taken as the baseline. Back it up first (`factory backup`).
 
+**Knowledge in a database of its own.** Documents, the map and decisions used to be in `factory.db`. The first command or
+console that needs them moves them to `factory.knowledge.db` beside it: it writes a checked copy of the whole
+`factory.db` to `backups/` in the same folder, copies the rows, compares every one, and only then removes the old tables.
+Stopped half way, it picks up at the next start. Stop the console and the runner before you update, because an older
+version can't read the moved tables. From then on the two files belong together: back up and restore both.
+
+To go back to the older version, stop everything first. In the state folder, delete `factory.db` and
+`factory.knowledge.db` **together with their `-wal` and `-shm` files**, then copy the file from `backups/` in as
+`factory.db`. A left-over `-wal` file would be played back over the restored database and damage it. What was added since
+the move is lost.
+
 **Knowledge documents (version 10).** Documents now belong to projects. With one project, everything there is goes to it and nothing changes. With several, the factory can't know whose an old document is, so **agents stop getting the old documents** until an admin assigns them: on the Knowledge page, or with `factory kb list` and `factory kb assign N --project ID` (`--share` for every project). Passages that reached another project's tickets before the upgrade are still in those tickets' run records.
 
 ### Releases and the network
@@ -508,7 +537,7 @@ The definition is in git; the history is in two folders.
 
 | Folder | Holds | Move it? |
 |---|---|---|
-| `factory/.factory-state.nosync/` | `factory.db` (tickets, runs, scores, lessons, trust, releases) and `tracker.db` (the local tracker) | yes, to keep history |
+| `factory/.factory-state.nosync/` | `factory.db` (tickets, runs, scores, lessons, trust, releases), `factory.knowledge.db` (documents, the map, decisions) and `tracker.db` (the local tracker) | yes, to keep history |
 | `factory/runs.nosync/` | transcripts and artifacts, kept 90 days | yes, if you want transcripts and reports |
 | `factory/.factory-state.nosync/work/` | clones and worktrees | no: delete it, the factory re-clones |
 | `.factory-demo-*.nosync/` | demo instances | optional |

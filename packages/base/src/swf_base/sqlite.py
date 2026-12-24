@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
@@ -14,6 +15,23 @@ TABLES = (
     " detail TEXT NOT NULL DEFAULT '{}', at REAL NOT NULL)",
     "CREATE TABLE IF NOT EXISTS control (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
 )
+
+
+def share(con: sqlite3.Connection, wait_s: float = 10) -> None:
+    """Let several processes use this file at once: they wait for each other, and nobody waits to read.
+
+    Turning WAL on does not wait, whatever busy_timeout says. So when two processes open a new file at the same moment
+    one of them is told it is locked, and has to ask again."""
+    con.execute(f"PRAGMA busy_timeout = {int(wait_s * 1000)}")
+    until = time.monotonic() + wait_s
+    while True:
+        try:
+            con.execute("PRAGMA journal_mode = WAL")
+            return
+        except sqlite3.OperationalError as e:
+            if "locked" not in str(e) or time.monotonic() > until:
+                raise
+            time.sleep(0.02)
 
 
 class PerThread:

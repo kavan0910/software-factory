@@ -152,3 +152,9 @@ def migrate_map(con: sqlite3.Connection) -> None:
     for statement in MAP.split(";"):  # one by one: executescript would commit the migration's transaction
         if statement.strip():
             con.execute(statement)
+
+
+def release(con: sqlite3.Connection, project: str) -> None:
+    """The project is about to be deleted. Its uploads become unassigned (the foreign key does that): a new project of
+    the same name must not inherit them. Its wiki pages go: nothing would keep them up to date."""
+    con.execute("DELETE FROM kb_docs WHERE project = ? AND source != 'upload'", (project,))

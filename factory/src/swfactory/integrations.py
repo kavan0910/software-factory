@@ -303,7 +303,7 @@ def _github_issues(v: dict[str, str]) -> GitHubIssuesSpec:
 
 
 def _confluence_site(raw: str) -> str:
-    from .confluence import ConfluenceError, check_site
+    from swf_knowledge.confluence import ConfluenceError, check_site
 
     try:
         return check_site(raw)
@@ -433,7 +433,8 @@ def _spec_values(f: Factory, i: Integration) -> dict[str, str]:
 
 
 def describe(con: sqlite3.Connection, factory: Factory) -> list[dict]:
-    return [_item(con, factory, i) for i in REGISTRY.values()]
+    ours = factory.spec.subsystems.knowledge == "builtin"  # nothing else reads Confluence
+    return [_item(con, factory, i) for i in REGISTRY.values() if ours or i.id != "confluence"]
 
 
 def describe_one(con: sqlite3.Connection, factory: Factory, integration_id: str) -> dict:
@@ -604,10 +605,10 @@ def _run_test(con: sqlite3.Connection, i: Integration, values: dict[str, str]) -
     if i.id == "confluence":
         if not token:
             return {"ok": False, "detail": "no token is stored"}
-        from .confluence import Confluence, ConfluenceError
+        from swf_knowledge.confluence import Confluence, ConfluenceError
 
         try:
-            name = Confluence(values["site"], values["email"], token, sleep=lambda s: None).check_account()
+            name = Confluence(values["site"], values["email"], token, _TRANSPORT, lambda s: None).check_account()
         except ConfluenceError as e:
             return {"ok": False, "detail": str(e)}
         return {"ok": True, "detail": f"signed in to Confluence{' as ' + name if name else ''}"}

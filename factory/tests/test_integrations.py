@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import httpx
 import pytest
+from conftest import KNOWS
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -197,7 +198,7 @@ def test_test_before_configured(env):
 def test_list_shape(env):
     f, con, c, kr = env
     items = c.get("/api/integrations").json()["items"]
-    assert [i["id"] for i in items] == ["jira", "github-issues", "sentry", "github", "slack", "confluence"]
+    assert [i["id"] for i in items] == ["jira", "github-issues", "sentry", "github", "slack", *["confluence"] * KNOWS]
     for i in items:
         assert {"id", "name", "kind", "enabled", "configured", "status", "fields", "docs"} <= set(i)
         assert i["status"] == "unset" or i["id"] == "github"

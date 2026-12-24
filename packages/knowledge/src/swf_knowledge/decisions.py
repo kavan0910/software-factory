@@ -20,7 +20,9 @@ import json
 import sqlite3
 from fnmatch import fnmatchcase
 
-from .. import db, projects
+from swf_base.sqlite import event, transaction
+
+from . import tables
 from .detect import line_of_text
 
 STATUSES = ("proposed", "active", "superseded", "retired")
@@ -94,7 +96,7 @@ def propose(
     review_when, review_by = line_of_text(review_when, 300), review_by.strip()
     if len(title) < 3 or len(context) < 10:
         raise DecisionError("give the decision a title, and say in a sentence what the code does today and why")
-    if repo and repo not in projects.project_repo_names(con, project):
+    if repo and repo not in tables.repos_of(con, project):
         raise DecisionError(f"this project has no repo called '{line_of_text(repo, 60)}'")
     if temporary and not target:
         raise DecisionError("a temporary decision needs its target: what should replace it")
@@ -121,13 +123,13 @@ def propose(
         (project, repo or None, title, context, int(temporary), target, review_by or None, review_when,
          json.dumps(globs), supersedes, line_of_text(by, 120), now),
     )  # fmt: skip
-    db.event(con, None, "decision_proposed", now, decision=cur.lastrowid, project=project, by=by)
+    event(con, None, "decision_proposed", now, decision=cur.lastrowid, project=project, by=by)
     return get(con, project, cur.lastrowid, now)
 
 
 def activate(con: sqlite3.Connection, project: str, did: int, by: str, now: float) -> dict:
     """A person's act: the callers (console, CLI) see to who. No agent and no MCP tool reaches this."""
-    with db.transaction(con):
+    with transaction(con):
         d = get(con, project, did, now)
         if d["status"] != "proposed":
             raise DecisionError(f"decision {did} is already {d['status']}", 409)
@@ -142,12 +144,12 @@ def activate(con: sqlite3.Connection, project: str, did: int, by: str, now: floa
         con.execute(
             "UPDATE decisions SET status = 'active', decided_by = ?, decided_at = ? WHERE id = ?", (by, now, did)
         )
-        db.event(con, None, "decision_active", now, decision=did, project=project, by=by)
+        event(con, None, "decision_active", now, decision=did, project=project, by=by)
     return get(con, project, did, now)
 
 
 def retire(con: sqlite3.Connection, project: str, did: int, by: str, now: float, why: str = "") -> dict:
-    with db.transaction(con):
+    with transaction(con):
         d = get(con, project, did, now)
         if d["status"] not in ("proposed", "active"):
             raise DecisionError(f"decision {did} is already {d['status']}", 409)
@@ -155,7 +157,7 @@ def retire(con: sqlite3.Connection, project: str, did: int, by: str, now: float,
             "UPDATE decisions SET status = 'retired', closed_by = ?, closed_at = ?, closed_why = ? WHERE id = ?",
             (by, now, line_of_text(why, 300), did),
         )
-        db.event(con, None, "decision_retired", now, decision=did, project=project, by=by)
+        event(con, None, "decision_retired", now, decision=did, project=project, by=by)
     return get(con, project, did, now)
 
 
@@ -209,11 +211,11 @@ def label(d: dict) -> str:
 def questions(con: sqlite3.Connection, project: str | None, repo: str, plan, now: float) -> list[str]:
     """What a person must decide before this plan goes on. Empty: no decision stands in its way."""
     files, out = planned_files(plan), []
-    answers: dict[int, list] = {}
+    answers: dict[str, list] = {}
     for a in plan.decisions:
-        answers.setdefault(a.decision, []).append(a)
+        answers.setdefault(str(a.decision), []).append(a)
     for d in matching(con, project, repo, files, now):
-        said = answers.get(d["id"], [])
+        said = answers.get(str(d["id"]), [])
         choices = {a.answer for a in said}
         why = _sentence(line_of_text(said[0].why, 300)) if len(choices) == 1 and said[0].why.strip() else ""
         if not d["temporary"]:

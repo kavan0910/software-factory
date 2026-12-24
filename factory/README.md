@@ -233,7 +233,7 @@ lived in iCloud-synced `~/Documents` (iCloud skips such folders). The repo now l
 
 ## The system map, decisions and the check for known callers
 
-Code: `src/swfactory/knowledge/`. Setup: [`../docs/SETUP.md`](../docs/SETUP.md#the-system-map-and-decisions).
+Code: [`packages/knowledge`](../packages/knowledge), which also works without the factory; `knowledge_part.py` loads it and `knowledge_line.py` asks it. Setup: [`../docs/SETUP.md`](../docs/SETUP.md#the-system-map-and-decisions).
 
 **The map** (`system_map:` in `factory.yaml`, on by default; `factory map`, or the System page). Every fact says
 `detected` or `declared` and at which commit. It reads FastAPI, Flask and Express routes, OpenAPI files, calls made with

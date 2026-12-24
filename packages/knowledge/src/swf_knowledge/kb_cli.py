@@ -1,16 +1,17 @@
-"""`factory kb ...`: the knowledge base from the command line. Whoever runs this owns the machine, so there is no role
-to check, but a search still names one project: it shows what that project's agents would get, and nothing else."""
+"""`knowledge kb ...` and `factory kb ...`: the documents, from the command line. Whoever runs this owns the machine,
+so there is no role to check, but a search still names one project: it shows what that project's agents would get, and
+nothing else."""
 
 from __future__ import annotations
 
 import sys
 from pathlib import Path
 
-from . import rag
+from . import documents
 
 
 def register(sub, ops) -> None:
-    """`ops(args)` gives the service.Operator for the factory the command is about."""
+    """`ops(args)` gives an ops.KnowledgeOps."""
     kb = sub.add_parser("kb", help="the knowledge base: each project's documents, retrieved for its agents")
     k = kb.add_subparsers(dest="kcmd", required=True)
     project = {"metavar": "ID", "help": "the project (not needed when there is only one)"}
@@ -46,7 +47,7 @@ def run(ops, args) -> int:
     try:
         return COMMANDS[args.kcmd](ops, args)
     except ValueError as e:  # no such project, several to choose from, or no local model
-        print(f"factory kb: {e}", file=sys.stderr)
+        print(f"kb: {e}", file=sys.stderr)
         return 2
 
 
@@ -75,7 +76,7 @@ def _add(ops, args) -> int:
 
 
 def _list(ops, args) -> int:
-    r = ops.kb_list(args.project or rag.EVERYTHING)
+    r = ops.kb_list(args.project or documents.EVERYTHING)
     print(
         f"embedder {r['embedder']}, {len(r['docs'])} documents, {r['chunks']} chunks"
         + ("  (STALE: run `factory kb reindex`)" if r["stale"] else "")
@@ -110,7 +111,7 @@ def _assign(ops, args) -> int:
 
 
 def _reindex(ops, args) -> int:
-    r = ops.kb_reindex(args.project or rag.EVERYTHING, by="cli")
+    r = ops.kb_reindex(args.project or documents.EVERYTHING, by="cli")
     rc = _done(r, f"{r['chunks']} chunks embedded again with {ops.kb().embedder.id}")
     print("A console or runner that was on while factory.yaml changed still uses the old settings: restart it.")
     return rc
@@ -132,7 +133,7 @@ def _space(ops, args) -> int:
 
 
 def _sync(ops, args) -> int:
-    linked = [r["project"] for r in ops.con.execute("SELECT project FROM kb_spaces ORDER BY project")]
+    linked = [r["project"] for r in ops.knowledge.con.execute("SELECT project FROM kb_spaces ORDER BY project")]
     wanted = [ops.kb_project(args.project)] if args.project else linked
     if not wanted:
         print("no project has a Confluence space yet: `factory kb space KEY --project ID`")

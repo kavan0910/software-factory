@@ -14,8 +14,9 @@ import binascii
 
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel
+from swf_knowledge import documents
 
-from .. import projects, rag
+from .. import projects
 
 
 class UploadBody(BaseModel):
@@ -98,7 +99,7 @@ def register(app: FastAPI, *, con, ops) -> None:
         more["unassigned"] = ops.kb().unassigned() if admin(request) else []
         if not project:
             return {**more, "enabled": ops.f.spec.rag.enabled, "embedder": ops.kb().embedder.id, "stale": False,
-                    "chunks": 0, "supported": rag.SUPPORTED, "max_mb": rag.MAX_BYTES / 1e6, "docs": [],
+                    "chunks": 0, "supported": documents.SUPPORTED, "max_mb": documents.MAX_BYTES / 1e6, "docs": [],
                     "confluence": None, "can": {"manage": False, "admin": admin(request)}}  # fmt: skip
         project = project_for(request, project, "viewer")
         out = ops.kb_list(project)
@@ -111,8 +112,8 @@ def register(app: FastAPI, *, con, ops) -> None:
         project = project_for(request, body.project, "manager")
         if body.shared and not admin(request):
             raise HTTPException(403, "only an admin can share a document with every project")
-        if len(body.content_b64) > rag.MAX_BYTES * 4 // 3 + 16:
-            raise HTTPException(413, f"the limit is {rag.MAX_BYTES / 1e6:.0f} MB")
+        if len(body.content_b64) > documents.MAX_BYTES * 4 // 3 + 16:
+            raise HTTPException(413, f"the limit is {documents.MAX_BYTES / 1e6:.0f} MB")
         try:
             data = base64.b64decode(body.content_b64, validate=True)
         except (binascii.Error, ValueError) as e:
@@ -152,7 +153,7 @@ def register(app: FastAPI, *, con, ops) -> None:
     def knowledge_reindex(request: Request, body: ReindexBody | None = None):
         named = body.project if body else ""
         if not named and admin(request):
-            return act(ops.kb_reindex, rag.EVERYTHING, by=who(request))
+            return act(ops.kb_reindex, documents.EVERYTHING, by=who(request))
         return act(ops.kb_reindex, project_for(request, named, "manager"), by=who(request))
 
     @app.put("/api/projects/{id}/confluence")  # admins only (policy.py): see the top of this file

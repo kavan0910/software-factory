@@ -1,4 +1,4 @@
-"""What the factory reads out of a repo: routes, calls, declarations, and hostile files (knowledge/detect.py)."""
+"""What is read out of a repo: routes, calls, declarations, and hostile files (detect.py)."""
 
 from __future__ import annotations
 
@@ -7,11 +7,10 @@ import time
 from pathlib import Path
 
 import pytest
-
-from swfactory.knowledge import detect, paths
-from swfactory.knowledge.js_code import JavaScript
-from swfactory.knowledge.python_code import Python
-from swfactory.knowledge.source import Source, export
+from swf_base.source import Source, export
+from swf_knowledge import detect, paths
+from swf_knowledge.js_code import JavaScript
+from swf_knowledge.python_code import Python
 
 
 def commit(path: Path, files: dict[str, str | bytes]) -> Path:

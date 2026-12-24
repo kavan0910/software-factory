@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from conftest import KNOWS
 from fastapi.testclient import TestClient
 
 from swfactory import auth, db, projects
@@ -185,7 +186,7 @@ def test_factory_wide_controls_are_not_a_projects_to_give(world):
             ("get", "/api/definition"),
             ("get", "/api/releases"),
             ("get", "/api/charters"),
-            ("patch", "/api/knowledge/1"),
+            *[("patch", "/api/knowledge/1")] * KNOWS,
             ("get", "/api/log"),
             ("get", "/api/repos"),
             ("get", "/api/hooks"),
@@ -205,7 +206,8 @@ def test_a_global_manager_keeps_settings_but_still_sees_only_their_projects(worl
     admin.patch(f"/api/users/{world['ids']['bob']}", json={"role": "manager"}, headers=H)
     bob = _login(world["root"], "bob@example.com")
     assert bob.get("/api/byo").status_code == 200 and bob.get("/api/integrations").status_code == 200
-    assert bob.get("/api/knowledge").status_code == 200 and bob.get("/api/benchmarks").status_code == 403
+    assert bob.get("/api/benchmarks").status_code == 403
+    assert bob.get("/api/knowledge").status_code == (200 if KNOWS else 403)
     assert bob.get("/api/log").status_code == 403  # the runner's output names every project's tickets
     assert [t["key"] for t in bob.get("/api/tickets").json()] == ["BBB-1"]
     assert bob.get("/api/tickets/AAA-1").status_code == 404

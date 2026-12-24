@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from conftest import make_origin
+from conftest import KNOWS, make_origin
 from test_phase10 import lines, release_root  # noqa: F401 - fixtures
 
 from swfactory.workspace import Workspace, WorkspaceError
@@ -528,7 +528,7 @@ def test_rel4_an_existing_database_without_a_version_is_the_baseline(tmp_path):
     assert con.execute("PRAGMA user_version").fetchone()[0] == max([db.BASELINE, *db.MIGRATIONS])
 
 
-def test_ops2_backup_copies_both_databases(factory_root, tmp_path, capsys):
+def test_ops2_backup_copies_every_database(factory_root, tmp_path, capsys):
     import sqlite3
 
     from test_cli import run
@@ -539,8 +539,9 @@ def test_ops2_backup_copies_both_databases(factory_root, tmp_path, capsys):
     assert code == 0
     [snap] = list((tmp_path / "bk").iterdir())
     dbs = {p.name for p in snap.iterdir()}
-    assert len(dbs) == 2
-    state = next(p for p in snap.iterdir() if "tracker" not in p.name)
+    assert {"factory.db", "tracker.db"} <= dbs <= {"factory.db", "tracker.db", "factory.knowledge.db"}
+    assert ("factory.knowledge.db" in dbs) == KNOWS
+    state = snap / "factory.db"
     assert sqlite3.connect(state).execute("SELECT COUNT(*) FROM tickets").fetchone()[0] == 1
 
 

@@ -11,7 +11,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from swf_base.git import GIT_HARDENING, WorkspaceError, _work_root, trusted_gitdir
+from .git import GIT_HARDENING, WorkspaceError, _work_root, trusted_gitdir
 
 FETCH_TIMEOUT_S = 60
 MAX_FILES = 20_000
@@ -21,7 +21,7 @@ REGULAR = (b"100644", b"100755")  # not a symlink (120000) and not a submodule (
 
 
 def git(cwd: Path, *args: str, data: bytes | None = None, env: dict | None = None, timeout: float = 120) -> bytes:
-    """Like workspace._git (same hardening, same trusted git dir), but in bytes: a repo may hold any encoding."""
+    """With the hardening and the trusted git dir of git.py, in bytes: a repo may hold any encoding."""
     root = _work_root(cwd)
     where = ["--git-dir", str(trusted_gitdir(root)), "--work-tree", str(root)] if root is not None else []
     p = subprocess.run(
