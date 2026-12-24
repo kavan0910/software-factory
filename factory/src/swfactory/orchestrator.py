@@ -993,7 +993,8 @@ class Orchestrator(BuildHandlers, MissionHandlers, CharterHandlers, ReleaseHandl
         if not (d / "NOTES.md").exists():
             (d / "NOTES.md").write_text("")
         (d / "handoff.json").write_text(json.dumps({"ticket": t.key, "from": t.state, "by": by, "at": self.clock()}))
-        self.set_flags(t, handoff={"from": t.state, "by": by, "at": self.clock(), "path": str(path)})
+        head = Workspace.shas(path, self.repo_spec(t).default_branch)["head_sha"]
+        self.set_flags(t, handoff={"from": t.state, "by": by, "at": self.clock(), "path": str(path), "head": head})
         self.transition(self.ticket(key), "handed-off", why=f"handed off to {by}")
         return path
 

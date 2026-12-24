@@ -68,10 +68,10 @@ def look_over(line, t, tree: Path, changed: list[str]) -> list[str]:
     returns the sensitive files that need a new plan."""
     from .build import _reserved
 
+    head = (t.flags.get("handoff") or {}).get("head")
+    if head and _git(tree, "rev-parse", "HEAD").strip() != head:  # verify reviews only what is not committed yet
+        raise ValueError(f"the change was committed: `git reset --soft {head[:12]}` keeps the files, then resume")
     if not changed:
-        head = (t.flags.get("handoff") or {}).get("head")
-        if head and _git(tree, "rev-parse", "HEAD").strip() != head:
-            raise ValueError(f"the change was committed: `git reset --soft {head[:12]}` keeps the files, then resume")
         return []
     if not t.plan_json:
         raise ValueError(f"{t.key} has no plan yet, so there is nothing to check the change against")
@@ -98,8 +98,6 @@ def look_over(line, t, tree: Path, changed: list[str]) -> list[str]:
 def hand_over(line, t) -> None:
     """Nobody here writes code: a person does, or an agent of theirs."""
     path = line._handoff(t, "this factory, which does not write code itself")
-    t = line.ticket(t.key)
-    line.set_flags(t, handoff={**t.flags["handoff"], "head": _git(path, "rev-parse", "HEAD").strip()})
     n = line.con.execute("SELECT MAX(id) FROM transitions WHERE ticket = ?", (t.key,)).fetchone()[0]
     line.post(
         t,
