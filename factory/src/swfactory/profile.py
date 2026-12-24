@@ -9,6 +9,7 @@ from pathlib import Path
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
+from swf_records.releases import DockerRelease, ReleaseProfile  # noqa: F401 - also read from here
 
 
 class Commands(BaseModel):
@@ -30,22 +31,6 @@ class SealedSpec(BaseModel):
 
     dir: str
     command: str
-
-
-class DockerRelease(BaseModel):
-    dockerfile: str  # "factory:<path>" = relative to the factory repo, otherwise relative to the repo
-    context: str = "."
-    port: int = 8000
-
-
-class ReleaseProfile(BaseModel):
-    """How a release of this repo runs on staging and what the canary sends it. `traffic` is one journey: steps
-    with {method, path, json, auth, save}; "{n}" is the journey number and saved fields are reusable as "{name}"."""
-
-    start: str | None = None  # local staging: a command run in a checkout of the release; {port} is filled in
-    docker: DockerRelease | None = None
-    health: str = "/health"
-    traffic: list[dict | str] = []
 
 
 class FlagsProfile(BaseModel):

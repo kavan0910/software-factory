@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 from conftest import KNOWS, SECURES, make_origin
-from test_phase10 import lines, release_root  # noqa: F401 - fixtures
+from releasing import lines, release_root  # noqa: F401 - fixtures
 
 from swfactory.workspace import Workspace, WorkspaceError
 
@@ -231,8 +231,8 @@ def test_lrn1_factory_yaml_edits_outside_models_are_invalid(tmp_path):
 def test_rel1_deploy_uses_the_merge_commit_even_when_main_moved_on(release_root, lines):  # noqa: F811
     import tempfile
 
+    from releasing import GOOD_DIV, div_change, release_line, to_review
     from test_phase9 import push_fix
-    from test_phase10 import GOOD_DIV, div_change, release_line, to_review
 
     from swfactory.workspace import branch_for
 
@@ -307,32 +307,6 @@ def test_sec5_console_refuses_a_foreign_host_header(factory_root):
     assert api.get("/api/blueprint").status_code == 200
     assert api.get("/api/blueprint", headers={"host": "evil.example"}).status_code == 400
     assert api.get("/api/blueprint", headers={"host": "127.0.0.1:8787"}).status_code == 200
-
-
-# ---------------------------------------------------------------- staging names are per instance
-
-
-def test_docker_staging_names_carry_the_instance(tmp_path, monkeypatch):
-    from swfactory import release
-    from swfactory.profile import ReleaseProfile
-
-    calls = []
-
-    class Done:
-        returncode, stdout, stderr = 0, "", ""
-
-    def fake_sh(self, *args, timeout=1200, check=True):
-        calls.append(args)
-        return Done()
-
-    monkeypatch.setattr(release.DockerStaging, "_sh", fake_sh)
-    monkeypatch.setattr(release, "wait_healthy", lambda url, s: True)
-    prof = ReleaseProfile.model_validate({"health": "/h", "docker": {"dockerfile": "Dockerfile", "port": 8000}})
-    a = release.DockerStaging("aaaa1111").start(3, tmp_path, prof, tmp_path)
-    b = release.DockerStaging("bbbb2222").start(3, tmp_path, prof, tmp_path)
-    assert a.ref == "factory-release-aaaa1111-3" and b.ref == "factory-release-bbbb2222-3"
-    removed = [c[3] for c in calls if c[:3] == ("docker", "rm", "-f")]
-    assert removed == ["factory-release-aaaa1111-3", "factory-release-bbbb2222-3"]  # never the other's container
 
 
 def test_rel3_after_escalating_a_resumed_mission_is_sealed_afresh(factory_root):

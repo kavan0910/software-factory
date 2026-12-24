@@ -3,9 +3,10 @@
 import json
 
 import pytest
+from releasing import GOOD_DIV, div_change, lines, release_line, release_root, to_review  # noqa: F401
 from swf_records import dump, load, read
 from test_build import SUB, dev, drive_to_implement
-from test_phase10 import GOOD_DIV, div_change, lines, merge, release_line, release_root, to_review  # noqa: F401
+from test_phase9 import merge
 
 from swfactory import records
 

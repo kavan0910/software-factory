@@ -27,7 +27,7 @@ HOUR = 3600.0
 # that import it, and tests that ask for `knows`, `secures` or `shipped` (our own factory.yaml, which names them all).
 KNOWS = importlib.util.find_spec("swf_knowledge") is not None
 SECURES = importlib.util.find_spec("swf_security") is not None
-INSTEAD = {"knowledge": "off", "security": "off", "planning": "standin_planning:make"}
+INSTEAD = {"knowledge": "off", "security": "off", "release": "off", "planning": "standin_planning:make"}
 OFF = {part: other for part, other in INSTEAD.items() if importlib.util.find_spec(f"swf_{part}") is None}
 if "planning" in OFF:  # processes that a test starts have to find the stand-in too
     os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, [str(Path(__file__).parent), os.environ.get("PYTHONPATH")]))

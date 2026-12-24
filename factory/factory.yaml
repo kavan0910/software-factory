@@ -92,6 +92,7 @@ subsystems:
   knowledge: builtin                               # builtin | off | package.module:function
   security: builtin                                # the same choices
   planning: builtin                                # `off`: people bring their plans, with `factory plan`
+  release: builtin                                 # used when release.enabled is true
 
 paths:
   state_db: .factory-state.nosync/factory.db       # .nosync: iCloud must never sync a live SQLite file
