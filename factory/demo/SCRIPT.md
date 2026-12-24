@@ -51,10 +51,6 @@ Seeded state for the dashboards:
 | 14 | Mission | Runs → the labels ticket; reply `/approve-mission` | Milestones sealed; C1 filed; milestones close in order as children land |
 | 15 | Real GitHub | pilot PR #3 | Recipe → PR → `/factory fix this` → fix pushed, CI green |
 
-## Fallback
-
-If anything stalls, play `demo/recording/fallback-golden-run.webm` (4 min 38 s, not in git). It is the golden run (FACT-8) recorded from the demo console inside the seeded instance: the line moving, the run's thread, agents, artifacts and scores, then the Dashboard, Scorers, Benchmarks and Definition.
-
 ## After
 
 ```bash
