@@ -7,6 +7,7 @@ The parts of the factory that can be installed without the factory.
 | [`records`](records/) | The six records the parts exchange, as versioned formats | pydantic, pyyaml |
 | [`knowledge`](knowledge/) | What a team knows about its system: documents, a map of who calls whom, decisions | the two others, httpx, mcp |
 | [`security`](security/) | Finds security flaws and proves them, on throwaway copies only | the two others, httpx |
+| [`planning`](planning/) | Turns a request into questions, a spec and a plan, with the agent you already use | the two others |
 | [`base`](base/) | What every part shares: masking, secrets, git safety, SQLite, embeddings | nothing (`semantic`: fastembed) |
 
 A package may import `swf_base` and `swf_records`, and never the factory or another part. A test checks it.
@@ -41,6 +42,19 @@ Docker network with no way out. **No command takes an address**, so none can att
 only the attacks a proof exists for are tried, and the source is read by scanners alone; the results say so. Exit code 1
 is a flaw, 3 is "not everything was checked". The app must listen on port 8000 and describe itself with OpenAPI. The
 `.security` folder holds working attacks: keep it private.
+
+**Planning**, with any agent that reads a prompt on standard input and answers on standard output:
+
+```bash
+uv tool install ./packages/planning
+planning ask request.md --agent 'claude -p'                        # what to settle before anybody builds
+planning plan request.md --agent 'claude -p' --answers answers.md  # writes plan.json, a plan record
+planning check plan.json                                           # what is wrong with a plan; no model, for CI too
+```
+
+The first line of `request.md` is the title. No key is kept here: the agent is the one you are signed in to, and what it
+costs is on your account. A plan is always written as a draft. To have a factory build it, `factory plan KEY plan.json`:
+it is approved on the ticket, like any other.
 
 ## Replacing a part in the factory
 

@@ -1,0 +1,23 @@
+[project]
+name = "swf-planning"
+version = "0.1.0"
+description = "Software Factory: turns a request into questions, a spec and a plan"
+requires-python = ">=3.12"
+classifiers = ["Private :: Do Not Upload"]
+dependencies = [
+    "pydantic>=2.14.4",
+    "pyyaml>=6.0.4",
+    "swf-base",
+    "swf-records",
+]
+
+[project.scripts]
+planning = "swf_planning.cli:main"
+
+[tool.uv.sources]
+swf-base = { path = "../base", editable = true }
+swf-records = { path = "../records", editable = true }
+
+[build-system]
+requires = ["uv_build>=0.12.17,<0.13.0"]
+build-backend = "uv_build"

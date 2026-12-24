@@ -82,6 +82,15 @@ class DecisionAnswer(Part):
     why: str = ""
 
 
+class PatternBreak(Part):
+    """Where the plan leaves the way this repo does things, and what that is meant to bring."""
+
+    pattern: str
+    justification: str = ""
+    expected_gain: str = ""
+    measured_by: str = ""
+
+
 class ApiBreak(Part):
     route: str = Field(description="METHOD /full/path")
     why: str
@@ -108,6 +117,7 @@ class Plan(Record):
     risks: list[str] = []
     decisions: list[DecisionAnswer] = []
     breaks: list[ApiBreak] = Field([], description="Routes it removes or narrows on purpose")
+    pattern_breaks: list[PatternBreak] = []
     revision: int = Field(1, ge=1)
     status: Literal["draft", "approved"] = "draft"
     approved_by: str = ""

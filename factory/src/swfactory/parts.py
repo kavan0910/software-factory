@@ -28,6 +28,19 @@ def problem(part: str, name: str) -> str | None:
     return None if callable(found) else f"subsystems.{part}: {module} has no function {make!r}"
 
 
+def get(part: str, f, does: type):
+    """A part that keeps nothing between calls: made once for each factory definition. None when it is off."""
+    name = getattr(f.spec.subsystems, part)
+    if name == "off":
+        return None
+    kept = vars(f).setdefault("_parts", {})
+    if kept.get(part, ("",))[0] != name:
+        if why := problem(part, name):
+            raise BadPart(why)
+        kept[part] = (name, make(part, f"swf_{part}:make" if name == "builtin" else name, f.spec, does))
+    return kept[part][1]
+
+
 def make(part: str, name: str, settings, does: type):
     module, _, fn = name.partition(":")
     made = getattr(importlib.import_module(module), fn)(settings)

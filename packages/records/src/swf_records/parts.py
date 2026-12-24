@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol, runtime_checkable
 
 from .models import Change, Check, Finding, Plan
+from .replies import Question, TechReview
 
 
 @dataclass(frozen=True)
@@ -148,6 +149,58 @@ class Security(Protocol):
 
     def tick(self) -> None:
         """Called every few seconds, for upkeep. Keep it short: a scan runs in a process of its own."""
+
+
+# ------------------------------------------------------------------------------------------------ planning
+
+
+class Ask(Protocol):
+    """How a part asks the agent for one piece of work: the PM (`pm`), the technical PM (`tpm`), the Lead (`lead`).
+    A part with agents of its own need not use it. Let what it raises through: it is how a budget stops the work."""
+
+    def __call__(self, role: str, stage: str, inputs: dict) -> Any:
+        """One of swf_records.replies, checked."""
+
+
+@dataclass
+class Request:
+    """What somebody asked for. `ticket` is {key, title, description, type, repo, creator}, and `mission` when it is
+    a piece of something larger. `lessons` are what earlier work taught."""
+
+    ticket: dict
+    lessons: list[dict] = field(default_factory=list)
+
+
+@dataclass
+class Unclear:
+    """What nobody can know from the request. Each question carries the answer the part expects: whoever asks it seals
+    that before the question is posted, and never shows it."""
+
+    questions: list[Question] = field(default_factory=list)
+    technical: list[Question] = field(default_factory=list)  # about how, and none that `questions` already asks
+    about: TechReview | None = None  # what kind of work it is, and how big. The first round only
+
+
+@runtime_checkable
+class Planning(Protocol):
+    """Turns a request into a plan. It proposes and nothing more: who is asked, what is posted, which files are
+    sensitive and who approves are decided by whoever runs it, whatever the plan says about itself."""
+
+    def clarify(self, ask: Ask, work: Request, round: int, unanswered: list[dict], repos: list[str]) -> Unclear:
+        """What to ask before a spec can be written. `unanswered` was asked before and not answered. `repos`: the
+        project has these, and the work may need more than one."""
+
+    def spec(
+        self, ask: Ask, work: Request, answers: list[dict], assumed: list[dict], feedback: str, previous: Plan | None
+    ) -> Plan:
+        """What will be true when it is done: a plan with criteria and no subtasks yet. `feedback` is what a person
+        said about `previous`."""
+
+    def plan(
+        self, ask: Ask, work: Request, agreed: Plan, sensitive: list[str], feedback: str, previous: Plan | None
+    ) -> Plan:
+        """How it will be built. `agreed` is the spec a person approved, and `agreed.size` the first guess at its size.
+        `sensitive` are globs of files a person must approve a change to."""
 
 
 class NoAnswer(RuntimeError):

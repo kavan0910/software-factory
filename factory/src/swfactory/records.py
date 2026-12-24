@@ -16,6 +16,7 @@ from swf_records import Change, Check, Finding, Health, Plan, Record, Release, r
 from . import db
 
 APPROVED = "plan approved by "
+AS_PLANNED = ("touches_sensitive", "touches_schema", "flag", "risks", "breaks", "pattern_breaks")
 STATUS = {"advice": "warn", "not checked": "unavailable"}  # extras.Check -> a record's check
 
 
@@ -60,7 +61,7 @@ def _plan(key: str, repo: str, title: str, spec: dict, p: dict, **more) -> Plan:
         **{k: spec[k] for k in ("summary", "criteria", "assumptions", "out_of_scope", "abuse_cases") if k in spec},
         subtasks=p["subtasks"],
         size=p["size"],
-        **{k: p[k] for k in ("touches_sensitive", "touches_schema", "flag", "risks", "breaks") if k in p},
+        **{k: p[k] for k in AS_PLANNED if k in p},
         decisions=[{**d, "decision": str(d["decision"])} for d in p.get("decisions", [])],
         **more,
     )

@@ -421,8 +421,9 @@ class SubsystemsSpec(Strict):
 
     knowledge: str = "builtin"
     security: str = "builtin"
+    planning: str = "builtin"
 
-    @field_validator("knowledge", "security", mode="before")
+    @field_validator("*", mode="before")
     @classmethod
     def _off(cls, v):
         return "off" if v is False else v  # YAML reads a bare `off` as false

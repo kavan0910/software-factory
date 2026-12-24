@@ -76,6 +76,36 @@
       "title": "DecisionAnswer",
       "type": "object"
     },
+    "PatternBreak": {
+      "additionalProperties": true,
+      "description": "Where the plan leaves the way this repo does things, and what that is meant to bring.",
+      "properties": {
+        "pattern": {
+          "title": "Pattern",
+          "type": "string"
+        },
+        "justification": {
+          "default": "",
+          "title": "Justification",
+          "type": "string"
+        },
+        "expected_gain": {
+          "default": "",
+          "title": "Expected Gain",
+          "type": "string"
+        },
+        "measured_by": {
+          "default": "",
+          "title": "Measured By",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pattern"
+      ],
+      "title": "PatternBreak",
+      "type": "object"
+    },
     "Subtask": {
       "additionalProperties": true,
       "properties": {
@@ -244,6 +274,14 @@
         "$ref": "#/$defs/ApiBreak"
       },
       "title": "Breaks",
+      "type": "array"
+    },
+    "pattern_breaks": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/PatternBreak"
+      },
+      "title": "Pattern Breaks",
       "type": "array"
     },
     "revision": {
