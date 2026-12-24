@@ -214,17 +214,19 @@ def create_app(
 
     # Added before guard_writes, so that one is outermost: a cross-origin or token-less write is refused (403) before
     # anyone is asked to sign in.
-    auth_routes.install(app, con, public_url=public_url)  # accounts, roles and the gate every /api call passes
+    parts = {"knowledge": f.spec.subsystems.knowledge == "builtin"}  # another part has its own pages, and none has none
+    # accounts, roles and the gate every /api call passes
+    auth_routes.install(app, con, public_url=public_url, parts=parts)
     register_integrations(app, con=con, f=f, wake=ops.wake)  # Jira, Sentry, git host, Slack (see auth.py)
     from .project_routes import register as register_projects
 
     register_projects(app, con=con, f=f, wake=ops.wake)  # projects, members, repos (rules in policy.py)
-    from .knowledge_routes import register as register_knowledge
+    if parts["knowledge"]:
+        from .knowledge_routes import register as register_knowledge
+        from .system_routes import register as register_system
 
-    register_knowledge(app, con=con, ops=ops)  # each project's documents
-    from .system_routes import register as register_system
-
-    register_system(app, con=con, f=f, wake=ops.wake)  # the system map and the decisions
+        register_knowledge(app, con=con, ops=ops)  # each project's documents
+        register_system(app, con=con, f=f, wake=ops.wake)  # the system map and the decisions
 
     @app.middleware("http")
     async def guard_writes(request: Request, call_next):

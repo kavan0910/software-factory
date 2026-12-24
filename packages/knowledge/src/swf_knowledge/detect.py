@@ -31,12 +31,12 @@ from typing import Annotated, Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 from swf_base.code import SKIP
+from swf_base.source import Source
 from swf_records import load
 
 from .js_code import JavaScript
 from .paths import ANY, METHODS, Call, Route, clean, split_host
 from .python_code import Python
-from .source import Source
 
 VERSION = 2  # raise it when detection changes, so every repo is read again
 SYSTEM_FILE = ".factory/system.yaml"

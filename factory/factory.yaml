@@ -87,6 +87,10 @@ security:
   scan_review: false       # let the scheduled scan also review the source with a model (paid)
   scan_max_usd: 5
 
+# The parts this factory uses (docs/SETUP.md, "Choosing the parts").
+subsystems:
+  knowledge: builtin                               # builtin | off | package.module:function
+
 paths:
   state_db: .factory-state.nosync/factory.db       # .nosync: iCloud must never sync a live SQLite file
   tracker_db: .factory-state.nosync/tracker.db

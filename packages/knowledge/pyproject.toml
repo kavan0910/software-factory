@@ -1,0 +1,28 @@
+[project]
+name = "swf-knowledge"
+version = "0.1.0"
+description = "Software Factory: what a team knows about its system. Documents, a map of who calls whom, and decisions"
+requires-python = ">=3.12"
+classifiers = ["Private :: Do Not Upload"]
+dependencies = [
+    "httpx>=0.29.0",
+    "mcp>=2.3.0",
+    "pydantic>=2.14.4",
+    "pyyaml>=6.0.4",
+    "swf-base",
+    "swf-records",
+]
+
+[project.optional-dependencies]
+semantic = ["swf-base[semantic]"]
+
+[project.scripts]
+knowledge = "swf_knowledge.cli:main"
+
+[tool.uv.sources]
+swf-base = { path = "../base", editable = true }
+swf-records = { path = "../records", editable = true }
+
+[build-system]
+requires = ["uv_build>=0.12.17,<0.13.0"]
+build-backend = "uv_build"

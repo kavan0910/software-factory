@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import sqlite3
 
-from swf_records import Change, Check, Component, Decision, Finding, Health, Plan, Proof, Record, Release, read, write
+from swf_records import Change, Check, Finding, Health, Plan, Proof, Record, Release, read, write
 
 from . import db
 
@@ -41,20 +41,36 @@ def plan(con: sqlite3.Connection, key: str) -> Plan | None:
         (key,),
     ).fetchone()
     ok = last is not None and last["to_state"] == "implement" and t["state"] not in ("plan", "awaiting-plan-approval")
-    return Plan(
-        ticket=key,
-        repo=t["repo"],
-        title=t["title"],
-        **{k: spec[k] for k in ("summary", "criteria", "assumptions", "out_of_scope", "abuse_cases") if k in spec},
-        subtasks=p["subtasks"],
-        size=p["size"],
-        **{k: p[k] for k in ("touches_sensitive", "touches_schema", "flag", "risks", "breaks") if k in p},
-        decisions=[{**d, "decision": str(d["decision"])} for d in p.get("decisions", [])],
+    return _plan(
+        key,
+        t["repo"],
+        t["title"],
+        spec,
+        p,
         revision=max(1, flags.get("plan_version", 1)),
         status="approved" if ok else "draft",
         approved_by=last["why"].removeprefix(APPROVED) if ok else "",
         approved_at=last["at"] if ok else None,
     )
+
+
+def _plan(key: str, repo: str, title: str, spec: dict, p: dict, **more) -> Plan:
+    return Plan(
+        ticket=key,
+        repo=repo,
+        title=title,
+        **{k: spec[k] for k in ("summary", "criteria", "assumptions", "out_of_scope", "abuse_cases") if k in spec},
+        subtasks=p["subtasks"],
+        size=p["size"],
+        **{k: p[k] for k in ("touches_sensitive", "touches_schema", "flag", "risks", "breaks") if k in p},
+        decisions=[{**d, "decision": str(d["decision"])} for d in p.get("decisions", [])],
+        **more,
+    )
+
+
+def draft(t, plan: dict) -> Plan:
+    """A plan the Lead has just written, before it is stored: what a part is asked about."""
+    return _plan(t.key, t.repo, getattr(t, "title", ""), json.loads(getattr(t, "spec_json", None) or "{}"), plan)
 
 
 def _checks(v: dict) -> list[Check]:
@@ -170,45 +186,6 @@ def findings(con: sqlite3.Connection, repos: list[str]) -> list[Finding]:
             )
         )
     return out
-
-
-def components(con: sqlite3.Connection, project: str) -> list[Component]:
-    """The project's repos as the system map last read them, as that project may see them."""
-    from .knowledge.system_map import Scope
-
-    scope = Scope(con, project)
-    return [
-        Component(
-            name=r.name,
-            repo=r.name,
-            **{k: r.about.get(k) or "" for k in ("kind", "owner", "purpose")},
-            depends_on=[d["name"] for d in scope.depends_on(r)],
-            provides=r.about.get("provides", []),
-            hosts=r.about.get("hosts", []),
-            serves=[x.op for x in r.routes.values()],
-            calls=list(dict.fromkeys(c.op for c in r.calls)),
-            commit=r.sha or "",
-        )
-        for r in scope.repos
-    ]
-
-
-def decisions(con: sqlite3.Connection, project: str, now: float) -> list[Decision]:
-    from .knowledge.decisions import listed
-
-    same = ("title", "context", "status", "temporary", "target", "review_when", "paths", "proposed_by", "proposed_at")
-    return [
-        Decision(
-            id=str(d["id"]),
-            **{k: d[k] for k in same},
-            repo=d["repo"] or "",
-            review_by=d["review_by"] or "",
-            supersedes=str(d["supersedes"] or ""),
-            decided_by=d["decided_by"] or "",
-            decided_at=d["decided_at"],
-        )
-        for d in listed(con, project, now)
-    ]
 
 
 def keep(line, key: str) -> None:

@@ -7,7 +7,7 @@ and Lead background on a ticket (product docs, glossaries, past decisions).
 * Projects: a document belongs to one project, and only that project's tickets and people get it. An admin can mark one
   `shared`, which every project gets. A document in no project and not shared is `unassigned` and served to nobody.
   Every read names its scope: `Store.search` has no default project, so a caller that forgets it fails instead of
-  searching everything. Rules on who may do what are in console/knowledge_routes.py.
+  searching everything. Who may do what is for whoever shows the documents to people to decide.
 * Extraction: .md .txt .rst .csv .json .yaml .log .html (stdlib), .docx (stdlib zip + XML), .pdf (needs `pypdf`).
 * Chunking: heading and paragraph aware. A chunk carries its heading path ("Billing > Refunds") so a fragment keeps its
   context, is at most `chunk_chars` long, and overlaps the previous one by `overlap_chars` so an idea cut at a boundary
@@ -16,7 +16,7 @@ and Lead background on a ticket (product docs, glossaries, past decisions).
   trigrams. It has no network call and no spend, which fits the fake-harness default, and finds shared words, not
   meaning. `fastembed` finds meaning with a small local model (embedding.py). The store records which embedder made
   each vector: a document made by another one is `stale` and left out of the search until `reindex`.
-* Vector store: the factory's SQLite file. Vectors are float32 blobs searched by brute-force cosine, which is exact and
+* Vector store: this part's SQLite file (tables.py). Vectors are float32 blobs searched by brute-force cosine, exact and
   fine up to tens of thousands of chunks; past that, swap `Store.search` for an ANN index.
 * Retrieved text is masked again by the guardrail on the way into the agent call, and sources are cited by name.
 """
@@ -39,10 +39,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
-from . import embedding
-from .db import transaction
-from .guardrails import Masker
-from .knowledge_tables import migrate, migrate_projects  # noqa: F401 - the tables this module reads and writes
+from swf_base import embedding
+from swf_base.masking import Masker
+from swf_base.sqlite import transaction
 
 TEXT_SUFFIXES = {".md", ".markdown", ".txt", ".rst", ".csv", ".json", ".yaml", ".yml", ".log", ".html", ".htm"}
 SUPPORTED = sorted(TEXT_SUFFIXES | {".docx", ".pdf"})
@@ -100,7 +99,7 @@ def _docx_text(data: bytes) -> str:
 
 def _pdf_text(data: bytes) -> str:
     try:
-        from pypdf import PdfReader  # optional: not a dependency of the factory
+        from pypdf import PdfReader  # optional
     except ImportError as e:
         raise KnowledgeError("reading .pdf needs `pip install pypdf`; or upload the text as .md or .txt") from e
     try:
@@ -344,17 +343,6 @@ class Hit:
         return {**out, "url": self.url} if self.url else out
 
 
-def adopt(con: sqlite3.Connection, project: str) -> None:
-    """The first start made the first project: every document that was here is its."""
-    con.execute("UPDATE kb_docs SET project = ? WHERE project IS NULL", (project,))
-
-
-def release(con: sqlite3.Connection, project: str) -> None:
-    """The project is about to be deleted. Its uploads become unassigned (the foreign key does that): a new project of
-    the same name must not inherit them. Its wiki pages go: nothing would keep them up to date."""
-    con.execute("DELETE FROM kb_docs WHERE project = ? AND source != 'upload'", (project,))
-
-
 EVERYTHING = object()  # the scope of a person who looks after the whole factory; never used to answer a search
 
 
@@ -372,7 +360,7 @@ class _Ready:
 
 class Store:
     def __init__(self, con: sqlite3.Connection, embedder: Embedder, spec, guard_spec=None, clock=None):
-        """`spec` is config.RagSpec; `guard_spec` is config.GuardrailSpec (None: documents are stored unmasked)."""
+        """`spec` is settings.Rag; `guard_spec` is settings.Guardrails (None: documents are stored unmasked)."""
         import time
 
         self.con, self.embedder, self.spec, self.guard = con, embedder, spec, guard_spec

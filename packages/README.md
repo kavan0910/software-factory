@@ -5,9 +5,30 @@ The parts of the factory that can be installed without the factory.
 | Package | What it is | Needs |
 | --- | --- | --- |
 | [`records`](records/) | The six records the parts exchange, as versioned formats | pydantic, pyyaml |
+| [`knowledge`](knowledge/) | What a team knows about its system: documents, a map of who calls whom, decisions | the two others, httpx, mcp |
 | [`base`](base/) | What every part shares: masking, secrets, git safety, SQLite, embeddings | nothing (`semantic`: fastembed) |
 
 A package may import `swf_base` and `swf_records`, and never the factory or another part. A test checks it.
+
+## Using one part alone
+
+**Knowledge**, on your machine, for you and your coding agent. No factory, no server and no account:
+
+```bash
+uv tool install ./packages/knowledge
+knowledge init                                    # then name your projects and repos in .knowledge/knowledge.yaml
+knowledge map --project shop --refresh            # what the repos serve, and who calls whom
+knowledge kb add docs/*.md --project shop
+claude mcp add shop -- knowledge --home "$PWD/.knowledge" mcp --project shop
+```
+
+The agent can then search the documents, ask who calls a route before it changes one, and propose a decision. Only a
+person can make a decision active: `knowledge decision --project shop activate 1`.
+
+## Replacing a part in the factory
+
+`swf_records.parts` says what the factory asks of a part, and `swf_records.testing` has the tests a stand-in must pass.
+Name yours in `factory.yaml`, or say `off`: see [Choosing the parts](../docs/SETUP.md#choosing-the-parts).
 
 ## The six records
 

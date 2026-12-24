@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import importlib.util
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -19,6 +21,21 @@ from swfactory.workspace import Workspace
 ROOT = Path(__file__).resolve().parents[1]
 HOUR = 3600.0
 
+# The factory has to work without its knowledge part. With swf-knowledge uninstalled these tests run with
+# `knowledge: off`, and the ones about that part are left out: files that import it, and tests that ask for `knows`.
+KNOWS = importlib.util.find_spec("swf_knowledge") is not None
+collect_ignore = [
+    p.name
+    for p in Path(__file__).parent.glob("test_*.py")
+    if not KNOWS and re.search(r"^(from|import) swf_knowledge", p.read_text(), re.M)
+]
+
+
+@pytest.fixture
+def knows():
+    if not KNOWS:
+        pytest.skip("swf-knowledge is not installed")
+
 
 @pytest.fixture(autouse=True)
 def quiet_desktop(monkeypatch):
@@ -26,6 +43,19 @@ def quiet_desktop(monkeypatch):
     monkeypatch.setattr(alerts, "notify_macos", lambda title, message: None)
     yield
     alerts._POOL.submit(lambda: None).result()  # the last alert is out before the stand-ins go away
+
+
+def commit(path: Path, files: dict[str, str | bytes]) -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    git = lambda *a: subprocess.run(["git", *a], cwd=path, check=True, capture_output=True)  # noqa: E731
+    if not (path / ".git").exists():
+        git("init", "-q", "-b", "main")
+    for rel, body in files.items():
+        (path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (path / rel).write_bytes(body.encode() if isinstance(body, str) else body)
+    git("add", "-A")
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x")
+    return path
 
 
 class Clock:
@@ -132,6 +162,8 @@ def factory_root(tmp_path: Path) -> Path:
     origin = make_origin(tmp_path)
     cfg = yaml.safe_load((dst / "factory.yaml").read_text())
     cfg["runner"]["kind"] = "local"
+    if not KNOWS:
+        cfg["subsystems"] = {"knowledge": "off"}
     cfg["verify"] = {"e2e": False, "perf": False}
     cfg["release"] = {"enabled": False}  # tests that release turn it on with local staging
     cfg["repos"] = {"pilot-tasktracker": {"url": str(origin), "default_branch": "main"}}
@@ -168,6 +200,11 @@ class Line:
         )
         if hold:
             db.set_control(self.con, "hold", ",".join(hold))
+
+    @property
+    def kcon(self):
+        """The knowledge part's own database."""
+        return self.orch.knowledge.con
 
     def ticket(
         self,

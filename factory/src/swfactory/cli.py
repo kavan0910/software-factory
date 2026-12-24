@@ -55,9 +55,9 @@ from pathlib import Path
 
 from swf_records import KINDS, dump
 
-from . import alerts, bench, clarify, db, improver, kb_cli, scoring, trust
+from . import alerts, bench, clarify, db, improver, scoring, trust
 from . import metrics as M
-from .config import FactoryConfigError, load_factory, validate
+from .config import Factory, FactoryConfigError, load_factory, validate
 from .githost import GhCli
 from .harness import DailyBudgetExceeded, HarnessContext, make_harness
 from .lessons import Lessons
@@ -287,14 +287,16 @@ def cmd_runs(args) -> int:
 
 
 def cmd_backup(args) -> int:
-    """Copy the state and tracker databases with SQLite's online backup (safe while the runner writes) (OPS-2)."""
+    """Copy the state, tracker and knowledge databases with SQLite's online backup: safe while it runs (OPS-2)."""
     import sqlite3
 
-    f, _ = _setup(args)
+    f, con = _setup(args)
     dest = Path(args.to or f.path(".factory-backups.nosync")) / time.strftime("%Y%m%d-%H%M%S")
     dest.mkdir(parents=True, exist_ok=True)
-    for name in ("state_db", "tracker_db"):
-        src = f.path(getattr(f.spec.paths, name))
+    from .knowledge_part import home
+
+    files = {name: f.path(getattr(f.spec.paths, name)) for name in ("state_db", "tracker_db")}
+    for name, src in {**files, "knowledge": home(con)}.items():
         if not src.exists():
             continue
         with sqlite3.connect(str(src)) as a, sqlite3.connect(str(dest / src.name)) as b:
@@ -852,40 +854,28 @@ def cmd_mcp(args) -> int:  # pragma: no cover - stdio loop
     return 0
 
 
-def cmd_map(args) -> int:
-    """What the project's repos serve and who calls whom. --refresh reads their default branches now."""
-    from . import projects
-    from .knowledge import system_map as sm
+def _knowledge(args):
+    """Our knowledge part, for the commands that look after it."""
+    from . import knowledge_part, projects
 
     f, con = _setup(args)
+    projects.seed_default(con, f.spec)
     projects.apply_repos(f, con)
-    names = projects.project_repo_names(con, args.project)
-    if not con.execute("SELECT 1 FROM projects WHERE id = ?", (args.project,)).fetchone():
-        sys.exit(f"no project called {args.project}")
-    if args.refresh:
-        for n in names:
-            if n in f.spec.repos:
-                spec = f.spec.repos[n]
-                sm.refresh(con, n, spec.url, spec.default_branch, sm.stores_of(f), time.time())
-    scope = sm.Scope(con, args.project)
-    if args.who:
-        view = scope.who_uses(args.who)
-        print(json.dumps(view, indent=2))
-        return 0
-    view = scope.view()
-    if args.json:
-        print(json.dumps(view, indent=2))
-        return 0
-    for c in view["components"]:
-        print(f"{c['repo']} ({c['kind'] or 'unknown kind'}, at {(c['sha'] or 'never read')[:12]}): {c['purpose']}")
-        for r in c["routes"]:
-            print(f"  {r['op']:<48} {r['source']}{'' if r['exact'] else ', address is a guess'}")
-    for u in view["uses"]:
-        if u["caller"] != u["provider"]:
-            print(f"{u['caller']} -> {u['provider']}: {u['op']} ({u['source']})")
-    for x in view["not_known"]:
-        print(f"not known: {x}")
-    return 0
+    try:
+        return knowledge_part.builtin(f, con)
+    except knowledge_part.KnowledgeOff as e:
+        sys.exit(str(e))
+
+
+def cmd_map(args) -> int:
+    """What the project's repos serve and who calls whom. --refresh reads their default branches now."""
+    part = _knowledge(args)
+    from swf_knowledge.cli import show_map
+
+    try:
+        return show_map(part, args.project, refresh=args.refresh, who=args.who, as_json=args.json)
+    except ValueError as e:
+        sys.exit(str(e))
 
 
 def cmd_records(args) -> int:
@@ -893,14 +883,17 @@ def cmd_records(args) -> int:
     from . import projects, records
 
     f, con = _setup(args)
+    projects.seed_default(con, f.spec)
     projects.apply_repos(f, con)
     if not con.execute("SELECT 1 FROM projects WHERE id = ?", (args.project,)).fetchone():
         sys.exit(f"no project called {args.project}")
     repos = projects.project_repo_names(con, args.project)
-    if args.kind == "component":
-        out = records.components(con, args.project)
-    elif args.kind == "decision":
-        out = records.decisions(con, args.project, time.time())
+    if args.kind in ("component", "decision"):
+        k = _knowledge(args)
+        from swf_knowledge import export
+
+        ours = args.kind == "component"
+        out = export.components(k.con, args.project) if ours else export.decisions(k.con, args.project, time.time())
     elif args.kind == "finding":
         out = records.findings(con, repos)
     elif args.kind == "release":
@@ -921,37 +914,39 @@ def cmd_records(args) -> int:
 
 def cmd_decision(args) -> int:
     """Decision records of a project. Making one active, or ending one, is a person's act: this command is one."""
-    from .knowledge import decisions as d
+    part = _knowledge(args)
+    from swf_knowledge.cli import decide
 
-    _, con = _setup(args)
-    now = time.time()
     try:
-        if args.dcmd == "add":
-            made = d.propose(
-                con, args.project, title=args.title, context=args.context, repo=args.repo or "", by=args.by, now=now,
-                temporary=bool(args.target), target=args.target, review_by=args.review_by, review_when=args.review_when,
-                paths=args.path, supersedes=args.supersedes,
-            )  # fmt: skip
-            print(f"decision {made['id']} proposed; make it active: factory decision activate {made['id']}")
-        elif args.dcmd == "activate":
-            print(f"decision {d.activate(con, args.project, args.id, args.by, now)['id']} is active")
-        elif args.dcmd == "retire":
-            print(f"decision {d.retire(con, args.project, args.id, args.by, now, args.why)['id']} is retired")
-        else:
-            for x in d.listed(con, args.project, now):
-                word = "active, OVERDUE" if x["overdue"] else x["status"]
-                print(f"{x['id']:>4} {word:<16} {x['repo'] or 'every repo'}: {x['title']}")
-                if x["temporary"]:
-                    print(f"     goal: {x['target']}")
-    except d.DecisionError as e:
+        return decide(part, args, "factory")
+    except ValueError as e:
         sys.exit(str(e))
-    return 0
 
 
-def cmd_knowledge_mcp(args) -> int:  # pragma: no cover - stdio loop, started for real in test_knowledge_mcp.py
-    from .knowledge.mcp import main as serve
+def _settings_only(root) -> Factory:
+    """The factory with its factory.yaml and nothing else read."""
+    from . import config
 
-    serve(_root(args), args.project)
+    problems: list[str] = []
+    spec = config._load_spec(Path(root).resolve(), problems)
+    if spec is None:
+        raise SystemExit("factory.yaml cannot be read:\n" + "\n".join(problems))
+    return config.Factory.model_construct(root=Path(root).resolve(), spec=spec, added_repos=set())
+
+
+def cmd_knowledge_mcp(args) -> int:  # pragma: no cover - stdio loop, started for real in the tests
+    """It needs factory.yaml and the databases, and nothing else of the factory: no tracker, no agents and no ticket.
+    So it can serve a team that only keeps its documents, its map and its decisions here."""
+    from . import knowledge_part
+
+    f = _settings_only(_root(args))
+    con = db.connect(f.path(f.spec.paths.state_db))
+    part = knowledge_part.builtin(f, con)
+    from swf_knowledge.mcp import build_server
+
+    build_server(
+        part, args.project, refresh=lambda: knowledge_part.builtin(f, con), version=f.spec.version
+    ).run("stdio")
     return 0
 
 
@@ -1125,6 +1120,31 @@ def cmd_redteam(args) -> int:
     return 0
 
 
+def _knowledge_commands(sub) -> None:
+    """The commands that look after the knowledge part. Without it they say what is missing."""
+    try:
+        from swf_knowledge import cli as knowledge_args
+        from swf_knowledge import kb_cli
+    except ModuleNotFoundError as e:
+        if e.name != "swf_knowledge":
+            raise
+        for name in ("kb", "map", "decision", "knowledge-mcp"):
+            gone = sub.add_parser(name, help="needs swf-knowledge, which is not installed")
+            gone.add_argument("rest", nargs="*")
+            gone.set_defaults(fn=lambda args: sys.exit("this needs the knowledge part: install swf-knowledge"))
+        return
+    kb_cli.register(sub, _ops)
+    km = sub.add_parser("knowledge-mcp", help="a project's map, decisions and documents over MCP (stdio)")
+    km.add_argument("--project", required=True)
+    km.set_defaults(fn=cmd_knowledge_mcp)
+    mp = sub.add_parser("map", help="what a project's repos serve and who calls whom")
+    knowledge_args.map_arguments(mp)
+    mp.set_defaults(fn=cmd_map)
+    de = sub.add_parser("decision", help="what the team decided about the code, and temporary designs")
+    knowledge_args.decision_arguments(de)
+    de.set_defaults(fn=cmd_decision)
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="factory", description="Software Factory")
     p.add_argument("--root", default=".", help="factory repo root (where factory.yaml is)")
@@ -1238,7 +1258,7 @@ def main(argv: list[str] | None = None) -> int:
     se.add_argument("note")
     se.add_argument("--by", default="operator")
     se.set_defaults(fn=cmd_steer)
-    kb_cli.register(sub, _ops)
+    _knowledge_commands(sub)
     gd = sub.add_parser("guard", help="show what the input guardrail would send a model for this text ('-': stdin)")
     gd.add_argument("text")
     gd.set_defaults(fn=cmd_guard)
@@ -1253,39 +1273,11 @@ def main(argv: list[str] | None = None) -> int:
     ho.add_argument("--by", default="operator")
     ho.set_defaults(fn=cmd_handoff)
     sub.add_parser("mcp", help="the factory MCP server over stdio").set_defaults(fn=cmd_mcp)
-    km = sub.add_parser("knowledge-mcp", help="a project's map, decisions and documents over MCP (stdio)")
-    km.add_argument("--project", required=True)
-    km.set_defaults(fn=cmd_knowledge_mcp)
-    mp = sub.add_parser("map", help="what a project's repos serve and who calls whom")
-    mp.add_argument("--project", default="default")
-    mp.add_argument("--refresh", action="store_true", help="read the default branches now")
-    mp.add_argument("--who", metavar="ROUTE", help='who calls it, such as "GET /api/tasks/{id}"')
-    mp.add_argument("--json", action="store_true")
-    mp.set_defaults(fn=cmd_map)
     rc = sub.add_parser("records", help="what the factory knows, in the formats its parts exchange (JSON)")
     rc.add_argument("kind", choices=list(KINDS))
     rc.add_argument("--project", default="default")
     rc.add_argument("--ticket", metavar="KEY", help="plan, change, release: only this ticket's")
     rc.set_defaults(fn=cmd_records)
-    de = sub.add_parser("decision", help="what the team decided about the code, and temporary designs")
-    de.add_argument("--project", default="default")
-    de.add_argument("--by", default=os.environ.get("USER", "operator"))
-    de.set_defaults(fn=cmd_decision)
-    dsub = de.add_subparsers(dest="dcmd")
-    dsub.add_parser("list")
-    da = dsub.add_parser("add")
-    da.add_argument("--title", required=True)
-    da.add_argument("--context", required=True, help="what the code does today, and why")
-    da.add_argument("--repo", help="only this repo (default: every repo of the project)")
-    da.add_argument("--path", action="append", help="a glob in the repo, such as src/auth/** (may be given again)")
-    da.add_argument("--target", default="", help="makes it temporary: the design that should replace it")
-    da.add_argument("--review-by", default="", metavar="2027-03-31")
-    da.add_argument("--review-when", default="", help="a condition to look at it again")
-    da.add_argument("--supersedes", type=int, metavar="ID")
-    dsub.add_parser("activate").add_argument("id", type=int)
-    dr = dsub.add_parser("retire")
-    dr.add_argument("id", type=int)
-    dr.add_argument("--why", default="")
     se = sub.add_parser("security", help="source review and scanners over a repo's whole code")
     sesub = se.add_subparsers(dest="scmd", required=True)
     ss = sesub.add_parser("scan")
@@ -1401,7 +1393,7 @@ def main(argv: list[str] | None = None) -> int:
     rp2.add_argument("--days", type=float, help="older than this (default: runs_retention_days in factory.yaml)")
     rp2.add_argument("--apply", action="store_true", help="really delete; without it, only report")
     ru.set_defaults(fn=cmd_runs)
-    bk = sub.add_parser("backup", help="copy the state and tracker databases (safe while the runner writes)")
+    bk = sub.add_parser("backup", help="copy the state, tracker and knowledge databases (safe while the runner writes)")
     bk.add_argument("--to", help="folder for dated backups (default .factory-backups.nosync/)")
     bk.add_argument("--keep", type=int, default=0, help="keep only the newest N backups in that folder")
     bk.set_defaults(fn=cmd_backup)

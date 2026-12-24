@@ -1,7 +1,7 @@
 """The system map: what every repo is for, which routes it serves, which it calls, and so who uses whom.
 
 Each fact says whether it was detected in the code or declared in the repo's `.factory/system.yaml`, and at which
-commit. The map is read again when a default branch moves, from the runner's tick.
+commit. The map is read again when a default branch moves, from the tick.
 
 Who may see what: everything that leaves here is for one project (`Scope`). A repo can be in several projects, so a
 caller, a dependency or a route that belongs to a repo outside this one is only ever "outside this project".
@@ -22,9 +22,10 @@ from pathlib import Path
 
 from swf_base.git import WorkspaceError
 from swf_base.redaction import redact
+from swf_base.source import Source, fetch
+from swf_base.sqlite import event, get_control, set_control, transaction
 
-from .. import db, projects
-from . import detect, source
+from . import detect, tables
 from .paths import ANY, Call, Route, best, shape
 
 OUTSIDE = "outside this project"
@@ -42,11 +43,11 @@ def refresh(con: sqlite3.Connection, repo: str, url: str, branch: str, stores: P
     old = con.execute("SELECT sha, version, error FROM map_repos WHERE repo = ?", (repo,)).fetchone()
     try:
         store = stores / repo
-        sha = source.fetch(store, url, branch)
+        sha = fetch(store, url, branch)
         if old and old["sha"] == sha and old["version"] == detect.VERSION:
             con.execute("UPDATE map_repos SET checked_at = ?, error = '' WHERE repo = ?", (now, repo))
             return False
-        src = source.Source(store, sha)
+        src = Source(store, sha)
         facts = detect.scan(src)
     except Exception as e:  # noqa: BLE001 - any repo can be broken in any way; the line must go on
         slow = isinstance(e, subprocess.TimeoutExpired)
@@ -59,10 +60,10 @@ def refresh(con: sqlite3.Connection, repo: str, url: str, branch: str, stores: P
             (repo, now, why),
         )
         if not old or old["error"] != why:  # said once, not on every try
-            db.event(con, None, "system_map_error", now, repo=repo, error=why)
+            event(con, None, "system_map_error", now, repo=repo, error=why)
         return False
     save(con, repo, sha, facts, src.files, now)
-    db.event(con, None, "system_map", now, repo=repo, sha=sha[:12], routes=len(facts.routes), calls=len(facts.calls))
+    event(con, None, "system_map", now, repo=repo, sha=sha[:12], routes=len(facts.routes), calls=len(facts.calls))
     return True
 
 
@@ -82,7 +83,7 @@ def about(facts: detect.Facts) -> dict:
 
 
 def save(con: sqlite3.Connection, repo: str, sha: str, facts: detect.Facts, files: list[str], now: float) -> None:
-    with db.transaction(con):
+    with transaction(con):
         con.execute(
             "INSERT INTO map_repos (repo, sha, version, checked_at, scanned_at, about_json, files_json)"
             " VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (repo) DO UPDATE SET sha = excluded.sha, error = '',"
@@ -123,42 +124,34 @@ def _facts(facts: detect.Facts):
         yield "call", "declared", Call(m, p, detect.SYSTEM_FILE), {"host": "", "loose": False}
 
 
-def stores_of(f) -> Path:
-    return f.path(f.spec.paths.work) / "maps"
-
-
-def due(con: sqlite3.Connection, f, now: float) -> list[str]:
+def due(con: sqlite3.Connection, now: float, every_s: float) -> list[str]:
     seen = {r["repo"]: r["checked_at"] for r in con.execute("SELECT repo, checked_at FROM map_repos")}
-    wanted, every_s = {r for r in db.get_control(con, WANTED).split(",") if r}, f.spec.system_map.every_min * 60
-    late = [r for r in f.spec.repos if r in wanted or r not in seen or now - seen[r] >= every_s]
+    wanted = {r for r in get_control(con, WANTED).split(",") if r}
+    names = [r["name"] for r in con.execute("SELECT name FROM repos")]
+    late = [r for r in names if r in wanted or r not in seen or now - seen[r] >= every_s]
     return sorted(late, key=lambda r: (r not in wanted, seen.get(r, 0)))  # asked for first, then the longest ago
 
 
-def tick(line) -> None:
-    """Look at the repos that were not looked at for a while. An extra: whatever goes wrong, the line goes on."""
-    con, f = line.con, line.f
-    if not f.spec.system_map.enabled:
-        return
+def tick(con: sqlite3.Connection, stores: Path, clock, every_s: float) -> None:
+    """Look at the repos that were not looked at for a while. Whatever goes wrong is recorded, and never raised."""
     try:
         began = time.monotonic()
-        for repo in due(con, f, line.clock()):
-            spec = f.spec.repos[repo]
-            wanted = [r for r in db.get_control(con, WANTED).split(",") if r and r != repo]
-            db.set_control(con, WANTED, ",".join(wanted))
-            refresh(con, repo, spec.url, spec.default_branch, stores_of(f), line.clock())
+        for repo in due(con, clock(), every_s):
+            r = con.execute("SELECT url, branch FROM repos WHERE name = ?", (repo,)).fetchone()
+            wanted = [x for x in get_control(con, WANTED).split(",") if x and x != repo]
+            set_control(con, WANTED, ",".join(wanted))
+            refresh(con, repo, r["url"], r["branch"], stores, clock())
             if time.monotonic() - began > TICK_S:
                 break
-        for r in con.execute("SELECT repo FROM map_repos").fetchall():
-            if r["repo"] not in f.spec.repos:  # the factory no longer works on it
-                con.execute("DELETE FROM map_repos WHERE repo = ?", (r["repo"],))
+        con.execute("DELETE FROM map_repos WHERE repo NOT IN (SELECT name FROM repos)")  # nobody works on it any more
     except Exception as e:  # noqa: BLE001
-        db.event(con, None, "system_map_error", line.clock(), error=type(e).__name__)
+        event(con, None, "system_map_error", clock(), error=type(e).__name__)
 
 
 def ask(con: sqlite3.Connection, repos: list[str]) -> None:
     """Have the runner look at these repos on its next tick."""
-    have = [r for r in db.get_control(con, WANTED).split(",") if r]
-    db.set_control(con, WANTED, ",".join(dict.fromkeys([*have, *repos])))
+    have = [r for r in get_control(con, WANTED).split(",") if r]
+    set_control(con, WANTED, ",".join(dict.fromkeys([*have, *repos])))
 
 
 # ------------------------------------------------------------------------------------------------ reading it
@@ -212,7 +205,7 @@ class Map:
         self.projects: dict[str, set[str]] = {}
         for r in con.execute("SELECT project, repo FROM project_repos"):
             self.projects.setdefault(r["repo"], set()).add(r["project"])
-        self.known = set(self.repos) | set(self.projects) | {r[0] for r in con.execute("SELECT name FROM extra_repos")}
+        self.known = set(self.repos) | set(self.projects) | {r[0] for r in con.execute("SELECT name FROM repos")}
 
     def depends(self, a: str, b: str) -> bool:
         """a says it needs b, by its name or by a package b provides."""
@@ -253,7 +246,7 @@ class Scope:
 
     def __init__(self, con: sqlite3.Connection, project: str | None, own: str | None = None):
         self.map = Map(con)
-        self.names = list(dict.fromkeys([*([own] if own else []), *projects.project_repo_names(con, project)]))
+        self.names = list(dict.fromkeys([*([own] if own else []), *tables.repos_of(con, project)]))
         self.repos = [self.map.repos[n] for n in self.names if n in self.map.repos]
 
     def name(self, repo: str) -> str:

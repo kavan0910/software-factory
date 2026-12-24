@@ -14,19 +14,19 @@ def edit_yaml(path: Path, fn) -> None:
     path.write_text(yaml.safe_dump(data, sort_keys=False))
 
 
-def test_repo_factory_definition_is_valid():
+def test_repo_factory_definition_is_valid(knows):
     assert validate(ROOT) == []
     f = load_factory(ROOT)
     assert {"pm", "tpm", "lead"} <= f.agents.keys()
     assert f.blueprint.start == "intake"
 
 
-def test_cli_validate(capsys):
+def test_cli_validate(knows, capsys):
     assert main(["--root", str(ROOT), "validate"]) == 0
     assert "factory validate: OK" in capsys.readouterr().out
 
 
-def test_blueprint_allows_only_declared_and_global_moves():
+def test_blueprint_allows_only_declared_and_global_moves(knows):
     bp = load_factory(ROOT).blueprint
     assert bp.allowed("intake", "clarify")
     assert not bp.allowed("intake", "pr")  # skipping the line is rejected

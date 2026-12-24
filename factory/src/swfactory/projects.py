@@ -10,7 +10,7 @@ that owns "PAY"), and each person has a role in each project they are attached t
 An admin (the account role) sees and manages every project, repo and member. A non-admin sees only the projects they
 belong to, and a ticket in any other project does not exist for them: it answers 404, never 403, so ticket keys
 cannot be probed. Whole-factory controls (API keys, integrations, pausing the line) are not project data and stay with
-the account roles `admin` and `manager`. The knowledge base is project data (rag.py): members read and search their
+the account roles `admin` and `manager`. The knowledge base is project data too: members read and search their
 project's documents, its managers add and remove them, and only an admin shares one with every project.
 
 `ticket_repos` says which repos a ticket may change. It is many-to-many already; the pipeline still works on the
@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from . import auth, db, rag
+from . import auth, db, knowledge_part
 
 if TYPE_CHECKING:
     from .config import Factory, FactorySpec
@@ -129,7 +129,7 @@ def seed_default(con: sqlite3.Connection, spec: FactorySpec) -> bool:
                     "INSERT INTO project_repos (project, repo, position) VALUES (?, ?, ?)", (DEFAULT_ID, repo, i)
                 )
             con.execute("UPDATE tickets SET project = ? WHERE project IS NULL", (DEFAULT_ID,))
-            rag.adopt(con, DEFAULT_ID)
+            knowledge_part.adopt(con, DEFAULT_ID)
             con.execute(
                 "INSERT OR IGNORE INTO ticket_repos (ticket, repo) SELECT key, repo FROM tickets",
             )
@@ -350,7 +350,7 @@ def delete_project(con: sqlite3.Connection, pid: str) -> None:
             f"this project still has {n} ticket{'s' if n != 1 else ''}; a project with history cannot be deleted", 409
         )
     with db.transaction(con):
-        rag.release(con, pid)
+        knowledge_part.forget(con, pid)
         con.execute("DELETE FROM projects WHERE id = ?", (pid,))
 
 
@@ -610,6 +610,7 @@ def apply_repos(f: Factory, con: sqlite3.Connection) -> None:
 
     for r in con.execute("SELECT name, url, default_branch, profile FROM extra_repos"):
         if r["name"] not in f.spec.repos:
+            f.added_repos.add(r["name"])
             f.spec.repos[r["name"]] = RepoSpec(url=r["url"], default_branch=r["default_branch"], profile=r["profile"])
 
 

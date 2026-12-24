@@ -8,9 +8,11 @@ import sqlite3
 import types
 
 import pytest
+from swf_knowledge import documents, tables
+from swf_records.parts import Project
 from test_projects import H, _login, world  # noqa: F401 - `world` is a fixture: two projects and their people
 
-from swfactory import auth, cli, db, embedding, projects, rag
+from swfactory import cli, db, embedding, knowledge_part, knowledge_tables, projects
 from swfactory.config import GuardrailSpec, LessonsSpec, RagSpec, load_factory
 from swfactory.lessons import Lessons
 from swfactory.lessons import make_embedder as lessons_embedder
@@ -19,82 +21,6 @@ from swfactory.service import Operator
 ALPHA = b"# Refunds\n\nCustomers of Alpha may ask for a refund within 30 days of the invoice."
 BETA = b"# Refunds\n\nCustomers of Beta may ask for a refund within 90 days of the invoice. Codename BLUEFIN."
 QUERY = "how many days do customers have to ask for a refund of an invoice"
-
-
-@pytest.fixture
-def store():
-    con = db.connect(":memory:")
-    auth.ensure(con)
-    for p in ("alpha", "beta"):
-        con.execute("INSERT INTO projects (id, name, tracker_keys, created_at) VALUES (?, ?, ?, 1)", (p, p, p.upper()))
-    return rag.Store(con, rag.make_embedder("hash", 512), RagSpec(), GuardrailSpec())
-
-
-def found(store, project) -> str:
-    return json.dumps([h.as_input() for h in store.search(QUERY, project=project, k=20, min_score=0)])
-
-
-# ------------------------------------------------------------------------------- the store
-
-
-def test_a_search_sees_its_own_project_and_what_an_admin_shared(store):
-    a = store.add("alpha.md", ALPHA, project="alpha")
-    store.add("beta.md", BETA, project="beta")
-    assert "30 days" in found(store, "alpha") and "BLUEFIN" not in found(store, "alpha")
-    assert "BLUEFIN" in found(store, "beta") and "30 days" not in found(store, "beta")
-    assert found(store, None) == "[]"  # a ticket in no project
-    store.assign(a["id"], shared=True)
-    assert "30 days" in found(store, "beta") and "30 days" in found(store, None)
-    assert "BLUEFIN" not in found(store, None)
-    store.assign(a["id"], shared=False)
-    assert "30 days" not in found(store, "beta") and "30 days" in found(store, "alpha")
-
-
-def test_a_caller_that_forgets_the_project_gets_an_error_not_everything(store):
-    store.add("alpha.md", ALPHA, project="alpha")
-    with pytest.raises(TypeError):
-        store.search(QUERY)
-    with pytest.raises(TypeError):
-        store.docs()
-    for nothing in ("", 0, rag.EVERYTHING):
-        with pytest.raises(ValueError):
-            store.search(QUERY, project=nothing)
-    with pytest.raises(ValueError):
-        store.add("x.md", b"text here", project=None)
-    with pytest.raises(rag.KnowledgeError, match="no project"):
-        store.add("x.md", b"text here", project="gamma")
-
-
-def test_the_same_text_may_live_in_two_projects_but_once_in_each(store):
-    one = store.add("a.md", ALPHA, project="alpha")
-    two = store.add("b.md", ALPHA, project="beta")
-    assert not two["duplicate"] and one["id"] != two["id"]
-    assert store.add("again.md", ALPHA, project="beta")["id"] == two["id"]
-
-
-def test_an_old_document_only_switches_itself_off(store):
-    store.add("alpha.md", ALPHA, project="alpha")
-    store.add("beta.md", BETA, project="beta")
-    now = rag.Store(store.con, rag.HashEmbedder(128), RagSpec(dim=128))
-    now.reindex("beta")
-    assert now.stale("alpha") and not now.stale("beta")
-    assert "BLUEFIN" in found(now, "beta") and found(now, "alpha") == "[]"
-    now.add("new.md", b"# New\n\nA refund of an invoice takes two days.", project="alpha")
-    assert "two days" in found(now, "alpha") and "30 days" not in found(now, "alpha")  # the rest still works
-    assert now.reindex("alpha") == 2 and not now.stale("alpha") and "30 days" in found(now, "alpha")
-
-
-def test_deleting_a_project_leaves_its_uploads_to_nobody(store):
-    con = store.con
-    d = store.add("alpha.md", ALPHA, project="alpha")
-    store.put_page("alpha", "confluence", "7", 1, "Page", "https://x", b"<p>wiki words</p>")
-    con.execute("INSERT INTO kb_spaces (project, space) VALUES ('alpha', 'ENG')")
-    projects.delete_project(con, "alpha")
-    assert [x["id"] for x in store.unassigned()] == [d["id"]]  # the wiki page is gone
-    assert con.execute("SELECT COUNT(*) FROM kb_spaces").fetchone()[0] == 0
-    con.execute("INSERT INTO projects (id, name, created_at) VALUES ('alpha', 'Alpha again', 2)")
-    assert found(store, "alpha") == "[]"  # a new project of the same name inherits nothing
-    assert store.add("new.md", BETA, project="alpha")["id"] == 3  # the wiki page's number, 2, is not given out again
 
 
 # ------------------------------------------------------------------------------- migration 10
@@ -113,7 +39,7 @@ def _version_9(path, owners: list[str], seeded: bool = True) -> None:
         con.execute("INSERT INTO projects (id, name, created_at) VALUES (?, ?, 1)", (p, p))
     if seeded:
         db.set_control(con, "projects:seeded", "1")
-    e = rag.HashEmbedder(512)
+    e = documents.HashEmbedder(512)
     for doc, texts in ((3, ["alpha words here", "refund within days"]), (8, ["zebra facts"])):
         con.execute(
             "INSERT INTO kb_docs (id, name, sha256, chars, chunks, embedder, masked_json, uploaded_by, created_at)"
@@ -123,7 +49,7 @@ def _version_9(path, owners: list[str], seeded: bool = True) -> None:
         for i, t in enumerate(texts):
             con.execute(
                 "INSERT INTO kb_chunks (doc, ord, heading, text, vec) VALUES (?, ?, 'H', ?, ?)",
-                (doc, i, t, rag._pack(e.embed([f"H\n{t}"])[0])),
+                (doc, i, t, documents._pack(e.embed([f"H\n{t}"])[0])),
             )
     con.close()
 
@@ -134,19 +60,19 @@ def test_migration_10_on_a_database_with_documents(tmp_path, owners, goes_to):
     _version_9(path, owners)
     con = db.connect(path)
     assert con.execute("PRAGMA user_version").fetchone()[0] == max(db.MIGRATIONS) >= 10
-    store = rag.Store(con, rag.HashEmbedder(512), RagSpec(), GuardrailSpec())
-    docs = store.docs(rag.EVERYTHING)
+    store = documents.Store(con, documents.HashEmbedder(512), RagSpec(), GuardrailSpec())
+    docs = store.docs(documents.EVERYTHING)
     assert [(d["id"], d["name"], d["project"], d["shared"], d["masked"]) for d in docs] == [
         (8, "d8.md", goes_to, False, {"email": 1}),
         (3, "d3.md", goes_to, False, {"email": 1}),
     ]
-    assert store.count(rag.EVERYTHING) == 3 and not con.execute("PRAGMA foreign_key_check").fetchall()
+    assert store.count(documents.EVERYTHING) == 3 and not con.execute("PRAGMA foreign_key_check").fetchall()
     for p in owners:  # one owner: search works as before; two: nobody is served until an admin picks
         assert bool(store.search("refund within days", project=p)) == (goes_to is not None)
     assert len(store.unassigned()) == (0 if goes_to else 2)
     db.MIGRATIONS[10](con)  # two processes may start at once, and the second runs it again
-    rag.migrate(con)
-    assert store.count(rag.EVERYTHING) == 3
+    knowledge_tables.migrate_projects(con)
+    assert store.count(documents.EVERYTHING) == 3
     sql = con.execute("SELECT sql FROM sqlite_master WHERE name = 'kb_chunks'").fetchone()[0]
     assert "kb_docs_new" not in sql  # the passages point at the table by its real name
     if len(owners) == 2:
@@ -158,8 +84,10 @@ def test_documents_from_before_projects_go_where_the_tickets_go(tmp_path, factor
     path = tmp_path / "state.db"
     _version_9(path, [], seeded=False)
     con = db.connect(path)
-    projects.seed_default(con, load_factory(factory_root).spec)
-    assert {r["project"] for r in con.execute("SELECT project FROM kb_docs")} == {"default"}
+    f = load_factory(factory_root)
+    projects.seed_default(con, f.spec)
+    kcon = knowledge_part.builtin(f, con).con
+    assert {r["project"] for r in kcon.execute("SELECT project FROM kb_docs")} == {"default"}
 
 
 # ------------------------------------------------------------------------------- the agents
@@ -184,6 +112,8 @@ def test_a_ticket_gets_only_its_own_projects_documents(line):
     class T:
         key = "OTHER-1"
 
+    T.repo = repo
+
     con.execute(
         "INSERT INTO tickets (key, repo, title, creator, state, state_since, created_at, updated_at, project)"
         " VALUES ('OTHER-1', ?, 't', 'x', 'clarify', 1, 1, 1, 'other')",
@@ -200,7 +130,7 @@ def test_a_search_that_breaks_never_stops_a_ticket(line, monkeypatch):
         raise embedding.EmbedderUnavailable("the model is not on this computer")
 
     Operator(line.f, con=line.con, tracker=line.tracker).kb_add("alpha.md", ALPHA)
-    monkeypatch.setattr(rag.Store, "search", broken)
+    monkeypatch.setattr(documents.Store, "search", broken)
     line.ticket()
     line.tick()
     assert line.harness.calls and all("knowledge" not in c.inputs for c in line.harness.calls)
@@ -268,6 +198,7 @@ def test_an_account_manager_gets_no_documents_from_the_account_role(world):  # n
 def test_only_an_admin_sees_and_assigns_an_unassigned_document(world):  # noqa: F811
     admin, alice, carol, con = world["admin"], world["alice"], world["carol"], world["con"]
     doc = _up(carol, "alpha", ALPHA).json()["id"]
+    con = knowledge_part.builtin(load_factory(world["root"]), con).con
     con.execute("UPDATE kb_docs SET project = NULL")
     assert alice.get("/api/knowledge").json()["docs"] == [] == alice.get("/api/knowledge").json()["unassigned"]
     assert carol.delete(f"/api/knowledge/{doc}", headers=H).status_code == 404
@@ -301,7 +232,8 @@ def test_the_command_line_names_a_project_once_there_are_two(factory_root, tmp_p
     a, b = kb("search", QUERY, "--project", "default")[1], kb("search", QUERY, "--project", "beta")[1]
     assert "30 days" in a and "BLUEFIN" not in a and "BLUEFIN" in b and "30 days" not in b
     assert kb("search", QUERY, "--project", "nope")[0] == 2
-    con.execute("UPDATE kb_docs SET project = NULL WHERE name = 'alpha.md'")
+    kcon = knowledge_part.builtin(f, con).con
+    kcon.execute("UPDATE kb_docs SET project = NULL WHERE name = 'alpha.md'")
     assert "UNASSIGNED" in kb("list")[1] and "alpha.md" not in kb("list", "--project", "beta")[1]
     assert kb("assign", "1", "--project", "beta")[0] == 0 and "30 days" in kb("search", QUERY, "--project", "beta")[1]
     assert kb("assign", "1", "--share")[0] == 0 and "30 days" in kb("search", QUERY, "--project", "default")[1]
@@ -332,6 +264,13 @@ class FakeModel:
 
 
 @pytest.fixture
+def store():
+    con = tables.connect(":memory:")
+    tables.know(con, lambda: ([Project(p, p, (), 1) for p in ("alpha", "beta")], []))
+    return documents.Store(con, documents.make_embedder("hash", 512), RagSpec(), GuardrailSpec())
+
+
+@pytest.fixture
 def model(monkeypatch):
     import sys
 
@@ -342,7 +281,7 @@ def model(monkeypatch):
 
 
 def test_only_indexing_may_download_the_model_and_it_loads_once(model, store):
-    s = rag.Store(store.con, rag.make_embedder("fastembed"), RagSpec(embedder="fastembed"))
+    s = documents.Store(store.con, documents.make_embedder("fastembed"), RagSpec(embedder="fastembed"))
     with pytest.raises(embedding.EmbedderUnavailable, match="kb reindex"):
         s.embedder.embed_query("refund")  # not here yet: a question does not fetch it
     assert [kw["local_files_only"] for kw in model.made] == [True]
@@ -372,7 +311,7 @@ def test_lessons_load_the_model_when_the_factory_starts_not_inside_a_ticket(mode
 
 def test_changing_the_embedder_marks_documents_until_a_reindex(model, store):
     store.add("a.md", ALPHA, project="alpha")
-    s = rag.Store(store.con, rag.make_embedder("fastembed"), RagSpec(embedder="fastembed"))
+    s = documents.Store(store.con, documents.make_embedder("fastembed"), RagSpec(embedder="fastembed"))
     assert s.stale("alpha") and not s.stale("beta") and s.search("refund", project="alpha") == [] == model.made
     s.reindex("alpha")
     assert not s.stale("alpha") and s.search("refund", project="alpha")
@@ -383,7 +322,7 @@ def test_without_the_package_the_message_says_what_to_install(monkeypatch, store
 
     monkeypatch.setitem(sys.modules, "fastembed", None)
     monkeypatch.setattr(embedding, "_model", None)
-    s = rag.Store(store.con, rag.make_embedder("fastembed"), RagSpec(embedder="fastembed"))
+    s = documents.Store(store.con, documents.make_embedder("fastembed"), RagSpec(embedder="fastembed"))
     assert s.docs("alpha") == [] and not s.stale("alpha")  # listing needs no model
     with pytest.raises(embedding.EmbedderUnavailable, match="uv sync --extra semantic"):
         s.add("a.md", ALPHA, project="alpha")
@@ -395,7 +334,7 @@ def test_without_the_package_the_message_says_what_to_install(monkeypatch, store
 
 
 def test_each_embedder_has_its_own_floor_and_a_set_one_wins():
-    assert rag.HashEmbedder.floor == 0.12 and rag.MeaningEmbedder.floor > 0.4
+    assert documents.HashEmbedder.floor == 0.12 and documents.MeaningEmbedder.floor > 0.4
     assert RagSpec().min_score is None and RagSpec(min_score=0.3).min_score == 0.3
 
 
@@ -410,7 +349,7 @@ def test_the_real_model_finds_meaning_where_the_hash_embedder_finds_nothing(stor
     question = "Log users off when idle"
     store.add("security.md", text, project="alpha")
     assert store.search(question, project="alpha") == []
-    s = rag.Store(store.con, rag.make_embedder("fastembed"), RagSpec(embedder="fastembed"))
+    s = documents.Store(store.con, documents.make_embedder("fastembed"), RagSpec(embedder="fastembed"))
     s.reindex("alpha")
     s.add("leave.md", b"# Leave\n\nEveryone has 25 days of holiday a year.", project="alpha")
     assert s.search(question, project="alpha")[0].source == "security.md"

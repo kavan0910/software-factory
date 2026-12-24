@@ -7,10 +7,10 @@ import time
 
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
+from swf_knowledge import decisions, system_map
 
-from .. import projects
+from .. import knowledge_part, projects
 from ..config import Factory
-from ..knowledge import decisions, system_map
 
 
 class NewDecision(BaseModel):
@@ -33,19 +33,23 @@ def register(app: FastAPI, *, con, f: Factory, wake=lambda: None) -> None:
     def who(request: Request) -> str:
         return (getattr(request.state, "user", None) or {}).get("email", "local")
 
+    def knowledge():
+        return knowledge_part.builtin(f, con)
+
     def attempt(fn, *args, **more):
         try:
-            return fn(con, *args, now=time.time(), **more)
+            return fn(knowledge().con, *args, now=time.time(), **more)
         except decisions.DecisionError as e:
             raise HTTPException(e.status, str(e)) from None
 
     @app.get("/api/projects/{id}/system")
     def system(id: str):
-        return {**system_map.Scope(con, id).view(), "enabled": f.spec.system_map.enabled}
+        return {**knowledge().scope(id).view(), "enabled": f.spec.system_map.enabled}
 
     @app.post("/api/projects/{id}/system/refresh")
     def refresh(id: str):
-        system_map.ask(con, projects.project_repo_names(con, id))  # the runner fetches; a request never does
+        # The runner fetches; a request never does.
+        system_map.ask(knowledge().con, projects.project_repo_names(con, id))
         wake()
         return {"asked": True}
 

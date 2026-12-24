@@ -1809,6 +1809,31 @@ requires-dist = [{ name = "fastembed", marker = "extra == 'semantic'", specifier
 provides-extras = ["semantic"]
 
 [[package]]
+name = "swf-knowledge"
+version = "0.1.0"
+source = { editable = "../packages/knowledge" }
+dependencies = [
+    { name = "httpx" },
+    { name = "mcp" },
+    { name = "pydantic" },
+    { name = "pyyaml" },
+    { name = "swf-base" },
+    { name = "swf-records" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.29.0" },
+    { name = "mcp", specifier = ">=2.3.0" },
+    { name = "pydantic", specifier = ">=2.14.4" },
+    { name = "pyyaml", specifier = ">=6.0.4" },
+    { name = "swf-base", editable = "../packages/base" },
+    { name = "swf-base", extras = ["semantic"], marker = "extra == 'semantic'", editable = "../packages/base" },
+    { name = "swf-records", editable = "../packages/records" },
+]
+provides-extras = ["semantic"]
+
+[[package]]
 name = "swf-records"
 version = "0.1.0"
 source = { editable = "../packages/records" }
@@ -1836,6 +1861,7 @@ dependencies = [
     { name = "pydantic" },
     { name = "pyyaml" },
     { name = "swf-base" },
+    { name = "swf-knowledge" },
     { name = "swf-records" },
     { name = "uvicorn", extra = ["standard"] },
 ]
@@ -1866,6 +1892,7 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6.0.4" },
     { name = "swf-base", editable = "../packages/base" },
     { name = "swf-base", extras = ["semantic"], marker = "extra == 'semantic'", editable = "../packages/base" },
+    { name = "swf-knowledge", editable = "../packages/knowledge" },
     { name = "swf-records", editable = "../packages/records" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.56.0" },
 ]

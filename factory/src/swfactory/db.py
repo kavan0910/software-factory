@@ -18,6 +18,7 @@ from swf_base.sqlite import (
     get_control,
     release_lease,
     set_control,
+    share,
     transaction,
 )
 
@@ -565,14 +566,17 @@ def migrate(con: sqlite3.Connection) -> int:
     return version
 
 
+class Connection(sqlite3.Connection):
+    """One that can carry what belongs to it: the knowledge part opened beside it (knowledge_part.py)."""
+
+
 def connect(path: str | Path) -> sqlite3.Connection:
     path = Path(path)
     if str(path) != ":memory:":
         path.parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(str(path), isolation_level=None, check_same_thread=False)
+    con = sqlite3.connect(str(path), isolation_level=None, check_same_thread=False, factory=Connection)
     con.row_factory = sqlite3.Row
-    con.execute("PRAGMA busy_timeout = 10000")  # the runner, console and MCP server share this file
-    con.execute("PRAGMA journal_mode=WAL")
+    share(con)  # the runner, console and MCP server use this file
     con.execute("PRAGMA foreign_keys=ON")
     con.executescript(SCHEMA)
     migrate(con)

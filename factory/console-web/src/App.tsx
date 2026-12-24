@@ -13,7 +13,7 @@ import { Definition } from "./pages/Definition";
 import { Settings as SettingsPage } from "./pages/Settings";
 import { Users } from "./pages/Users";
 import { Projects as ProjectsPage } from "./pages/Projects";
-import { AdminsOnly, useAuth } from "./auth";
+import { AdminsOnly, NotInUse, useAuth } from "./auth";
 import { Dialog, EASE, Icon, Seg } from "./ui";
 import { Header as AppHeader } from "./header";
 import { Palette } from "./palette";
@@ -54,7 +54,8 @@ export default function App({ page, ticket, state, error, theme, setTheme }: Pro
   const [note, setNote] = useState<{ id: number; text: string; bad?: boolean } | null>(null);
   const [starting, setStarting] = useState(false);
   const [searching, setSearching] = useState(false);
-  const { can, user } = useAuth();
+  const { can, user, me } = useAuth();
+  const knows = !!me?.parts.knowledge;
   const v = state?.version;
   const tickets = useLive<TicketRow[]>(state ? "/api/tickets" : null, v);
   const rows = tickets.data;
@@ -116,8 +117,8 @@ export default function App({ page, ticket, state, error, theme, setTheme }: Pro
             {page === "scorers" && <Scorers version={v} go={go} />}
             {page === "benchmarks" && (can.admin ? <Benchmarks version={v} /> : <AdminsOnly />)}
             {page === "security" && <Security version={v} go={go} toast={toast} />}
-            {page === "knowledge" && <Knowledge version={v} toast={toast} />}
-            {page === "system" && <System version={v} toast={toast} />}
+            {page === "knowledge" && (knows ? <Knowledge version={v} toast={toast} /> : <NotInUse />)}
+            {page === "system" && (knows ? <System version={v} toast={toast} /> : <NotInUse />)}
             {page === "definition" && (can.admin ? <Definition /> : <AdminsOnly />)}
             {page === "projects" && <Projects id={ticket} go={go} toast={toast} version={v} />}
             {page === "users" && (user && can.admin ? <Users toast={toast} /> : <AdminsOnly />)}

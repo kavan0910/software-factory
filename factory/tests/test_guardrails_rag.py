@@ -1,15 +1,12 @@
 from __future__ import annotations
 
 import base64
-import io
 import json
-import zipfile
 
 import pytest
 from fastapi.testclient import TestClient
 
-from swfactory import db, rag
-from swfactory.config import GuardrailSpec, RagSpec
+from swfactory.config import GuardrailSpec
 from swfactory.console.app import create_app
 from swfactory.guardrails import Masker, mask_inputs
 from swfactory.service import Operator
@@ -140,9 +137,6 @@ def test_the_guardrail_can_be_turned_off(factory_root):
     assert "jane@example.com" in json.dumps(pm.inputs)
 
 
-# ---------------------------------------------------------------- chunking
-
-
 DOC = """# Billing
 
 Customers are billed monthly. Invoices go out on the first of the month.
@@ -157,129 +151,10 @@ A dispute freezes the invoice until it is resolved by the finance team.
 """
 
 
-def test_chunks_follow_headings_and_keep_their_path():
-    chunks = rag.chunk_text(DOC)
-    assert [c.heading for c in chunks] == ["Billing", "Billing > Refunds", "Billing > Disputes"]
-    assert "30 days" in chunks[1].text and "Refunds" in chunks[1].embed_text
-
-
-def test_long_text_is_split_within_the_limit_with_overlap():
-    para = " ".join(f"Sentence number {i} says something useful about the system." for i in range(80))
-    chunks = rag.chunk_text(para, chunk_chars=400, overlap_chars=80)
-    assert len(chunks) > 5
-    assert all(len(c.text) <= 400 for c in chunks)
-    assert [c.ord for c in chunks] == list(range(len(chunks)))
-    words = chunks[2].text.split()[:4]
-    assert " ".join(words) in chunks[1].text  # the overlap carries the end of the previous chunk forward
-    assert rag.chunk_text("") == []
-
-
-def test_a_word_longer_than_the_limit_still_terminates():
-    chunks = rag.chunk_text("x" * 5000, chunk_chars=300, overlap_chars=0)
-    assert chunks and all(len(c.text) <= 300 for c in chunks)
-    with pytest.raises(ValueError):
-        rag.chunk_text("a", chunk_chars=100)
-    with pytest.raises(ValueError):
-        RagSpec(chunk_chars=400, overlap_chars=300)
-
-
-# ---------------------------------------------------------------- embedding and store
-
-
-def test_embedding_is_deterministic_unit_length_and_ranks_related_text_higher():
-    e = rag.HashEmbedder(256)
-    a, b, c = e.embed(
-        ["refund within thirty days", "refunds are allowed within thirty days", "kubernetes pod autoscaling"]
-    )
-    assert a == e.embed(["refund within thirty days"])[0]
-    assert abs(sum(x * x for x in a) - 1) < 1e-6
-    dot = lambda u, v: sum(x * y for x, y in zip(u, v, strict=True))  # noqa: E731
-    assert dot(a, b) > 0.5 > dot(a, c)
-    assert e.embed([""])[0] == [0.0] * 256
-
-
-@pytest.fixture
-def store():
-    con = db.connect(":memory:")
-    con.execute("INSERT INTO projects (id, name, created_at) VALUES ('p', 'P', 1)")
-    return rag.Store(con, rag.make_embedder("hash", 512), RagSpec(), GuardrailSpec())
-
-
-def test_upload_chunk_embed_store_and_retrieve(store):
-    doc = store.add("billing.md", DOC.encode(), project="p")
-    assert doc["chunks"] == 3 and not doc["duplicate"] and doc["embedder"] == "hash-512"
-    store.add("ops.txt", b"Deploys happen on Tuesday. Rollbacks are automatic when the canary fails.", project="p")
-    hits = store.search("how long do customers have to ask for a refund?", project="p")
-    assert hits[0].source == "billing.md" and hits[0].heading == "Billing > Refunds"
-    assert store.search("canary rollback deploy", project="p")[0].source == "ops.txt"
-    assert store.search("zebra quantum", project="p") == []  # nothing close enough: no filler context
-    assert store.search("", project="p") == []
-
-
-def test_same_content_is_stored_once_and_removal_drops_the_chunks(store):
-    first = store.add("a.md", DOC.encode(), project="p")
-    again = store.add("renamed.md", DOC.encode(), project="p")
-    assert again["duplicate"] and again["id"] == first["id"] and len(store.docs("p")) == 1
-    assert store.remove(first["id"]) and store.count("p") == 0 and not store.remove(first["id"])
-    assert store.search("refund", project="p") == []
-
-
-def test_uploaded_documents_are_masked_before_they_are_stored(store):
-    text = b"# Support\n\nEscalate to Dr. Alvarez at alvarez@corp.com or 415-555-0132."
-    doc = store.add("contacts.md", text, project="p")
-    assert doc["masked"] == {"name": 1, "email": 1, "phone": 1}
-    stored = " ".join(r["text"] for r in store.con.execute("SELECT text FROM kb_chunks"))
-    assert "alvarez" not in stored.lower() and "555-0132" not in stored
-    assert "[EMAIL_1]" in stored
-
-
-def test_reindex_and_a_stale_index_is_not_searched(store):
-    store.add("billing.md", DOC.encode(), project="p")
-    other = rag.Store(store.con, rag.HashEmbedder(128), RagSpec(dim=128))
-    assert other.stale("p") and other.search("refund", project="p") == []  # unlike vectors are never compared
-    assert other.reindex("p") == 3 and not other.stale("p")
-    assert other.search("refund 30 days", project="p")[0].heading == "Billing > Refunds"
-
-
-def _docx(paragraphs: list[tuple[str, str]]) -> bytes:
-    body = "".join(
-        f"<w:p>{f'<w:pPr><w:pStyle w:val="{s}"/></w:pPr>' if s else ''}<w:r><w:t>{t}</w:t></w:r></w:p>"
-        for s, t in paragraphs
-    )
-    xml = f'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{body}</w:body></w:document>'
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as z:
-        z.writestr("word/document.xml", xml)
-    return buf.getvalue()
-
-
-def test_file_types_and_their_errors(store):
-    word = _docx([("Heading1", "Exports"), ("", "Users can export CSV files of their tasks.")])
-    d = store.add("spec.docx", word, project="p")
-    assert store.search("export csv tasks", project="p")[0].heading == "Exports" and d["chunks"] == 1
-    page = (
-        b"<html><style>p{}</style><h1>Limits</h1><p>Rate limit is 100 requests per minute.</p>"
-        b"<script>x()</script></html>"
-    )
-    store.add("limits.html", page, project="p")
-    hit = store.search("rate limit requests per minute", project="p")[0]
-    assert hit.heading == "Limits" and "script" not in hit.text and "x()" not in hit.text
-    for name, data, msg in [
-        ("a.exe", b"MZ", "unsupported"),
-        ("a.md", b"", "no text"),
-        ("a.txt", b"abc\x00def", "binary"),
-        ("a.docx", b"not a zip", "docx"),
-        ("a.pdf", b"%PDF-1.4", "pdf"),
-        ("big.txt", b"x" * (rag.MAX_BYTES + 1), "limit"),
-    ]:
-        with pytest.raises(rag.KnowledgeError, match=msg):
-            store.add(name, data, project="p")
-
-
 # ---------------------------------------------------------------- the knowledge reaches the agents
 
 
-def test_retrieved_knowledge_is_an_input_to_pm_and_tpm_and_is_masked(line):
+def test_retrieved_knowledge_is_an_input_to_pm_and_tpm_and_is_masked(knows, line):
     ops = Operator(line.f, con=line.con, tracker=line.tracker, clock=line.clock)
     r = ops.kb_add("billing.md", DOC.encode() + b"\nFinance contact: finance@corp.com\n")
     assert r["ok"]
@@ -313,7 +188,7 @@ def api(factory_root):
     return c
 
 
-def test_console_upload_list_search_delete(api):
+def test_console_upload_list_search_delete(knows, api):
     body = {"name": "billing.md", "content_b64": base64.b64encode(DOC.encode()).decode()}
     r = api.post("/api/knowledge", json=body)
     assert r.status_code == 200 and r.json()["chunks"] == 3
@@ -327,11 +202,13 @@ def test_console_upload_list_search_delete(api):
     assert api.delete(f"/api/knowledge/{doc}").status_code == 404
 
 
-def test_console_upload_rejects_bad_files_and_needs_the_write_headers(api, factory_root):
+def test_console_upload_rejects_bad_files_and_needs_the_write_headers(knows, api, factory_root):
     ok = lambda name, b64: api.post("/api/knowledge", json={"name": name, "content_b64": b64})  # noqa: E731
     assert ok("x.exe", base64.b64encode(b"MZ").decode()).status_code == 400
     assert ok("x.md", "***not base64***").status_code == 400
-    assert ok("x.md", "A" * (rag.MAX_BYTES * 2)).status_code == 413
+    from swf_knowledge import documents
+
+    assert ok("x.md", "A" * (documents.MAX_BYTES * 2)).status_code == 413
     bare = TestClient(create_app(factory_root))
     assert bare.post("/api/knowledge", json={"name": "a.md", "content_b64": ""}).status_code == 403
     assert bare.delete("/api/knowledge/1").status_code == 403
