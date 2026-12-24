@@ -85,7 +85,7 @@ Admins create accounts directly or hand out one-time **invite codes** (5 minutes
 | `docs/history/` | Earlier versions of the plan and the competitive review. |
 | `skills/agent-ready/` | A Claude Code skill that indexes a repo for agents (TOON index under `.factory/index/`). |
 | `factory/` | The factory engine (Python 3.12): factory-as-code definition, blueprint engine, tracker, harness, clarify loop, trust gate, sandbox. All phases built (0–11); see `factory/README.md`, and `docs/SETUP.md` to run it. The pilot app lives in the private `kavan0910/pilot-tasktracker` repo. |
-| `packages/` | Parts that can be installed without the factory: the six records its parts exchange, and the shared base. See [`packages/README.md`](packages/README.md). |
+| `packages/` | Parts that can be installed without the factory: knowledge, security, planning, execution, checks and release, plus the six records they exchange and the shared base. See [`packages/README.md`](packages/README.md). |
 
 ## The app
 
