@@ -226,6 +226,8 @@ def _init(home: Path) -> int:
         raise ValueError(f"{path} is already there")
     home.mkdir(parents=True, exist_ok=True)
     path.write_text(START)
+    # The team may want knowledge.yaml in git. What was read from documents and repos stays on this machine.
+    (home / ".gitignore").write_text("knowledge.db*\nmaps/\n")
     print(f"{path}: name your projects and their repos in it, then `knowledge map --refresh`")
     return 0
 

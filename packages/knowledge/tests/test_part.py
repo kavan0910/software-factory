@@ -102,6 +102,7 @@ def test_the_command_line_needs_no_factory(home, tmp_path, capsys):
     kb = lambda *a: run(capsys, home, *a)  # noqa: E731
     (tmp_path / "refunds.md").write_text("# Refunds\n\nA refund is paid back within five days.")
     assert kb("init")[0] == 2  # never over what is there
+    assert "knowledge.db*" in (home / ".gitignore").read_text()
     assert "GET /api/orders" in kb("map", "--project", "shop", "--refresh")[1]
     assert kb("kb", "add", str(tmp_path / "refunds.md"), "--project", "shop")[0] == 0
     assert "five days" in kb("kb", "search", "refund paid back", "--project", "shop")[1]

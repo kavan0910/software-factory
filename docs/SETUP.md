@@ -520,8 +520,10 @@ console that needs them moves them to `factory.knowledge.db` beside it: it write
 Stopped half way, it picks up at the next start. Stop the console and the runner before you update, because an older
 version can't read the moved tables. From then on the two files belong together: back up and restore both.
 
-To go back to the older version, stop everything, put the copy from `backups/` in the place of `factory.db`, and delete
-`factory.knowledge.db`. What was added since the move is lost.
+To go back to the older version, stop everything first. In the state folder, delete `factory.db` and
+`factory.knowledge.db` **together with their `-wal` and `-shm` files**, then copy the file from `backups/` in as
+`factory.db`. A left-over `-wal` file would be played back over the restored database and damage it. What was added since
+the move is lost.
 
 **Knowledge documents (version 10).** Documents now belong to projects. With one project, everything there is goes to it and nothing changes. With several, the factory can't know whose an old document is, so **agents stop getting the old documents** until an admin assigns them: on the Knowledge page, or with `factory kb list` and `factory kb assign N --project ID` (`--share` for every project). Passages that reached another project's tickets before the upgrade are still in those tickets' run records.
 
